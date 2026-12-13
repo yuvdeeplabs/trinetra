@@ -14,6 +14,8 @@ import { fetchMetroGraph, type MetroEdge, type MetroGraph, type NodeKind } from 
 import { budgetWatch, canvasDpr, paced, useLighterDrawing, useMotion } from "../cosmos/perf";
 import { Sigil, fetchFingerprints, sigilBins } from "../cosmos/sigils";
 import { hashStr, mulberry } from "../cosmos/flame";
+import { aiStatus } from "../ai/aiApi";
+import BinduAI from "./BinduAI";
 
 const PER_RING = 6;
 const WINDOWS = [
@@ -88,7 +90,7 @@ const angDist = (a: number, b: number) => {
   const d = Math.abs(((a - b) % TAU) + TAU) % TAU;
   return Math.min(d, TAU - d);
 };
-function circMean(angles: [number, number][]): number | null {
+export function circMean(angles: [number, number][]): number | null {
   let x = 0, y = 0;
   for (const [a, w] of angles) {
     x += Math.cos(a) * w;
@@ -263,7 +265,7 @@ function drawField(ctx: CanvasRenderingContext2D, G: Geometry, nodes: BNode[], e
 }
 
 /** The third eye: aperture = activity. `t` animates the corona when motion is allowed. */
-function drawEye(ctx: CanvasRenderingContext2D, size: number, open: number, t: number, lighter: boolean, dpr: number, paused: boolean) {
+export function drawEye(ctx: CanvasRenderingContext2D, size: number, open: number, t: number, lighter: boolean, dpr: number, paused: boolean) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, size, size);
   const c = size / 2, hgt = size * 0.16, wid = 3 + 27 * open;
@@ -337,7 +339,7 @@ function pathsOf(id: string | null, edges: BEdge[]): Set<string> | null {
   return s;
 }
 
-function useSize(ref: React.RefObject<HTMLElement | null>) {
+export function useSize(ref: React.RefObject<HTMLElement | null>) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
     const el = ref.current;
@@ -349,7 +351,39 @@ function useSize(ref: React.RefObject<HTMLElement | null>) {
   return size;
 }
 
-export default function Bindu({ appName, icons }: { appName: (id: string) => string; icons: Record<string, string> }) {
+type Mode = "network" | "ai";
+const MODE_KEY = "trinetra.bindu.mode";
+
+/** Network or AI. The AI mode exists only in builds with AI observability. */
+function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (m: Mode) => void }) {
+  return (
+    <div className="segmented bindu-mode" role="radiogroup" aria-label="Bindu mode">
+      {(["network", "ai"] as Mode[]).map((m) => (
+        <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => onChange(m)}>
+          {m === "network" ? "Network" : "AI"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function Bindu(props: { appName: (id: string) => string; icons: Record<string, string> }) {
+  const [built, setBuilt] = useState(false);
+  const [mode, setMode] = useState<Mode>(() => (sessionStorage.getItem(MODE_KEY) === "ai" ? "ai" : "network"));
+  useEffect(() => {
+    aiStatus()
+      .then((s) => setBuilt(s.built))
+      .catch(() => setBuilt(false));
+  }, []);
+  const change = (m: Mode) => {
+    sessionStorage.setItem(MODE_KEY, m);
+    setMode(m);
+  };
+  const switcher = built ? <ModeSwitch mode={mode} onChange={change} /> : null;
+  return built && mode === "ai" ? <BinduAI appName={props.appName} switcher={switcher} /> : <BinduNetwork {...props} switcher={switcher} />;
+}
+
+function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => string; icons: Record<string, string>; switcher: React.ReactNode }) {
   const nav = useNav();
   const [windowSecs, setWindowSecs] = useState(300);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -618,6 +652,7 @@ export default function Bindu({ appName, icons }: { appName: (id: string) => str
 
       <aside className="bindu-panel" aria-label="Bindu">
         <p className="caps">Trinetra · Bindu</p>
+        {switcher}
         <h1 tabIndex={-1}>{graph?.paused ? "Paused" : open > 0.6 ? "Busy" : open > 0.25 ? "Active" : "Quiet"}</h1>
         <div className="segmented" role="radiogroup" aria-label="Time window">
           {WINDOWS.map((x) => (

@@ -33,7 +33,7 @@ pub struct Val<T> {
 }
 
 impl<T> Val<T> {
-    fn new(value: Option<T>, evidence: Evidence, basis: impl Into<String>) -> Self {
+    pub(crate) fn new(value: Option<T>, evidence: Evidence, basis: impl Into<String>) -> Self {
         let evidence = if value.is_none() { Evidence::Unknown } else { evidence };
         Self { value, evidence, basis: basis.into() }
     }
@@ -82,6 +82,8 @@ pub struct Task {
     pub id: String,
     pub name: Option<String>,
     pub agent: Option<String>,
+    /// The program Trinetra started for the task (file name without extension, lower case)
+    pub program: Option<String>,
     pub start_unix_ms: i64,
     pub end_unix_ms: Option<i64>,
     pub exit_code: Option<i64>,
@@ -234,48 +236,7 @@ fn agents(db: &Path, since_unix: i64) -> Result<Agents, String> {
         let v = (!at.calls.is_empty()).then(|| at.calls.iter().map(f).sum::<u64>());
         Val::new(v, Evidence::Reported, "sum over model calls reported by agents")
     };
-    let mut tasks = vec![];
-    let mut st = store
-        .db
-        .prepare(
-            "select id, name, agent, start_ns, end_ns, exit_code, verify_detail, accepted from task
-             where start_ns >= ?1 order by start_ns desc limit ?2",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = st
-        .query_map(rusqlite::params![since_ns, i64::try_from(MAX_TASKS).unwrap_or(50)], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, Option<i64>>(4)?,
-                r.get::<_, Option<i64>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<i64>>(7)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-    for row in rows.flatten() {
-        let (id, name, agent, start, end, exit_code, detail, accepted) = row;
-        let calls: Vec<&attrib::ModelCall> = at.calls.iter().filter(|c| c.task.as_deref() == Some(id.as_str())).collect();
-        let verdict = detail.as_deref().and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok()).and_then(|v| v.get("verdict")?.as_str().map(str::to_owned));
-        let sum = |f: fn(&attrib::ModelCall) -> u64| (!calls.is_empty()).then(|| calls.iter().map(|c| f(c)).sum::<u64>());
-        tasks.push(Task {
-            name,
-            agent,
-            start_unix_ms: start / 1_000_000,
-            end_unix_ms: end.map(|e| e / 1_000_000),
-            exit_code,
-            verdict: Val::new(verdict, Evidence::Observed, "independent check run before and after the task, in a clean copy"),
-            accepted: accepted.map(|a| a != 0),
-            model_calls: calls.len(),
-            tokens_in: Val::new(sum(|c| c.inp), Evidence::Reported, "reported by the agent"),
-            tokens_out: Val::new(sum(|c| c.out), Evidence::Reported, "reported by the agent"),
-            cost: attrib::cost_kinds(&calls.iter().map(|c| (*c).clone()).collect::<Vec<_>>()),
-            id,
-        });
-    }
+    let tasks = tasks(&store, &at, since_ns, None)?;
     Ok(Agents {
         records: recs.len(),
         truncated,
@@ -295,6 +256,57 @@ fn agents(db: &Path, since_unix: i64) -> Result<Agents, String> {
         tasks,
         notes: at.notes,
     })
+}
+
+/// Tasks started since `since_ns` (most recent first, at most 50), or only `only`, with the
+/// model calls of `at` that belong to each.
+///
+/// # Errors
+/// When the task table can't be read.
+pub(crate) fn tasks(store: &telemetry::Store, at: &attrib::Attribution, since_ns: i64, only: Option<&str>) -> Result<Vec<Task>, String> {
+    let mut tasks = vec![];
+    let mut st = store
+        .db
+        .prepare(
+            "select id, name, agent, start_ns, end_ns, exit_code, verify_detail, accepted, argv0 from task
+             where start_ns >= ?1 and (?3 is null or id = ?3) order by start_ns desc limit ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(rusqlite::params![since_ns, i64::try_from(MAX_TASKS).unwrap_or(50), only], |r| {
+            Ok((
+                (r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?),
+                (r.get::<_, i64>(3)?, r.get::<_, Option<i64>>(4)?, r.get::<_, Option<i64>>(5)?),
+                (r.get::<_, Option<String>>(6)?, r.get::<_, Option<i64>>(7)?, r.get::<_, Option<String>>(8)?),
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows.flatten() {
+        let ((id, name, agent), (start, end, exit_code), (detail, accepted, argv0)) = row;
+        let calls: Vec<&attrib::ModelCall> = at.calls.iter().filter(|c| c.task.as_deref() == Some(id.as_str())).collect();
+        let verdict = detail.as_deref().and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok()).and_then(|v| v.get("verdict")?.as_str().map(str::to_owned));
+        let sum = |f: fn(&attrib::ModelCall) -> u64| (!calls.is_empty()).then(|| calls.iter().map(|c| f(c)).sum::<u64>());
+        let program = argv0.as_deref().map(|a| {
+            let file = a.rsplit(['/', '\\']).next().unwrap_or(a).to_ascii_lowercase();
+            file.strip_suffix(".exe").map_or_else(|| file.clone(), str::to_owned)
+        });
+        tasks.push(Task {
+            name,
+            agent,
+            program,
+            start_unix_ms: start / 1_000_000,
+            end_unix_ms: end.map(|e| e / 1_000_000),
+            exit_code,
+            verdict: Val::new(verdict, Evidence::Observed, "independent check run before and after the task, in a clean copy"),
+            accepted: accepted.map(|a| a != 0),
+            model_calls: calls.len(),
+            tokens_in: Val::new(sum(|c| c.inp), Evidence::Reported, "reported by the agent"),
+            tokens_out: Val::new(sum(|c| c.out), Evidence::Reported, "reported by the agent"),
+            cost: attrib::cost_kinds(&calls.iter().map(|c| (*c).clone()).collect::<Vec<_>>()),
+            id,
+        });
+    }
+    Ok(tasks)
 }
 
 #[cfg(test)]

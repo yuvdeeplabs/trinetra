@@ -35,6 +35,15 @@ mod imp {
         serde_json::to_value(o).map_err(|e| e.to_string())
     }
 
+    pub fn graph(window_secs: i64) -> Result<serde_json::Value, String> {
+        let g = ai::graph::graph(window_secs).ok_or("AI observability is off")?;
+        serde_json::to_value(g).map_err(|e| e.to_string())
+    }
+
+    pub fn replay(task_id: &str) -> Result<serde_json::Value, String> {
+        serde_json::to_value(ai::graph::replay(task_id)?).map_err(|e| e.to_string())
+    }
+
     pub fn accept(task_id: &str, accepted: bool) -> Result<bool, String> {
         let db = ai::db_path().ok_or("AI observability is off")?;
         ai::telemetry::tasks::accept(&db, task_id, accepted, None)
@@ -54,6 +63,14 @@ mod imp {
     }
 
     pub fn overview(_: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn graph(_: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn replay(_: &str) -> Result<serde_json::Value, String> {
         Err(NOT_BUILT.into())
     }
 
@@ -92,4 +109,16 @@ pub fn ai_set_task_acceptance(task_id: String, accepted: bool) -> Result<bool, S
         return Err("not a task id".into());
     }
     imp::accept(&task_id, accepted)
+}
+
+/// The AI relationship graph of the last `window_secs` (agents, models, tools, services, hardware).
+#[tauri::command(async)]
+pub fn ai_graph(window_secs: i64) -> Result<serde_json::Value, String> {
+    imp::graph(window_secs)
+}
+
+/// One task's replay: ordered steps, GPU readings and the task's own graph.
+#[tauri::command(async)]
+pub fn ai_replay(task_id: String) -> Result<serde_json::Value, String> {
+    imp::replay(&task_id)
 }

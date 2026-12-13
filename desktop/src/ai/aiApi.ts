@@ -75,6 +75,7 @@ export interface Task {
   id: string;
   name: string | null;
   agent: string | null;
+  program: string | null;
   start_unix_ms: number;
   end_unix_ms: number | null;
   exit_code: number | null;
@@ -158,3 +159,88 @@ export const aiStatus = () => invoke<AiStatus>("ai_status");
 export const aiSetEnabled = (enabled: boolean, cloudAnswers: boolean) => invoke<AiStatus>("ai_set_enabled", { enabled, cloudAnswers });
 export const aiOverview = (windowSecs: number) => invoke<Overview>("ai_overview", { windowSecs });
 export const aiSetTaskAcceptance = (taskId: string, accepted: boolean) => invoke<boolean>("ai_set_task_acceptance", { taskId, accepted });
+
+// --- AI relationship graph (backend/ai/graph.rs) ---
+export type GNodeKind = "place" | "app" | "agent" | "subagent" | "model" | "tool" | "mcp_server" | "service" | "device";
+export type Relation = "reaches" | "hosts" | "runs_as" | "spawns" | "calls" | "uses" | "provided_by" | "served_by" | "runs_on";
+export interface GMetrics {
+  calls: number | null;
+  failed: number | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost: CostKind[];
+  bytes_in: number | null;
+  bytes_out: number | null;
+  busy_ms: number | null;
+  answers: number | null;
+  tasks: number | null;
+  verified: number | null;
+}
+export interface Fact extends Val<string> {
+  label: string;
+}
+export interface GNode {
+  id: string;
+  kind: GNodeKind;
+  label: string;
+  location: Location | null;
+  metrics: GMetrics;
+  facts: Fact[];
+  last_unix_ms: number | null;
+}
+export interface GEdge {
+  from: string;
+  to: string;
+  relation: Relation;
+  evidence: Evidence;
+  basis: string;
+  count: number;
+  failed: number;
+  tokens: number | null;
+  bytes: number | null;
+  ms: number | null;
+}
+export interface Graph {
+  generated_unix: number;
+  window_secs: number;
+  nodes: GNode[];
+  edges: GEdge[];
+  tasks: Task[];
+  unavailable: string[];
+  notes: string[];
+}
+export type StepKind = "turn" | "model_call" | "tool" | "waiting" | "answer" | "outcome";
+export interface Step {
+  id: string;
+  parent: string | null;
+  kind: StepKind;
+  label: string;
+  start_ms: number;
+  end_ms: number;
+  ok: boolean | null;
+  nodes: string[];
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_usd: number | null;
+  cost_basis: string | null;
+  evidence: Evidence;
+}
+export interface GpuPoint {
+  t_ms: number;
+  node: string | null;
+  name: string;
+  util_pct: number | null;
+  power_w: number | null;
+  mem_used_mb: number | null;
+}
+export interface Replay {
+  task: Task;
+  start_ms: number;
+  end_ms: number;
+  steps: Step[];
+  gpu: GpuPoint[];
+  gpu_basis: string;
+  graph: Graph;
+}
+export const aiGraph = (windowSecs: number) => invoke<Graph>("ai_graph", { windowSecs });
+export const aiReplay = (taskId: string) => invoke<Replay>("ai_replay", { taskId });

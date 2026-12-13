@@ -19,6 +19,7 @@
 pub mod catalog;
 pub mod detect;
 pub mod hw;
+pub mod graph;
 mod gpu;
 mod loopback;
 pub mod report;

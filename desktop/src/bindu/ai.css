@@ -1,0 +1,48 @@
+/* Bindu AI mode. Shares Bindu's stage, nodes and panel; these are its additions. */
+.bindu-mode { align-self: flex-start; }
+.bindu-ai .ai-node .bindu-orb { background: radial-gradient(circle, #fff 0 16%, rgba(255, 255, 255, 0.14) 40%, transparent 70%); }
+.bindu-ai .ai-node.agent .bindu-orb, .bindu-ai .ai-node.app .bindu-orb, .bindu-ai .ai-node.device .bindu-orb {
+  background: radial-gradient(circle, rgba(5, 7, 13, 0.88) 48%, transparent 72%); box-shadow: inset 0 0 0 1px var(--c); }
+.bindu-ai .ai-node.app .bindu-orb { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 50%, transparent); }
+.bindu-ai .ai-node.tool .bindu-orb { border-radius: 2px; transform: rotate(45deg) scale(0.8); background: var(--c); opacity: 0.85; }
+.bindu-ai .ai-node.mcp_server .bindu-orb { border-radius: 3px; background: radial-gradient(circle, #fff 0 16%, transparent 60%); box-shadow: 0 0 0 1px var(--c); }
+.bindu-ai .ai-node.focused .bindu-orb, .bindu-ai .ai-node:focus-visible .bindu-orb { box-shadow: 0 0 0 1.5px var(--gold); }
+.ai-glyph { font-size: 13px; color: var(--c); line-height: 1; }
+.ai-node.device .ai-glyph { font-size: 15px; }
+.ai-region { position: absolute; transform: translate(-50%, -50%); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: rgba(230, 205, 160, 0.6); pointer-events: none; white-space: nowrap; }
+.ai-facts { display: grid; gap: 3px; margin: 4px 0 0; font-size: 12.5px; }
+.ai-facts > div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; }
+.ai-facts dt { color: var(--text-2); }
+.ai-facts dd { margin: 0; overflow-wrap: anywhere; }
+.ai-small { font-size: 11.5px; }
+.ai-tasks ul { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 12.5px; }
+.ai-tasks li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; }
+.ai-task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--text-2); }
+.ai-dot.ok { background: hsl(44 100% 66%); border-color: transparent; }
+.ai-dot.bad { background: hsl(0 75% 62%); border-color: transparent; }
+.ai-verdict { font-size: 13px; }
+.ai-verdict.ok { color: hsl(44 100% 72%); }
+.ai-verdict.bad { color: hsl(0 80% 70%); }
+.ai-replay-panel { display: flex; flex-direction: column; gap: 6px; }
+.ai-step { padding-top: 8px; border-top: 1px solid var(--divider); display: flex; flex-direction: column; gap: 3px; }
+.ai-texture { vertical-align: middle; margin: 0 2px 0 6px; }
+.ai-texture line { stroke: var(--text-1, #dfe6f2); stroke-width: 1.5; }
+.ai-unavailable { font-size: 12px; color: var(--text-2); }
+.ai-unavailable ul { margin: 6px 0 0 14px; list-style: disc; display: flex; flex-direction: column; gap: 3px; }
+.ai-timeline { position: absolute; left: 24px; right: 24px; bottom: 14px; display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 14px; border-radius: 10px; background: rgba(6, 8, 14, 0.72); backdrop-filter: blur(6px); border: 1px solid var(--divider); }
+.ai-tl-controls { display: flex; align-items: center; gap: 12px; }
+.ai-play { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--gold); color: var(--gold); background: transparent; cursor: pointer; }
+.ai-play:disabled { opacity: 0.4; cursor: default; }
+.ai-tl-track { position: relative; height: 34px; cursor: pointer; border-bottom: 1px solid var(--divider); }
+.ai-tl-gpu { position: absolute; inset: 0 0 14px 0; width: 100%; height: 20px; }
+.ai-tl-gpu polyline { stroke: hsl(128 70% 60% / 0.7); stroke-width: 1.2; }
+.ai-tl-step { position: absolute; bottom: 2px; height: 9px; border-radius: 2px; opacity: 0.85; }
+.ai-tl-step.answer { bottom: 12px; height: 4px; opacity: 0.7; }
+.ai-tl-step.outcome { width: 3px !important; height: 30px; bottom: 0; }
+.ai-tl-step.failed { outline: 1px solid hsl(0 80% 65%); }
+.ai-tl-head { position: absolute; top: -4px; bottom: -2px; width: 2px; background: var(--gold); box-shadow: 0 0 8px var(--gold); transform: translateX(-1px); }
+.ai-tl-legend { font-size: 11px; }
+@media (prefers-reduced-motion: reduce) { .ai-tl-head { box-shadow: none; } }

@@ -57,6 +57,8 @@ pub struct ProcSample {
     pub ts_ns: i64,
     pub pid: u32,
     pub name: String,
+    /// Name of the parent process (an engine's model runner is started by the engine)
+    pub parent: Option<String>,
     pub cpu_pct: f64,
     pub rss_mb: f64,
     /// Uses a GPU: from per-process GPU counters (Windows) or a vendor tool's list; None = unknown
@@ -85,11 +87,81 @@ pub struct Status {
     pub ai_processes: Vec<ProcSample>,
 }
 
+/// An AI process seen using a GPU, from per-process counters or a vendor's list of GPU processes
+/// (observed). Kept per process name and device while the app runs (bounded).
+#[derive(Clone, Debug, Serialize)]
+pub struct Residency {
+    pub name: String,
+    /// Its parent process, when known (an engine's model runner)
+    pub parent: Option<String>,
+    pub pid: u32,
+    /// Index into `Status::devices`; None when the source lists GPU processes without the device
+    pub device: Option<usize>,
+    pub first_ns: i64,
+    pub last_ns: i64,
+    /// Highest utilization of this process seen on the device; None when not reported
+    pub max_util_pct: Option<f64>,
+    pub max_dedicated_mb: Option<f64>,
+    /// Where it comes from: per-process GPU counters or a vendor's process list
+    pub basis: &'static str,
+}
+
+const MAX_RESIDENCY: usize = 64;
+
 #[derive(Default)]
 struct Shared {
     status: Status,
     ring: VecDeque<GpuSample>,
     sample_ms_total: f64,
+    residency: Vec<Residency>,
+}
+
+/// AI processes seen on a GPU since the app started (most recent first).
+#[must_use]
+pub fn residency() -> Vec<Residency> {
+    let mut v = shared().residency.clone();
+    v.sort_by_key(|r| std::cmp::Reverse(r.last_ns));
+    v
+}
+
+/// GPU samples between two times (the in-memory ring: about an hour at the sampling period while AI
+/// is active). Empty when none cover the interval.
+#[must_use]
+pub fn samples_between(t0_ns: i64, t1_ns: i64) -> Vec<GpuSample> {
+    shared().ring.iter().filter(|g| g.ts_ns >= t0_ns && g.ts_ns <= t1_ns).cloned().collect()
+}
+
+fn note_residency(list: &mut Vec<Residency>, p: &ProcSample) {
+    let mut seen: Vec<(Option<usize>, Option<f64>, Option<f64>, &'static str)> = p
+        .gpu
+        .iter()
+        .filter(|g| g.util_pct > 0.0 || g.dedicated_mb.is_some_and(|m| m > 0.0))
+        .map(|g| (Some(g.device), Some(g.util_pct), g.dedicated_mb, "per-process GPU counters"))
+        .collect();
+    if seen.is_empty() && p.gpu.is_empty() && p.on_gpu == Some(true) {
+        seen.push((None, None, None, "the GPU driver's list of compute processes"));
+    }
+    for (device, util, mb, basis) in seen {
+        if let Some(r) = list.iter_mut().find(|r| r.name == p.name && r.device == device) {
+            r.last_ns = p.ts_ns;
+            r.pid = p.pid;
+            r.max_util_pct = match (r.max_util_pct, util) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            r.max_dedicated_mb = match (r.max_dedicated_mb, mb) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+        } else {
+            if list.len() >= MAX_RESIDENCY
+                && let Some(i) = list.iter().enumerate().min_by_key(|(_, r)| r.last_ns).map(|(i, _)| i)
+            {
+                list.swap_remove(i);
+            }
+            list.push(Residency { name: p.name.clone(), parent: p.parent.clone(), pid: p.pid, device, first_ns: p.ts_ns, last_ns: p.ts_ns, max_util_pct: util, max_dedicated_mb: mb, basis });
+        }
+    }
 }
 
 static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
@@ -303,11 +375,13 @@ fn collect(db: Option<PathBuf>) {
             for (pid, p) in ai_pids.iter().filter_map(|pid| sys.process(*pid).map(|p| (pid, p))) {
                 let name = p.name().to_string_lossy().to_ascii_lowercase();
                 let stem = name.trim_end_matches(".exe");
+                let parent = p.parent().and_then(|pp| sys.process(pp)).map(|pp| pp.name().to_string_lossy().to_ascii_lowercase().trim_end_matches(".exe").to_owned());
                 {
                     procs.push(ProcSample {
                         ts_ns: ts,
                         pid: pid.as_u32(),
                         name: stem.to_owned(),
+                        parent,
                         cpu_pct: f64::from(p.cpu_usage()),
                         rss_mb: p.memory() as f64 / 1_048_576.0,
                         on_gpu: if per_process {
@@ -329,6 +403,9 @@ fn collect(db: Option<PathBuf>) {
                 s.ring.push_back(g.clone());
             }
             s.status.latest.clone_from(&gs);
+            for p in &procs {
+                note_residency(&mut s.residency, p);
+            }
             s.status.ai_processes = procs;
             s.sample_ms_total += t0.elapsed().as_secs_f64() * 1e3;
             names = s.status.devices.iter().map(|d| (d.hwid.clone(), d.name.clone())).collect();

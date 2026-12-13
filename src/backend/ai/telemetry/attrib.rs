@@ -298,6 +298,13 @@ pub struct Tool {
     pub ok: bool,
     /// MCP server for MCP tools (`mcp__<server>__<tool>`, or OTel `mcp.*` attributes)
     pub mcp_server: Option<String>,
+    /// Telemetry service that reported it (the agent program, e.g. `claude-code`)
+    pub service: String,
+    /// `main` or the subagent that ran it (from span parents)
+    pub agent: String,
+    pub span: Option<String>,
+    pub parent: Option<String>,
+    pub task: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -364,10 +371,20 @@ fn mcp_server(tool: &str, a: &Map<String, Value>) -> Option<String> {
     if let Some(rest) = tool.strip_prefix("mcp__") {
         return rest.split("__").next().filter(|s| !s.is_empty()).map(str::to_owned);
     }
+    if let Some(server) = s(a, "anthropic.mcp.server.name").filter(|x| !x.is_empty()) {
+        return Some(server.to_owned());
+    }
     if a.contains_key("mcp.method.name") || a.contains_key("mcp.session.id") {
         return Some(s(a, "mcp.server.name").or_else(|| s(a, "server.address")).unwrap_or("unnamed MCP server").to_owned());
     }
     None
+}
+
+/// The subagent a span runs under: its nearest `Agent`/`Task` tool ancestor (from span parents).
+fn subagent_of(anc: &[&Record]) -> Option<String> {
+    let sub = anc.iter().find(|sp| sp.name == "claude_code.tool" && s(&sp.attrs, "tool_name").is_some_and(|t| SUBAGENT_TOOLS.contains(&t)))?;
+    let id = s(&sub.attrs, "tool_use_id").map(str::to_owned).or_else(|| sub.span_id.clone()).unwrap_or_default();
+    Some(format!("subagent {}", &id[id.len().saturating_sub(6)..]))
 }
 
 fn ancestors<'a>(spans: &HashMap<&'a str, &'a Record>, first: Option<&str>) -> Vec<&'a Record> {
@@ -407,9 +424,8 @@ pub fn attribute(recs: &[Record]) -> Attribution {
     let turn_no: HashMap<&str, usize> = turns.iter().enumerate().filter_map(|(i, s)| Some((s.span_id.as_deref()?, i + 1))).collect();
     for c in &mut calls {
         let anc = ancestors(&spans, c.parent.as_deref());
-        if let Some(sub) = anc.iter().find(|sp| sp.name == "claude_code.tool" && s(&sp.attrs, "tool_name").is_some_and(|t| SUBAGENT_TOOLS.contains(&t))) {
-            let id = s(&sub.attrs, "tool_use_id").map(str::to_owned).or_else(|| sub.span_id.clone()).unwrap_or_default();
-            c.agent = format!("subagent {}", &id[id.len().saturating_sub(6)..]);
+        if let Some(sub) = subagent_of(&anc) {
+            c.agent = sub;
         } else if let Some(q) = c.query_source.as_deref().filter(|q| q.starts_with("agent")) {
             c.agent = format!("subagent ({q})");
         }
@@ -422,12 +438,13 @@ pub fn attribute(recs: &[Record]) -> Attribution {
     }
     // tools: tool_result events, and tool spans
     let mut tools: Vec<Tool> = vec![];
-    // Claude Code emits both a tool span and a tool_result event: count the events then
-    let have_tool_events = recs.iter().any(|r| r.kind == "event" && r.name.ends_with("tool_result"));
+    // Claude Code emits both a tool span and a tool_result event: count the spans then (they carry
+    // the span parents, the MCP server and the full tool name, which the event may redact)
+    let have_tool_spans = recs.iter().any(|r| r.kind == "span" && r.name == "claude_code.tool");
     for r in recs {
         let a = &r.attrs;
-        let is_event = r.kind == "event" && r.name.ends_with("tool_result") && r.ts_ns > 0;
-        let is_span = r.kind == "span" && (r.name == "claude_code.tool" || a.contains_key("mcp.method.name")) && !(r.name == "claude_code.tool" && have_tool_events);
+        let is_event = r.kind == "event" && r.name.ends_with("tool_result") && r.ts_ns > 0 && !have_tool_spans;
+        let is_span = r.kind == "span" && (r.name == "claude_code.tool" || a.contains_key("mcp.method.name"));
         if !is_event && !is_span {
             continue;
         }
@@ -439,7 +456,19 @@ pub fn attribute(recs: &[Record]) -> Attribution {
             (r.ts_ns, r.end_ns.unwrap_or(r.ts_ns))
         };
         let ok = if is_event { !txt(a, if a.contains_key("success") { "success" } else { "tool.success" }).eq_ignore_ascii_case("false") } else { r.status != Some(2) };
-        tools.push(Tool { ts, te, mcp_server: mcp_server(&name, a), name, ok });
+        let agent = if is_span { subagent_of(&ancestors(&spans, r.parent_id.as_deref())) } else { None };
+        tools.push(Tool {
+            ts,
+            te,
+            mcp_server: mcp_server(&name, a),
+            name,
+            ok,
+            service: r.service.clone(),
+            agent: agent.unwrap_or_else(|| "main".into()),
+            span: if is_span { r.span_id.clone() } else { None },
+            parent: if is_span { r.parent_id.clone() } else { None },
+            task: r.task_id.clone(),
+        });
     }
     tools.sort_by_key(|t| t.te);
     // tool results a call consumed: finished between the same agent's previous call and this one (inferred)

@@ -105,6 +105,14 @@ pub fn engine_ports() -> &'static [u16] {
     })
 }
 
+/// The engine service a process belongs to (process name, lower case, no extension), if any.
+#[must_use]
+pub fn engine_of_process(process: &str) -> Option<String> {
+    let stem = process.to_ascii_lowercase();
+    let stem = stem.trim_end_matches(".exe");
+    catalog().local.iter().find(|r| r.process.iter().any(|x| x == stem)).map(|r| r.service.clone())
+}
+
 /// An inference engine by the process listening on this machine, else by a distinctive port.
 /// `remote_private`: the peer is another machine on a private network (else this machine).
 #[must_use]
