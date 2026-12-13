@@ -13,6 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod accounting;
 #[cfg(feature = "ai")]
 pub mod ai;
+#[cfg(test)]
+mod bench_tests;
 pub mod activity;
 pub mod atlas;
 pub mod browser;
@@ -431,6 +433,8 @@ fn acquire_writer_lock_within(dir: &std::path::Path, patience: Duration) -> Resu
 /// Releases what must not outlive the app: on Linux, the privileged capture helpers. Call it
 /// when the app is about to exit; capture stops.
 pub fn shutdown() {
+    #[cfg(feature = "ai")]
+    let _ = ai::shutdown(std::time::Duration::from_secs(3));
     accounting::shutdown();
     #[cfg(target_os = "linux")]
     crate::networking::capture_helper::stop_all();

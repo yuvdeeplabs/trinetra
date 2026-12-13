@@ -323,6 +323,37 @@ fn num(v: Option<&number_data_point::Value>) -> Option<f64> {
     }
 }
 
+/// Most recent native model calls kept in memory for correlation with network observations.
+pub const RECENT_CALLS: usize = 500;
+
+static RECENT: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<attrib::ModelCall>>> = std::sync::OnceLock::new();
+
+fn recent() -> std::sync::MutexGuard<'static, std::collections::VecDeque<attrib::ModelCall>> {
+    RECENT.get_or_init(std::sync::Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Remembers the model calls of a received batch (bounded) and marks AI activity.
+pub fn note_batch(b: &Batch) {
+    if b.records.is_empty() {
+        return;
+    }
+    super::hw::activity();
+    let (calls, _, _) = attrib::model_calls(&b.records);
+    let mut r = recent();
+    for c in calls {
+        if r.len() >= RECENT_CALLS {
+            r.pop_front();
+        }
+        r.push_back(c);
+    }
+}
+
+/// Native model calls received recently (observed).
+#[must_use]
+pub fn recent_calls() -> Vec<attrib::ModelCall> {
+    recent().iter().cloned().collect()
+}
+
 // ------------------------------------------------------------------------------------------ storage
 
 pub struct Store {
@@ -351,7 +382,7 @@ impl Store {
     }
 
     pub fn add(&mut self, b: &Batch) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         {
             let mut st = tx.prepare_cached(
                 "insert into record(kind,ts_ns,end_ns,service,name,trace_id,span_id,parent_id,session_id,task_id,attrs,status)

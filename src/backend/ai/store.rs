@@ -34,7 +34,7 @@ impl Store {
     }
 
     pub fn add_answers(&mut self, answers: &[AnswerRecord]) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         {
             let mut st = tx.prepare_cached(
                 "insert into answer values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
@@ -62,7 +62,7 @@ impl Store {
     }
 
     pub fn add_usage(&mut self, hour: i64, rows: &[(UsageKey, u64, u64, bool)]) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         {
             let mut st = tx.prepare_cached(
                 "insert into usage values(?1,?2,?3,?4,?5,?6,?7,?8,?9)

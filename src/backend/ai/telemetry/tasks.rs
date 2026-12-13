@@ -345,7 +345,8 @@ pub fn run_task(spec: &TaskSpec, port: u16, db: Option<&Path>) -> Result<TaskRes
     let id: String = idb.iter().map(|b| format!("{b:02x}")).collect();
     let protect: Vec<&str> = if spec.protect.is_empty() { DEFAULT_PROTECT.to_vec() } else { spec.protect.iter().map(String::as_str).collect() };
     let start_ns = now_ns();
-    let conn = db.map(rusqlite::Connection::open).transpose().map_err(|e| e.to_string())?;
+    // opening through the store creates the schema if the receiver has not yet
+    let conn = db.map(|p| super::Store::open(p).map(|s| s.db)).transpose().map_err(|e| e.to_string())?;
     if let Some(c) = &conn {
         c.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
         c.execute(

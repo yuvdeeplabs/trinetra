@@ -18,6 +18,7 @@
 
 pub mod catalog;
 pub mod detect;
+pub mod hw;
 mod loopback;
 mod store;
 pub mod telemetry;
@@ -44,6 +45,8 @@ pub const MAX_USAGE_KEYS: usize = 1_024;
 pub const RECENT_ANSWERS: usize = 500;
 /// A connection idle this long is forgotten (its segment is analysed first).
 const IDLE_US: i64 = 120_000_000;
+/// A TCP connection that sent FIN or RST is released this long after its last packet
+const CLOSED_US: i64 = 2_000_000;
 /// A connection the tick has not labelled within this time is treated as not AI.
 const LABEL_WAIT_US: i64 = 10_000_000;
 
@@ -91,10 +94,17 @@ pub struct AnswerRecord {
     pub basis: &'static str,
     /// From a detector that is not validated for this kind of service
     pub experimental: bool,
-    /// Never known from the network
-    pub tokens: Option<u64>,
+    /// Native telemetry that reported the same model call (service name), if any: then the
+    /// tokens, model and cost below are observed from it; otherwise they are unknown (None)
+    pub corroborated_by: Option<String>,
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
     pub model: Option<String>,
-    pub cost: Option<f64>,
+    pub cost_usd: Option<f64>,
+    pub cost_basis: Option<String>,
+    /// GPU energy during the answer (engines on this machine only), estimated
+    pub gpu_energy_j: Option<f64>,
+    pub energy_basis: &'static str,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -171,6 +181,8 @@ pub fn init(data_dir: Option<PathBuf>) {
         return;
     }
     let db_path = data_dir.as_ref().map(|d| d.join("ai.sqlite"));
+    // one schema initialisation (WAL switch and tables) before any writer thread opens the file
+    let schema_error = db_path.as_ref().and_then(|p| init_schema(p).err());
     let (tx, rx) = sync_channel(QUEUE_FRAMES);
     let cloud = std::env::var_os("TRINETRA_AI_CLOUD_ANSWERS").is_some_and(|v| v == "1");
     if ENGINE
@@ -183,10 +195,55 @@ pub fn init(data_dir: Option<PathBuf>) {
         })
         .is_ok()
     {
-        let _ = std::thread::Builder::new().name("ai".into()).spawn(move || worker(&rx, data_dir));
+        if let (Some(err), Some(e)) = (schema_error, ENGINE.get()) {
+            lock(e).stats.store_error = Some(err);
+        }
+        spawn("ai", move || worker(&rx, data_dir));
         loopback::start();
+        hw::start(db_path.clone());
         telemetry::otlp::start(db_path, otlp_port());
     }
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// True once shutdown was requested: every AI thread exits its loop.
+pub(crate) fn stopping() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
+
+/// Spawns a named AI thread that `shutdown` waits for.
+pub(crate) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    if let Ok(h) = std::thread::Builder::new().name(name.into()).spawn(f) {
+        THREADS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(h);
+    }
+}
+
+/// Stops every AI thread (capture worker flushes usage, receiver drains its store queue) and waits
+/// up to `timeout`. Returns the names of threads still running when it gave up.
+pub fn shutdown(timeout: Duration) -> Vec<String> {
+    STOP.store(true, Ordering::Relaxed);
+    let deadline = Instant::now() + timeout;
+    let threads: Vec<_> = std::mem::take(&mut *THREADS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let mut late = vec![];
+    for h in threads {
+        while !h.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if h.is_finished() {
+            let _ = h.join();
+        } else {
+            late.push(h.thread().name().unwrap_or("?").to_owned());
+        }
+    }
+    late
+}
+
+fn init_schema(p: &std::path::Path) -> Result<(), String> {
+    drop(store::Store::open(p).map_err(|e| e.to_string())?);
+    let t = telemetry::Store::open(p).map_err(|e| e.to_string())?;
+    hw::schema(&t.db).map_err(|e| e.to_string())
 }
 
 /// Port of the in-process OTLP/HTTP receiver: `TRINETRA_OTLP_PORT`, else the OTLP default 4318.
@@ -247,6 +304,7 @@ pub fn note(
 }
 
 fn add_usage(s: &mut Shared, app: &str, service: AiService, bytes_in: u64, bytes_out: u64, now_unix: u64) {
+    hw::activity();
     let observed = service.observed;
     let uk = UsageKey { app: app.to_owned(), service };
     if s.usage.len() < MAX_USAGE_KEYS || s.usage.contains_key(&uk) {
@@ -283,7 +341,7 @@ pub fn snapshot() -> Option<Snapshot> {
         enabled: true,
         cloud_answers: e.cloud_answers.load(Ordering::Relaxed),
         usage,
-        answers: s.answers.iter().cloned().collect(),
+        answers: correlate(s.answers.iter().cloned().collect(), &telemetry::recent_calls()),
         stats,
         limits: serde_json::json!({
             "header_copy_bytes": HEADER_COPY, "queue_frames": QUEUE_FRAMES, "max_connections": MAX_CONNS,
@@ -293,17 +351,76 @@ pub fn snapshot() -> Option<Snapshot> {
         }),
         notes: vec![
             "answers, time to first response and durations are inferred from packet timing",
-            "tokens, models and costs are unknown unless an agent or engine reports them (native telemetry)",
+            "tokens, models and costs are unknown unless native telemetry reports the same call (corroborated_by)",
+            "GPU energy is estimated from whole-board power (engines on this machine only)",
             "engines on this machine are seen through the loopback source (see stats.loopback); if it is unavailable they are unknown, not absent",
             "the app using an engine on this machine is read from the OS socket table (inferred; short connections may be unattributed)",
         ],
     })
 }
 
+/// Joins network-inferred answers with native model calls and hardware samples. A native call that
+/// starts within 2 s with a compatible billing class corroborates an answer: its observed tokens,
+/// model and cost are attached (and counted once, from the native record). Engines on this machine
+/// get an estimated GPU energy; anything else stays unknown.
+#[must_use]
+pub fn correlate(mut answers: Vec<AnswerRecord>, native: &[telemetry::attrib::ModelCall]) -> Vec<AnswerRecord> {
+    use telemetry::attrib::{Billing, ModelCall};
+    let compatible = |a: &AnswerRecord, n: &ModelCall| match a.service.location {
+        Location::Local | Location::Remote => n.billing == Billing::Local,
+        Location::Cloud if a.service.kind == catalog::Kind::Web => n.billing == Billing::Web,
+        Location::Cloud => matches!(n.billing, Billing::Charged | Billing::Subscription | Billing::Unknown),
+    };
+    // every compatible pair within 2 s, assigned nearest first so each side is used at most once
+    let mut pairs: Vec<(i64, usize, usize)> = vec![];
+    for (i, a) in answers.iter().enumerate() {
+        let start_ns = a.answer.start_us * 1000;
+        for (j, n) in native.iter().enumerate() {
+            let d = (n.ts - start_ns).abs();
+            if d <= 2_000_000_000 && compatible(a, n) {
+                pairs.push((d, i, j));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    let (mut a_used, mut n_used) = (vec![false; answers.len()], vec![false; native.len()]);
+    for (_, i, j) in pairs {
+        if a_used[i] || n_used[j] {
+            continue;
+        }
+        (a_used[i], n_used[j]) = (true, true);
+        let (a, n) = (&mut answers[i], &native[j]);
+        a.corroborated_by = Some(n.service.clone());
+        a.tokens_in = Some(n.inp);
+        a.tokens_out = Some(n.out);
+        a.model.clone_from(&n.model);
+        a.cost_usd = n.cost;
+        a.cost_basis = Some(n.how.clone());
+    }
+    for a in &mut answers {
+        let start_ns = a.answer.start_us * 1000;
+        if a.service.location == Location::Local {
+            #[allow(clippy::cast_possible_truncation)]
+            let end_ns = start_ns + (a.answer.duration_ms * 1e6) as i64;
+            a.gpu_energy_j = hw::energy_j(start_ns, end_ns);
+            a.energy_basis = if a.gpu_energy_j.is_some() {
+                "estimated: whole-GPU board power during the answer (includes any other GPU work)"
+            } else {
+                "unknown: no GPU power samples for that interval"
+            };
+        } else {
+            a.energy_basis = "unknown: inference ran on another machine";
+        }
+    }
+    answers
+}
+
 struct Conn {
     seg: Segment,
     last_us: i64,
     first_us: i64,
+    /// FIN or RST seen
+    closing: bool,
     label: State,
 }
 
@@ -319,7 +436,8 @@ enum State {
 /// Addresses, ports and transport payload length from the copied headers. Allocation-free; only
 /// link types the capture uses. Never reads payload bytes.
 #[allow(clippy::many_single_char_names)]
-fn decode_frame(f: &Frame) -> Option<(ConnKey, Ev)> {
+/// Connection key, event, and whether the segment carries TCP FIN or RST.
+fn decode_frame(f: &Frame) -> Option<(ConnKey, Ev, bool)> {
     let d = &f.buf[..usize::from(f.len)];
     let be16 = |o: usize| d.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
     // link layer -> (offset of the IP header, ethertype or IP version hint)
@@ -363,9 +481,9 @@ fn decode_frame(f: &Frame) -> Option<(ConnKey, Ev)> {
         _ => return None,
     };
     let (sp, dp) = (be16(off)?, be16(off + 2)?);
-    let (len, udp) = match proto {
-        6 => (ip_payload.saturating_sub(u32::from(d.get(off + 12)? >> 4) * 4), false),
-        17 => (u32::from(be16(off + 4)?).saturating_sub(8), true),
+    let (len, udp, closing) = match proto {
+        6 => (ip_payload.saturating_sub(u32::from(d.get(off + 12)? >> 4) * 4), false, d.get(off + 13)? & 0x05 != 0),
+        17 => (u32::from(be16(off + 4)?).saturating_sub(8), true, false),
         _ => return None,
     };
     let up = if f.loopback {
@@ -382,7 +500,7 @@ fn decode_frame(f: &Frame) -> Option<(ConnKey, Ev)> {
         f.from_local
     };
     let key = if up { (src, sp, dst, dp, udp) } else { (dst, dp, src, sp, udp) };
-    Some((key, Ev { t_us: f.ts_us, up, len }))
+    Some((key, Ev { t_us: f.ts_us, up, len }, closing))
 }
 
 fn apply_label(c: &mut Conn, label: Option<&Label>, cloud: bool) {
@@ -406,7 +524,8 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
     }
     let mut conns: HashMap<ConnKey, Conn> = HashMap::new();
     let mut procs = loopback::Procs::default();
-    let mut found: Vec<(ConnKey, Answer)> = vec![];
+    // the label travels with the answer: the connection may be released before it is recorded
+    let mut found: Vec<(Label, Answer)> = vec![];
     let mut refused = 0u64;
     let mut last_maint = Instant::now();
     let mut last_flush = Instant::now();
@@ -417,6 +536,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        let stop = stopping();
         while batch.len() < 512 {
             match rx.try_recv() {
                 Ok(f) => batch.push(f),
@@ -427,7 +547,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
         {
             let mut s = lock(e);
             let now_unix = u64::try_from(unix_us() / 1_000_000).unwrap_or(0);
-            for (key, ev) in batch.drain(..).filter_map(|f| decode_frame(&f)) {
+            for (key, ev, closing) in batch.drain(..).filter_map(|f| decode_frame(&f)) {
                 if ev.len == 0 && !conns.contains_key(&key) {
                     continue;
                 }
@@ -435,8 +555,9 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                     refused += 1;
                     continue;
                 }
-                let c = conns.entry(key).or_insert_with(|| Conn { seg: Segment::new(), last_us: ev.t_us, first_us: ev.t_us, label: State::Pending });
+                let c = conns.entry(key).or_insert_with(|| Conn { seg: Segment::new(), last_us: ev.t_us, first_us: ev.t_us, closing: false, label: State::Pending });
                 c.last_us = ev.t_us;
+                c.closing |= closing;
                 if matches!(c.label, State::Pending) {
                     apply_label(c, s.labels.get(&key), cloud);
                 }
@@ -450,7 +571,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                             add_usage(&mut s, &l.app, svc.clone(), bi, bo, now_unix);
                         }
                         for a in c.seg.push(ev, &p, *engine, SEGMENT_CAP) {
-                            found.push((key, a));
+                            found.push((l.clone(), a));
                         }
                     }
                     State::Ignored => {}
@@ -476,19 +597,21 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                     apply_label(c, s.labels.get(key), cloud);
                 }
             }
-            conns.retain(|key, c| {
-                if let State::Analyse(_, engine) = &c.label {
+            conns.retain(|_, c| {
+                if let State::Analyse(l, engine) = &c.label {
                     for a in c.seg.poll(now, &p, *engine) {
-                        found.push((*key, a));
+                        found.push((l.clone(), a));
                     }
                 } else if matches!(c.label, State::Pending) && now - c.first_us > LABEL_WAIT_US {
                     c.label = State::Ignored;
                     c.seg = Segment::new();
                 }
-                let keep = now - c.last_us <= IDLE_US;
-                if !keep && let State::Analyse(_, engine) = &c.label {
+                // closed connections go once labelled (an unlabelled one waits: its answer may still count)
+                let closed = c.closing && now - c.last_us > CLOSED_US && !matches!(c.label, State::Pending);
+                let keep = now - c.last_us <= IDLE_US && !closed;
+                if !keep && let State::Analyse(l, engine) = &c.label {
                     for a in c.seg.close(&p, *engine) {
-                        found.push((*key, a));
+                        found.push((l.clone(), a));
                     }
                 }
                 keep
@@ -497,11 +620,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
             s.labels.retain(|k, _| conns.contains_key(k));
             let records: Vec<AnswerRecord> = found
                 .drain(..)
-                .filter_map(|(k, a)| {
-                    let l = s.labels.get(&k).cloned().or_else(|| match conns.get(&k).map(|c| &c.label) {
-                        Some(State::Analyse(l, _)) => Some(l.clone()),
-                        _ => None,
-                    })?;
+                .filter_map(|(l, a)| {
                     let svc = l.service?;
                     Some(AnswerRecord {
                         app: l.app,
@@ -509,9 +628,14 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                         service: svc,
                         answer: a,
                         basis: BASIS,
-                        tokens: None,
+                        corroborated_by: None,
+                        tokens_in: None,
+                        tokens_out: None,
                         model: None,
-                        cost: None,
+                        cost_usd: None,
+                        cost_basis: None,
+                        gpu_energy_j: None,
+                        energy_basis: "unknown",
                     })
                 })
                 .collect();
@@ -526,7 +650,8 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                 }
                 s.answers.push_back(r.clone());
             }
-            let usage: Vec<(UsageKey, u64, u64, bool)> = if last_flush.elapsed() >= Duration::from_secs(60) {
+            let flush = stop || last_flush.elapsed() >= Duration::from_secs(60);
+            let usage: Vec<(UsageKey, u64, u64, bool)> = if flush {
                 s.usage_pending.drain().map(|(k, v)| (k, v.0, v.1, v.2)).collect()
             } else {
                 vec![]
@@ -534,7 +659,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
             drop(s);
             if let Some(Ok(st)) = store.as_mut() {
                 let mut res = if records.is_empty() { Ok(()) } else { st.add_answers(&records) };
-                if last_flush.elapsed() >= Duration::from_secs(60) {
+                if flush {
                     last_flush = Instant::now();
                     let now_unix = now / 1_000_000;
                     res = res.and_then(|()| st.add_usage(now_unix / 3600, &usage)).and_then(|()| st.prune(now_unix));
@@ -542,9 +667,12 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                 if let Err(err) = res {
                     lock(e).stats.store_error = Some(err.to_string());
                 }
-            } else if last_flush.elapsed() >= Duration::from_secs(60) {
+            } else if flush {
                 last_flush = Instant::now();
             }
+        }
+        if stop {
+            return;
         }
     }
 }
@@ -553,6 +681,78 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
 #[allow(clippy::unreachable)]
 mod tests {
     use super::*;
+
+    fn call(ts_s: i64, billing: telemetry::attrib::Billing, service: &str) -> telemetry::attrib::ModelCall {
+        telemetry::attrib::ModelCall {
+            ts: ts_s * 1_000_000_000,
+            te: ts_s * 1_000_000_000 + 1,
+            model: Some("m".into()),
+            inp: 100,
+            out: 10,
+            cached: 0,
+            cost: Some(0.0),
+            how: "local ($0 API)".into(),
+            attempt: 1,
+            ok: true,
+            query_source: None,
+            span: None,
+            parent: None,
+            service: service.into(),
+            prompt: None,
+            billing,
+            billing_detail: String::new(),
+            provider: "p".into(),
+            session: None,
+            task: None,
+            agent: "main".into(),
+            answer: "a1".into(),
+            after_tools: vec![],
+            ignored_cost: None,
+        }
+    }
+
+    fn answer(start_s: i64, location: Location, kind: catalog::Kind) -> AnswerRecord {
+        AnswerRecord {
+            app: "a".into(),
+            service: AiService { service: "Ollama".into(), provider: "Ollama".into(), kind, location, basis: "test", observed: true },
+            answer: Answer { kind: detect::AnswerKind::Streamed, start_us: start_s * 1_000_000, ttfb_ms: 50.0, duration_ms: 500.0, request_bytes: 300, down_bytes: 3000, bursts: 9 },
+            basis: BASIS,
+            experimental: false,
+            corroborated_by: None,
+            tokens_in: None,
+            tokens_out: None,
+            model: None,
+            cost_usd: None,
+            cost_basis: None,
+            gpu_energy_j: None,
+            energy_basis: "unknown",
+        }
+    }
+
+    #[test]
+    fn correlation_matches_once_and_keeps_unknowns() {
+        use telemetry::attrib::Billing;
+        let answers = vec![
+            answer(100, Location::Remote, catalog::Kind::Engine),
+            answer(101, Location::Remote, catalog::Kind::Engine),
+            answer(200, Location::Cloud, catalog::Kind::Api),
+            answer(300, Location::Remote, catalog::Kind::Engine),
+        ];
+        // one local call near both 100 and 101 (closer to 101), one charged call far from 200, none at 300
+        let native = vec![call(101, Billing::Local, "claude-code"), call(203, Billing::Charged, "codex")];
+        let out = correlate(answers, &native);
+        assert_eq!(out[0].corroborated_by, None, "a native call is used once");
+        assert_eq!(out[1].corroborated_by.as_deref(), Some("claude-code"));
+        assert_eq!((out[1].tokens_in, out[1].tokens_out), (Some(100), Some(10)));
+        assert_eq!(out[2].corroborated_by, None, "3 s away: not the same call");
+        for a in [&out[0], &out[2], &out[3]] {
+            assert_eq!((a.tokens_in, a.model.as_ref(), a.cost_usd), (None, None, None), "unknown stays unknown");
+            assert!(a.energy_basis.starts_with("unknown"));
+        }
+        // a local network answer never matches a charged cloud call
+        let out = correlate(vec![answer(203, Location::Local, catalog::Kind::Engine)], &native);
+        assert_eq!(out[0].corroborated_by, None);
+    }
 
     #[test]
     fn decodes_direction_and_payload() {
@@ -573,7 +773,7 @@ mod tests {
         let mut buf = [0u8; HEADER_COPY];
         buf[..f.len()].copy_from_slice(&f);
         let fr = Frame { ts_us: 5, link: 1, from_local: true, loopback: false, len: 54, buf };
-        let (k, ev) = decode_frame(&fr).unwrap_or_else(|| unreachable!());
+        let (k, ev, _) = decode_frame(&fr).unwrap_or_else(|| unreachable!());
         assert_eq!(k, ("10.0.0.2".parse().unwrap_or_else(|_| unreachable!()), 50000, "10.0.0.9".parse().unwrap_or_else(|_| unreachable!()), 11434, false));
         assert_eq!((ev.up, ev.len), (true, 100));
     }
@@ -596,7 +796,7 @@ mod tests {
         let mut buf = [0u8; HEADER_COPY];
         buf[..f.len()].copy_from_slice(&f);
         let fr = Frame { ts_us: 1, link: 1, from_local: false, loopback: false, len: u16::try_from(f.len()).unwrap_or(0), buf };
-        let (k, ev) = decode_frame(&fr).unwrap_or_else(|| unreachable!());
+        let (k, ev, _) = decode_frame(&fr).unwrap_or_else(|| unreachable!());
         assert_eq!((k.1, k.3, k.4, ev.up, ev.len), (50001, 443, true, false, 1200));
     }
 

@@ -271,48 +271,12 @@ fn ai_agent_task_live() {
     };
     let model = std::env::var("TRINETRA_AI_TEST_MODEL").unwrap_or_else(|_| "qwen2.5-coder:1.5b".into());
     let dir = std::env::temp_dir().join(format!("trinetra-ai-task-{}", std::process::id()));
-    let proj = dir.join("proj");
-    std::fs::create_dir_all(&proj).unwrap();
-    std::fs::write(proj.join("calc.py"), "def add(a, b):\n    return a + b\n").unwrap();
-    std::fs::write(
-        proj.join("test_calc.py"),
-        "import unittest\nfrom calc import add, mul\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n    def test_mul(self):\n        self.assertEqual(mul(2, 3), 6)\n\nif __name__ == '__main__':\n    unittest.main()\n",
-    )
-    .unwrap();
     let db = dir.join("ai.sqlite");
+    let spec = agent_task_spec(&addr, &model, &dir);
     drop(Store::open(&db).unwrap());
     let port = 14_332;
     otlp::start(Some(db.clone()), port);
     std::thread::sleep(Duration::from_millis(300));
-    let claude = if cfg!(windows) { "claude.exe" } else { "claude" };
-    let env = vec![
-        ("ANTHROPIC_BASE_URL".into(), format!("http://{addr}")),
-        ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
-        ("ANTHROPIC_API_KEY".into(), String::new()),
-        ("ANTHROPIC_MODEL".into(), model.clone()),
-        ("ANTHROPIC_DEFAULT_HAIKU_MODEL".into(), model.clone()),
-        ("ANTHROPIC_DEFAULT_SONNET_MODEL".into(), model.clone()),
-        ("ANTHROPIC_DEFAULT_OPUS_MODEL".into(), model.clone()),
-        ("CLAUDE_CODE_SUBAGENT_MODEL".into(), model.clone()),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "1".into()),
-    ];
-    let spec = tasks::TaskSpec {
-        name: "add mul() to calc.py (Rust engine live test)".into(),
-        project: "ai-live".into(),
-        argv: vec![
-            claude.into(),
-            "-p".into(),
-            "Add a function mul(a, b) to calc.py that returns a * b. Edit calc.py only.".into(),
-            "--allowedTools".into(),
-            "Read,Edit,Write".into(),
-        ],
-        cwd: Some(proj.clone()),
-        verify: Some("python -m unittest -q".into()),
-        protect: vec![],
-        timeout: Duration::from_secs(300),
-        env,
-        flush: Duration::from_secs(4),
-    };
     let t0 = Instant::now();
     let r = tasks::run_task(&spec, port, Some(&db)).expect("task ran");
     println!("task {} exit {} in {:.0} s", r.id, r.exit_code, t0.elapsed().as_secs_f64());
@@ -343,4 +307,120 @@ fn ai_agent_task_live() {
     assert!(!at.calls.is_empty(), "no model calls attributed");
     assert!(at.calls.iter().all(|c| c.billing == attrib::Billing::Local));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A small Python project whose test fails until `mul` exists, and a Claude Code task spec that uses
+/// a LAN Ollama model (no cloud model).
+fn agent_task_spec(addr: &str, model: &str, dir: &std::path::Path) -> crate::backend::ai::telemetry::tasks::TaskSpec {
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("calc.py"), "def add(a, b):\n    return a + b\n").unwrap();
+    std::fs::write(
+        proj.join("test_calc.py"),
+        "import unittest\nfrom calc import add, mul\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n    def test_mul(self):\n        self.assertEqual(mul(2, 3), 6)\n\nif __name__ == '__main__':\n    unittest.main()\n",
+    )
+    .unwrap();
+    let claude = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let env = ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_MODEL"]
+        .iter()
+        .map(|k| ((*k).to_owned(), model.to_owned()))
+        .chain([
+            ("ANTHROPIC_BASE_URL".to_owned(), format!("http://{addr}")),
+            ("ANTHROPIC_AUTH_TOKEN".to_owned(), "ollama".to_owned()),
+            ("ANTHROPIC_API_KEY".to_owned(), String::new()),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_owned(), "1".to_owned()),
+        ])
+        .collect();
+    crate::backend::ai::telemetry::tasks::TaskSpec {
+        name: "add mul() to calc.py (Rust engine live test)".into(),
+        project: "ai-live".into(),
+        argv: vec![
+            claude.into(),
+            "-p".into(),
+            "Add a function mul(a, b) to calc.py that returns a * b. Edit calc.py only.".into(),
+            "--allowedTools".into(),
+            "Read,Edit,Write".into(),
+        ],
+        cwd: Some(proj),
+        verify: Some("python -m unittest -q".into()),
+        protect: vec![],
+        timeout: Duration::from_secs(300),
+        env,
+        flush: Duration::from_secs(4),
+    }
+}
+
+/// Whole engine on live traffic: Monitor (capture, loopback, OTLP receiver, hardware) + Claude Code on a
+/// LAN Ollama model: the network-inferred answer must be corroborated by the agent's own telemetry.
+/// With TRINETRA_AI_TEST_LOCAL_MODEL, local Ollama answers are also checked for GPU energy estimates.
+#[test]
+#[ignore = "live capture, Claude Code on a LAN Ollama, optional local model"]
+fn ai_integration_live() {
+    use crate::backend::ai::telemetry::tasks;
+    let Ok(addr) = std::env::var("TRINETRA_AI_TEST_OLLAMA") else {
+        println!("TRINETRA_AI_TEST_OLLAMA not set; skipped");
+        return;
+    };
+    let model = std::env::var("TRINETRA_AI_TEST_MODEL").unwrap_or_else(|_| "qwen2.5-coder:1.5b".into());
+    let port: u16 = 14_333;
+    let dir = std::env::temp_dir().join(format!("trinetra-ai-int-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(crate::backend::ai::otlp_port(), port, "run with TRINETRA_OTLP_PORT=14333");
+    let monitor = Monitor::start(Some(dir.clone()));
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) && monitor.now().state != crate::backend::MonitorState::Running {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let cpu0 = cpu_seconds();
+    let spec = agent_task_spec(&addr, &model, &dir);
+    let r = tasks::run_task(&spec, port, Some(&dir.join("ai.sqlite"))).expect("task ran");
+    println!("task {} exit {} verdict {:?}", r.id, r.exit_code, r.verification.as_ref().map(|v| v.verdict.clone()));
+    let mut local_truth = 0;
+    if let Ok(local_model) = std::env::var("TRINETRA_AI_TEST_LOCAL_MODEL") {
+        for p in ["Write a haiku about rivers.", "Explain TCP slow start in two sentences.", "Describe a cat in 40 words."] {
+            let body = format!(r#"{{"model":"{local_model}","messages":[{{"role":"user","content":"{p}"}}],"stream":true,"keep_alive":"30s","options":{{"num_predict":120}}}}"#);
+            let mut fresh = None;
+            if ask(&mut fresh, "127.0.0.1:11434", "/api/chat", &body, true).is_some() {
+                local_truth += 1;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+    std::thread::sleep(Duration::from_secs(10));
+    let snap = monitor.ai().expect("engine");
+    let cpu = cpu_seconds().zip(cpu0).map(|(a, b)| a - b);
+    let hw = crate::backend::ai::hw::snapshot();
+    let otlp = crate::backend::ai::telemetry::otlp::snapshot();
+    for a in &snap.answers {
+        println!(
+            "answer {:<8} {:?}/{:?} app {:<12} ttfb {:>6.0} ms dur {:>6.0} ms | corroborated by {:?} tokens {:?}/{:?} model {:?} cost {:?} ({:?}) | energy {:?} J ({})",
+            a.service.service, a.service.location, a.answer.kind, a.app, a.answer.ttfb_ms, a.answer.duration_ms,
+            a.corroborated_by, a.tokens_in, a.tokens_out, a.model, a.cost_usd, a.cost_basis, a.gpu_energy_j.map(f64::round), a.energy_basis
+        );
+    }
+    println!("hardware: devices {:?}", hw.devices.iter().map(|d| (&d.name, &d.hwid, d.collector)).collect::<Vec<_>>());
+    println!("hardware: available {:?} unavailable {:?} samples {} mean {:?} ms", hw.available, hw.unavailable, hw.samples, hw.sample_ms_mean.map(f64::round));
+    for p in &hw.ai_processes {
+        println!("ai process {} cpu {:.1}% rss {:.0} MB on_gpu {:?}", p.name, p.cpu_pct, p.rss_mb, p.on_gpu);
+    }
+    println!("receiver {:?} requests {} records {}", otlp.listening, otlp.requests, otlp.records);
+    println!("stats {:?}", snap.stats);
+    println!("process CPU over the run: {cpu:?} s");
+    let t = Instant::now();
+    let late = crate::backend::ai::shutdown(Duration::from_secs(5));
+    println!("AI shutdown {:.0} ms, threads still running: {late:?}", t.elapsed().as_secs_f64() * 1e3);
+    assert!(late.is_empty(), "AI threads did not stop: {late:?}");
+    crate::backend::shutdown();
+    let remote: Vec<_> = snap.answers.iter().filter(|a| a.service.location == crate::backend::ai::catalog::Location::Remote).collect();
+    assert!(!remote.is_empty(), "no network answer for the agent's model call");
+    assert!(remote.iter().any(|a| a.corroborated_by.as_deref() == Some("claude-code") && a.tokens_in.is_some()), "not corroborated");
+    assert!(snap.answers.iter().filter(|a| a.corroborated_by.is_none()).all(|a| a.tokens_in.is_none() && a.cost_usd.is_none()));
+    if local_truth > 0 {
+        let local: Vec<_> = snap.answers.iter().filter(|a| a.service.location == crate::backend::ai::catalog::Location::Local).collect();
+        assert_eq!(local.len(), local_truth);
+        if hw.devices.iter().any(|d| d.collector == "nvidia-smi") {
+            assert!(local.iter().all(|a| a.gpu_energy_j.is_some()), "GPU energy missing");
+        }
+    }
 }

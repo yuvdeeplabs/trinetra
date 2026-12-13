@@ -20,13 +20,17 @@ fn status(msg: String) {
 }
 
 pub(super) fn start() {
-    let _ = std::thread::Builder::new().name("ai-loopback".into()).spawn(|| {
-        loop {
+    super::spawn("ai-loopback", || {
+        while !super::stopping() {
             if let Err(err) = capture() {
                 status(format!("unavailable: {err} (engines on this machine are unknown; retry in {} s)", RETRY.as_secs()));
             }
-            std::thread::sleep(RETRY);
+            let t = std::time::Instant::now();
+            while t.elapsed() < RETRY && !super::stopping() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
         }
+        status("stopped".into());
     });
 }
 
@@ -49,13 +53,14 @@ fn capture() -> Result<(), String> {
     cap.filter(&filter, true).map_err(|e| e.to_string())?;
     let link = cap.get_datalink().0;
     status(format!("capturing on {name} ({filter})"));
-    loop {
+    while !super::stopping() {
         match cap.next_packet() {
             Ok(p) => super::push(p.header, p.data, link, false, true),
             Err(pcap::Error::TimeoutExpired) => {}
             Err(e) => return Err(e.to_string()),
         }
     }
+    Ok(())
 }
 
 /// Process names of sockets on this machine from the OS socket table (inferred attribution).

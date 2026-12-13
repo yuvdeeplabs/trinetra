@@ -57,7 +57,7 @@ pub fn start(db: Option<PathBuf>, port: u16) {
         return;
     }
     let (tx, rx) = sync_channel::<Batch>(QUEUE_BATCHES);
-    let _ = std::thread::Builder::new().name("ai-otlp-store".into()).spawn(move || {
+    crate::backend::ai::spawn("ai-otlp-store", move || {
         let path = db.unwrap_or_else(|| PathBuf::from(":memory:"));
         let mut store = match Store::open(&path) {
             Ok(s) => s,
@@ -72,7 +72,7 @@ pub fn start(db: Option<PathBuf>, port: u16) {
             }
         }
     });
-    let _ = std::thread::Builder::new().name("ai-otlp".into()).spawn(move || {
+    crate::backend::ai::spawn("ai-otlp", move || {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
             Ok(rt) => rt,
             Err(e) => {
@@ -96,7 +96,11 @@ async fn serve(port: u16, tx: SyncSender<Batch>) {
     status().listening = Some(addr.to_string());
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        if crate::backend::ai::stopping() {
+            status().listening = None;
+            return; // drops the queue sender: the store thread writes what is queued, then exits
+        }
+        let Ok(Ok((stream, _))) = tokio::time::timeout(Duration::from_millis(250), listener.accept()).await else { continue };
         let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
             status().busy += 1;
             continue; // dropped: the exporter retries
@@ -169,6 +173,7 @@ async fn handle(req: Request<Incoming>, tx: &SyncSender<Batch>) -> Response<Full
         Ok(b) => b,
         Err(e) => return reject(StatusCode::BAD_REQUEST, &e),
     };
+    super::note_batch(&batch);
     let (records, rolled) = (batch.records.len() as u64, batch.rollup.values().map(|v| u64::try_from(v.0).unwrap_or(0)).sum::<u64>());
     match tx.try_send(batch) {
         Ok(()) => {}
