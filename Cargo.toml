@@ -140,7 +140,7 @@ default-members = [".", "lib/sniffnet-packet-parser"]
 [workspace.package]
 authors = ["Trinetra contributors", "Giuliano Bellini (Sniffnet)"]
 edition = "2024"
-repository = "https://github.com/azz-kikkr/trinetra"
+repository = "https://github.com/yuvdeeplabs/trinetra"
 license = "MIT"
 
 #───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 # Troubleshooting
 
 If something here doesn't match what you see, please
-[open an issue](https://github.com/azz-kikkr/trinetra/issues/new/choose) with your platform,
+[open an issue](https://github.com/yuvdeeplabs/trinetra/issues/new/choose) with your platform,
 version and the message shown in the app. Remove addresses, host names and other private data
 from screenshots and logs.
 

@@ -129,4 +129,4 @@ with the same screen brightness and workload.
 ## Reporting
 Record results per platform as **pass, fail or not possible**. Attach `diag.log` lines, with
 addresses removed, for every failure. File them as a
-[test report](https://github.com/azz-kikkr/trinetra/issues/new?template=test_report.yml).
+[test report](https://github.com/yuvdeeplabs/trinetra/issues/new?template=test_report.yml).

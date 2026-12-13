@@ -9,7 +9,7 @@ Security fixes are made for the current public beta (v0.4.0-rc.1) and the latest
 ## Reporting a vulnerability
 
 Please report privately through GitHub:
-[**Report a vulnerability**](https://github.com/azz-kikkr/trinetra/security/advisories/new)
+[**Report a vulnerability**](https://github.com/yuvdeeplabs/trinetra/security/advisories/new)
 (Security tab → *Report a vulnerability*). Don't open a public issue for security problems.
 
 Include the affected version and platform, what an attacker could do, and steps to reproduce.

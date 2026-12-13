@@ -8,7 +8,7 @@ New features wait until it is validated.
 
 ## Reporting a bug or a test result
 
-[Open an issue](https://github.com/azz-kikkr/trinetra/issues/new/choose) and include:
+[Open an issue](https://github.com/yuvdeeplabs/trinetra/issues/new/choose) and include:
 
 - your operating system and version, and Trinetra's version (*About*);
 - what you did, what you expected and what happened, with any message shown in the app;

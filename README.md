@@ -7,8 +7,8 @@
 <p align="center"><strong>See beyond the connection.</strong> · त्रिनेत्र</p>
 
 <p align="center">
-  <a href="https://github.com/azz-kikkr/trinetra/releases/tag/v0.4.0-rc.1"><strong>Download the public beta (v0.4.0-rc.1)</strong></a>
-  · <a href="https://github.com/azz-kikkr/trinetra/releases/tag/v0.2.0">Stable v0.2.0</a>
+  <a href="https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.4.0-rc.1"><strong>Download the public beta (v0.4.0-rc.1)</strong></a>
+  · <a href="https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0">Stable v0.2.0</a>
   · <a href="docs/KNOWN-ISSUES.md">Known issues</a>
   · <a href="docs/VALIDATION-v0.4.md">Help validate it</a>
 </p>
@@ -29,18 +29,18 @@ Fastly) next to everyday desktop traffic.*
 ## Status: public beta
 
 **v0.4.0-rc.1 is a public beta.** Features are frozen while it is validated on real machines.
-**[v0.2.0](https://github.com/azz-kikkr/trinetra/releases/tag/v0.2.0) remains the stable
+**[v0.2.0](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0) remains the stable
 release**, marked *Latest* on GitHub, until that validation is complete.
 
 | Platform | Download (v0.4.0-rc.1) | Status |
 |---|---|---|
-| Windows 10/11 x64 | [Installer `.exe`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64-setup.exe) (12 MB) · [portable `.zip`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64-portable.zip) (19 MB). Needs [Npcap](https://npcap.com/#download). | Beta: every view used on one Windows 11 laptop |
-| Linux x64 (Ubuntu 24.04 and similar) | [`.deb`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_amd64.deb) (20 MB) · [`.AppImage`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_amd64.AppImage) (97 MB) | Beta: capture validated on a real machine; the v0.4 desktop is untested on a real desktop |
-| macOS 12+ | [Apple Silicon `.dmg`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_aarch64.dmg) · [Intel `.dmg`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64.dmg) (18 MB each) | Experimental: CI virtual machines only; Intel build never launched |
+| Windows 10/11 x64 | [Installer `.exe`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64-setup.exe) (12 MB) · [portable `.zip`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64-portable.zip) (19 MB). Needs [Npcap](https://npcap.com/#download). | Beta: every view used on one Windows 11 laptop |
+| Linux x64 (Ubuntu 24.04 and similar) | [`.deb`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_amd64.deb) (20 MB) · [`.AppImage`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_amd64.AppImage) (97 MB) | Beta: capture validated on a real machine; the v0.4 desktop is untested on a real desktop |
+| macOS 12+ | [Apple Silicon `.dmg`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_aarch64.dmg) · [Intel `.dmg`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/Trinetra_0.4.0-rc.1_x64.dmg) (18 MB each) | Experimental: CI virtual machines only; Intel build never launched |
 
 **None of the packages is code-signed.** Windows SmartScreen will warn about an unknown
 publisher, and macOS Gatekeeper will block the app until you allow it. Verify every download
-against [`SHA256SUMS.txt`](https://github.com/azz-kikkr/trinetra/releases/download/v0.4.0-rc.1/SHA256SUMS.txt):
+against [`SHA256SUMS.txt`](https://github.com/yuvdeeplabs/trinetra/releases/download/v0.4.0-rc.1/SHA256SUMS.txt):
 
 <details>
 <summary>SHA-256 checksums (v0.4.0-rc.1)</summary>
@@ -162,7 +162,7 @@ Details, workarounds and security advisories: [docs/KNOWN-ISSUES.md](docs/KNOWN-
 Per-platform matrix: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). If you have a Linux desktop,
 a Mac or a different Windows machine, the
 [native validation checklist](docs/VALIDATION-v0.4.md) takes about an hour, and a
-[test report](https://github.com/azz-kikkr/trinetra/issues/new?template=test_report.yml) helps a
+[test report](https://github.com/yuvdeeplabs/trinetra/issues/new?template=test_report.yml) helps a
 lot.
 
 ## Install

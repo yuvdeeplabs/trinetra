@@ -1,7 +1,7 @@
 # Live-testing checklist (v0.4.0-rc.1)
 
 About 20 minutes. Please report results in a
-[test report](https://github.com/azz-kikkr/trinetra/issues/new?template=test_report.yml).
+[test report](https://github.com/yuvdeeplabs/trinetra/issues/new?template=test_report.yml).
 Remove addresses, host names and other private data from screenshots.
 
 Tell us: OS and version, CPU, and on Linux the desktop environment and Wayland or X11.
