@@ -84,9 +84,10 @@ adds: `opentelemetry-proto`, `opentelemetry`, `opentelemetry_sdk`, `prost`, `pro
 (Apache-2.0; the OTLP message definitions are generated from the OpenTelemetry protocol
 specification, Apache-2.0), `hyper`, `hyper-util`, `http-body-util` (MIT), `regex`, `const-hex`,
 `httpdate` (MIT OR Apache-2.0), and Trinetra's own helper crate `trinetra-gpustats` with
-`windows-registry` (MIT OR Apache-2.0). On Windows it reads the operating system's GPU
-performance counters; it may start `nvidia-smi` (installed with NVIDIA's driver, not bundled) as a
-separate program for board power. No vendor SDK is linked.
+`windows-registry` (MIT OR Apache-2.0) and `libloading` (ISC). On Windows it reads the operating
+system's GPU performance counters. For NVIDIA GPUs it loads the driver's own NVML library at run
+time if present (not bundled, not linked); only if that fails does it start `nvidia-smi` (installed
+with NVIDIA's driver) as a separate, hidden program. No vendor SDK is linked.
 
 ## Frontend packages (bundled into the app's interface)
 React and React DOM (MIT), `@tauri-apps/api` (Apache-2.0 OR MIT).
