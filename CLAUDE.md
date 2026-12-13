@@ -79,6 +79,6 @@ timeout. Treat its output as untrusted; never delegate security, concurrency or 
 Log each task (id, tokens, seconds, accepted/reworked) in your final report.
 
 ## Commits
-`git -c user.name=azz-kikkr -c user.email=azz-kikkr@users.noreply.github.com commit`, message
+`git commit`, message
 ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never push; the lead
 integrates. Never put personal data, private addresses or machine names in the repo.

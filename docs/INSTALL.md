@@ -1,8 +1,8 @@
 # Installing Trinetra
 
-The public beta is [v0.4.0-rc.1](https://github.com/azz-kikkr/trinetra/releases/tag/v0.4.0-rc.1).
+The public beta is [v0.4.0-rc.1](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.4.0-rc.1).
 The stable release, marked *Latest* on GitHub, is
-[v0.2.0](https://github.com/azz-kikkr/trinetra/releases/tag/v0.2.0); its files are named
+[v0.2.0](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0); its files are named
 `Trinetra_0.2.0_…` and install the same way.
 What each platform supports and how it was validated: [`COMPATIBILITY.md`](COMPATIBILITY.md).
 
