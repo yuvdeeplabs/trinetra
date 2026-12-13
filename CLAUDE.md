@@ -16,7 +16,30 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
   visibility or naming). Optional extras (eBPF, browser extensions) stay optional; no mandatory
   privileged collector, vendor SDK or cloud dependency; cloud answer detection stays off by default;
   unknown is never reported as zero. Commits and pushes to this branch are permitted; merging into
-  `main` or publishing a release needs the owner's explicit approval. CI does not build `experimental/*` pushes.
+  `main` or publishing a release needs the owner's explicit approval. The beta's CI (`build.yml`) does not build
+  `experimental/*` pushes; `ai-experimental.yml` validates the `ai` build on Windows, Linux and macOS (no artifacts).
+
+## Permanent architecture requirements (owner, December 2026)
+- **OS agnostic:** Windows, Linux and macOS are first-class platforms.
+- **Hardware agnostic:** NVIDIA, AMD, Intel, Apple Silicon and CPU-only systems.
+- **AI provider agnostic:** local, remote (LAN) and cloud inference.
+- **Standalone-first**, local and private by default.
+- Platform- or vendor-specific collectors live behind common interfaces (e.g. `backend/ai/gpu.rs`
+  `GpuSource`, FFI in helper crates such as `lib/trinetra-gpustats`). The core engine, storage,
+  attribution, correlation and the desktop API stay platform-independent: no `cfg(target_os)` there.
+- A missing collector degrades to "unknown" with a stated reason, never to zero and never to an error.
+- Always state capability status as **tested** (run on real hardware or a CI machine), **supported**
+  (implemented and unit-tested, not yet run on that platform) or **unavailable** (with the reason).
+
+## Development policy: local inference first (owner, permanent)
+- Use the local Ollama on the owner's Windows laptop (RTX 4080), `http://127.0.0.1:11434`, model
+  `qwen-local:latest`, wherever practical: code analysis, boilerplate, test generation, repetitive
+  work and synthetic AI workloads. Use deterministic scripts and conventional tooling where AI is not needed.
+- Reserve cloud models for complex architecture, difficult debugging and critical code review.
+- Verify all locally generated work independently (compile, test, review); treat it as untrusted.
+- Check free RAM and VRAM before loading a model; don't disrupt other applications or run competing
+  inference; unload the model when done (`keep_alive: 0`).
+- Never silently fall back to paid API inference: if the local model is unavailable, say so.
 
 ## Layout
 - `src/backend/` — the one authoritative backend (`Monitor`). Child modules may add

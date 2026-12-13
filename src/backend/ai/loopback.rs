@@ -42,18 +42,32 @@ fn capture() -> Result<(), String> {
         .find(|d| d.flags.is_loopback() || d.name.ends_with("NPF_Loopback"))
         .ok_or("no loopback capture interface (on Windows, Npcap must be installed with loopback support)")?;
     let name = dev.name.clone();
-    let mut cap = pcap::Capture::from_device(dev)
-        .map_err(|e| e.to_string())?
-        .snaplen(i32::try_from(HEADER_COPY).unwrap_or(160))
-        .timeout(250)
-        .immediate_mode(true)
-        .buffer_size(1 << 20)
-        .open()
-        .map_err(|e| e.to_string())?;
     let filter = catalog::engine_ports().iter().map(|p| format!("tcp port {p}")).collect::<Vec<_>>().join(" or ");
-    cap.filter(&filter, true).map_err(|e| e.to_string())?;
+    let direct = pcap::Capture::from_device(dev).and_then(|c| {
+        c.snaplen(i32::try_from(HEADER_COPY).unwrap_or(160)).timeout(250).immediate_mode(true).buffer_size(1 << 20).open()
+    });
+    match direct {
+        Ok(mut cap) => {
+            cap.filter(&filter, true).map_err(|e| e.to_string())?;
+            status(format!("capturing on {name} ({filter})"));
+            read(cap)
+        }
+        // Linux without capture rights in this process: the same privilege boundary as the main
+        // capture, the trinetra-capture helper (it takes no filter, so the filter runs here)
+        #[cfg(target_os = "linux")]
+        Err(direct_err) => {
+            let mut cap = crate::networking::capture_helper::open(&name).map_err(|e| format!("{direct_err}; {e}"))?;
+            cap.filter(&filter, true).map_err(|e| e.to_string())?;
+            status(format!("capturing on {name} through the capture helper ({filter})"));
+            read(cap)
+        }
+        #[cfg(not(target_os = "linux"))]
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn read<T: pcap::Activated + ?Sized>(mut cap: pcap::Capture<T>) -> Result<(), String> {
     let link = cap.get_datalink().0;
-    status(format!("capturing on {name} ({filter})"));
     while !super::stopping() {
         match cap.next_packet() {
             Ok(p) => super::push(p.header, p.data, link, false, true),

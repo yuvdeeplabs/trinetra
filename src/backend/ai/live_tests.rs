@@ -404,7 +404,7 @@ fn ai_integration_live() {
             a.corroborated_by, a.tokens_in, a.tokens_out, a.model, a.cost_usd, a.cost_basis, a.gpu_energy_j.map(f64::round), a.energy_basis
         );
     }
-    println!("hardware: devices {:?}", hw.devices.iter().map(|d| (&d.name, &d.hwid, d.collector)).collect::<Vec<_>>());
+    println!("hardware: devices {:?}", hw.devices.iter().map(|d| (&d.name, &d.hwid, d.collector.as_str())).collect::<Vec<_>>());
     println!("hardware: available {:?} unavailable {:?} samples {} mean {:?} ms", hw.available, hw.unavailable, hw.samples, hw.sample_ms_mean.map(f64::round));
     for p in &hw.ai_processes {
         println!("ai process {} cpu {:.1}% rss {:.0} MB on_gpu {:?}", p.name, p.cpu_pct, p.rss_mb, p.on_gpu);

@@ -1,0 +1,87 @@
+name: ai-experimental
+
+# Cross-platform validation of the experimental AI observability build (cargo feature `ai`).
+# Lives only on experimental/ai-observability; the beta's workflow (build.yml) stays isolated
+# from experiments. Builds and tests only: no packages, no artifacts, no release.
+on:
+  push:
+    branches: [experimental/ai-observability]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-experimental-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ai:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: ubuntu-24.04
+            name: Linux
+          - os: macos-latest # Apple Silicon
+            name: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ai-${{ matrix.name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libelf-dev zlib1g-dev pkg-config libpcap-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libfontconfig1-dev libasound2-dev libx11-dev
+      - name: Npcap SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://npcap.com/dist/npcap-sdk-1.15.zip -OutFile npcap-sdk.zip
+          Expand-Archive npcap-sdk.zip -DestinationPath npcap-sdk
+          "LIB=$env:LIB;$pwd\npcap-sdk\Lib\x64" | Out-File -Append $env:GITHUB_ENV
+      - name: Lints, with and without AI
+        shell: bash
+        run: |
+          cargo clippy -p sniffnet --features ai -- -D warnings
+          cargo clippy -p sniffnet -- -D warnings
+      # Windows runners can't install the Npcap runtime, so the engine tests are compiled there
+      # and run on a real Windows machine; the GPU counter crate's tests run everywhere.
+      - name: Engine tests with AI
+        if: runner.os != 'Windows'
+        run: cargo test -p sniffnet --lib --features ai
+      - name: Engine tests with AI (compile only)
+        if: runner.os == 'Windows'
+        run: cargo test -p sniffnet --lib --features ai --no-run
+      - name: GPU counter crate
+        run: cargo test -p trinetra-gpustats
+      - name: Hardware sources on this runner (what is detected, what is unknown)
+        if: runner.os != 'Windows'
+        run: cargo test -p sniffnet --lib --features ai backend::ai::hw::live -- --ignored --nocapture
+      - name: Intel Mac (compile only)
+        if: runner.os == 'macOS'
+        run: cargo check -p sniffnet --lib --features ai --target x86_64-apple-darwin
+      - name: Desktop shell with and without AI
+        shell: bash
+        run: |
+          mkdir -p desktop/dist   # the frontend is not built here; the shell only embeds it
+          cargo check -p trinetra --features ai
+          cargo check -p trinetra
+      - name: Desktop interface types
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tsc --noEmit
