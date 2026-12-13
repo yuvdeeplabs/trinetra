@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 const RETRY: Duration = Duration::from_secs(60);
 /// The OS socket table is read at most this often (only when a new loopback connection appears).
-const PROCS_REFRESH: Duration = Duration::from_secs(2);
+/// A socket-table read costs about 13 ms on Windows (measured); at most one per this period
+const PROCS_REFRESH: Duration = Duration::from_secs(5);
 
 fn status(msg: String) {
     if let Some(e) = ENGINE.get() {
@@ -69,6 +70,8 @@ pub(super) struct Procs {
     by_port: HashMap<u16, String>,
     listening: HashMap<u16, String>,
     at: Option<Instant>,
+    pub(super) cost_ms: f64,
+    pub(super) reads: u64,
 }
 
 impl Procs {
@@ -76,8 +79,12 @@ impl Procs {
         if self.at.is_some_and(|t| t.elapsed() < PROCS_REFRESH) {
             return;
         }
-        self.at = Some(Instant::now());
-        let Ok(all) = listeners::get_all() else { return };
+        let t0 = Instant::now();
+        self.at = Some(t0);
+        self.reads += 1;
+        let all = listeners::get_all();
+        self.cost_ms += t0.elapsed().as_secs_f64() * 1e3;
+        let Ok(all) = all else { return };
         self.by_port.clear();
         self.listening.clear();
         for l in all {

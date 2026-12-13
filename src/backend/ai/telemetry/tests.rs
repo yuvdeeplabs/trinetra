@@ -1,7 +1,7 @@
 //! Privacy canaries through every content-bearing shape (JSON and protobuf, spans and logs, nested
 //! kvlists and arrays), decoding, storage bounds, and the receiver end to end.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::unnecessary_wraps)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::unnecessary_wraps, clippy::panic, clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
 use super::*;
 use opentelemetry_proto::tonic::common::v1::{ArrayValue, KeyValueList};
@@ -132,9 +132,13 @@ fn store_is_bounded_and_queryable() {
 }
 
 fn post(port: u16, path: &str, ctype: &str, extra: &str, body: &[u8]) -> u16 {
+    send(port, "POST", path, &format!("127.0.0.1:{port}"), ctype, extra, body)
+}
+
+fn send(port: u16, method: &str, path: &str, host: &str, ctype: &str, extra: &str, body: &[u8]) -> u16 {
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-    write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n", body.len()).unwrap();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n", body.len()).unwrap();
     s.write_all(body).unwrap();
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
@@ -163,6 +167,180 @@ fn receiver_end_to_end() {
     assert_eq!(post(port, "/v1/traces", "application/json", "", b"{not json"), 400);
     assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &vec![0u8; MAX_BODY + 1]), 413);
     let st = otlp::snapshot();
-    assert_eq!((st.requests, st.protobuf, st.json, st.rejected), (3, 2, 1, 4));
-    assert_eq!(st.records, 5);
+    // the gzip copy of the same export is a duplicate: acknowledged, not counted or stored again
+    assert_eq!((st.requests, st.protobuf, st.json, st.rejected, st.duplicates), (2, 1, 1, 4, 1));
+    assert_eq!(st.records as usize, from_traces(&traces()).records.len() + from_logs(&logs()).records.len());
+}
+
+fn wait_listening(r: &otlp::Receiver) {
+    let t0 = std::time::Instant::now();
+    while r.status().listening.is_none() && t0.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(r.status().listening.is_some(), "{:?}", r.status().error);
+}
+
+fn wait_stored(r: &otlp::Receiver, n: u64) {
+    let t0 = std::time::Instant::now();
+    while r.status().stored < n && t0.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn count(db: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(db).unwrap().query_row("select count(*) from record", [], |r| r.get(0)).unwrap()
+}
+
+fn temp_db(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("trinetra-otlp-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d.join("ai.sqlite")
+}
+
+#[test]
+fn receiver_refuses_what_is_not_a_local_exporter() {
+    let port = 14_341;
+    let r = otlp::Receiver::spawn(None, port, 8);
+    wait_listening(&r);
+    let pb = traces().encode_to_vec();
+    let json = serde_json::to_vec(&logs()).unwrap();
+    // a web page's own name re-pointed at 127.0.0.1 (DNS rebinding)
+    assert_eq!(send(port, "POST", "/v1/traces", "evil.example:14341", "application/x-protobuf", "", &pb), 403);
+    // web pages are refused; the optional browser extension is not
+    assert_eq!(post(port, "/v1/logs", "application/json", "Origin: https://example.com\r\n", &json), 403);
+    assert_eq!(post(port, "/v1/logs", "application/json", "Origin: null\r\n", &json), 403);
+    assert_eq!(send(port, "POST", "/v1/logs", "localhost:14341", "application/json", "Origin: moz-extension://abc\r\n", &json), 200);
+    // no CORS preflight approval, no other paths or methods
+    assert_eq!(send(port, "OPTIONS", "/v1/traces", "127.0.0.1:14341", "application/json", "Origin: https://example.com\r\n", b""), 404);
+    assert_eq!(send(port, "GET", "/v1/traces", "127.0.0.1:14341", "application/json", "", b""), 404);
+    assert_eq!(post(port, "/v1/../v1/traces", "application/x-protobuf", "", &pb), 404);
+    // malformed and hostile payloads
+    assert_eq!(post(port, "/v1/traces", "text/plain", "", &pb), 415);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &[0xff; 64]), 400);
+    let mut bomb = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    for _ in 0..64 {
+        bomb.write_all(&vec![0u8; 1 << 20]).unwrap(); // 64 MiB of zeros, about 64 KB compressed
+    }
+    let bomb = bomb.finish().unwrap();
+    assert!(bomb.len() < MAX_BODY);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "Content-Encoding: gzip\r\n", &bomb), 400);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "Content-Encoding: gzip\r\n", b"not gzip"), 400);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &vec![0u8; MAX_BODY + 1]), 413);
+    // still serving after all of it
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &pb), 200);
+    let st = r.status();
+    assert_eq!((st.requests, st.rejected), (2, 11));
+    assert!(r.stop(std::time::Duration::from_secs(5)));
+}
+
+#[test]
+fn duplicate_exports_are_stored_once() {
+    let port = 14_342;
+    let db = temp_db("dup");
+    let r = otlp::Receiver::spawn(Some(db.clone()), port, 8);
+    wait_listening(&r);
+    let pb = traces().encode_to_vec();
+    let json_logs = serde_json::to_vec(&logs()).unwrap();
+    let spans = from_traces(&traces()).records.len() as u64;
+    let log_records = from_logs(&logs()).records.len() as u64;
+    // an exporter retrying the same payload
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &pb), 200);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &pb), 200);
+    assert_eq!(post(port, "/v1/logs", "application/json", "", &json_logs), 200);
+    assert_eq!(post(port, "/v1/logs", "application/json", "", &json_logs), 200);
+    // the same spans re-encoded (another batch, JSON): same trace and span ids, not stored again
+    assert_eq!(post(port, "/v1/traces", "application/json", "", &serde_json::to_vec(&traces()).unwrap()), 200);
+    wait_stored(&r, spans + log_records);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let st = r.status();
+    assert_eq!(st.duplicates, 2);
+    assert_eq!(st.stored, spans + log_records, "{st:?}");
+    assert!(r.stop(std::time::Duration::from_secs(5)));
+    assert_eq!(count(&db), i64::try_from(spans + log_records).unwrap());
+}
+
+#[test]
+fn saturated_store_pushes_back_and_loses_nothing_accepted() {
+    let port = 14_343;
+    let db = temp_db("sat");
+    let r = otlp::Receiver::spawn(Some(db.clone()), port, 2);
+    wait_listening(&r);
+    assert_eq!(post(port, "/v1/logs", "application/json", "", &serde_json::to_vec(&logs()).unwrap()), 200);
+    wait_stored(&r, 1);
+    let base = r.status().stored;
+    // another writer holds the database (a slow disk, a backup): the store thread waits
+    let blocker = rusqlite::Connection::open(&db).unwrap();
+    blocker.execute_batch("begin exclusive").unwrap();
+    let mut accepted = 0u64;
+    let mut refused = 0;
+    for i in 0..40u64 {
+        let mut t = traces();
+        t.resource_spans[0].scope_spans[0].spans[0].span_id = (i + 1).to_be_bytes().to_vec(); // distinct spans
+        match post(port, "/v1/traces", "application/x-protobuf", "", &t.encode_to_vec()) {
+            200 => accepted += 1,
+            503 => refused += 1,
+            c => panic!("unexpected {c}"),
+        }
+    }
+    assert!(refused > 0, "the bounded queue never filled");
+    blocker.execute_batch("commit").unwrap();
+    drop(blocker);
+    wait_stored(&r, base + accepted);
+    let st = r.status();
+    assert_eq!(st.busy, refused);
+    assert_eq!(st.stored, base + accepted, "{st:?}");
+    assert_eq!(st.store_error, None);
+    assert!(r.stop(std::time::Duration::from_secs(5)));
+}
+
+#[test]
+fn restart_keeps_data_and_dedups_across_restarts() {
+    let port = 14_344;
+    let db = temp_db("restart");
+    let pb = traces().encode_to_vec();
+    let spans = from_traces(&traces()).records.len() as i64;
+    let r = otlp::Receiver::spawn(Some(db.clone()), port, 8);
+    wait_listening(&r);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &pb), 200);
+    wait_stored(&r, 1);
+    assert!(r.stop(std::time::Duration::from_secs(5)), "receiver did not stop");
+    assert_eq!(count(&db), spans);
+    // same port and database again; the exporter re-sends what it was unsure about
+    let r = otlp::Receiver::spawn(Some(db.clone()), port, 8);
+    wait_listening(&r);
+    assert_eq!(post(port, "/v1/traces", "application/x-protobuf", "", &pb), 200);
+    assert_eq!(post(port, "/v1/logs", "application/json", "", &serde_json::to_vec(&logs()).unwrap()), 200);
+    wait_stored(&r, 1);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(r.stop(std::time::Duration::from_secs(5)));
+    assert_eq!(count(&db), spans + from_logs(&logs()).records.len() as i64);
+}
+
+#[test]
+fn events_sharing_a_span_are_all_kept() {
+    // an agent emits several events (API request, tool result, ...) inside one span context: each is
+    // a distinct record, while a span re-sent with the same ids is the same record
+    let ev = |t: u64, name: &str| LogRecord {
+        time_unix_nano: t,
+        trace_id: vec![0x11; 16],
+        span_id: vec![0x22; 8],
+        attributes: vec![kv("event.name", sv(name))],
+        ..LogRecord::default()
+    };
+    let req = ExportLogsServiceRequest {
+        resource_logs: vec![ResourceLogs {
+            resource: resource(),
+            scope_logs: vec![ScopeLogs { log_records: vec![ev(10, "api_request"), ev(20, "tool_result"), ev(30, "api_request")], ..ScopeLogs::default() }],
+            ..ResourceLogs::default()
+        }],
+    };
+    let b = from_logs(&req);
+    assert_eq!(b.records.len(), 3);
+    let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    assert_eq!(s.add(&b).unwrap(), 3);
+    let spans = from_traces(&traces());
+    assert_eq!(s.add(&spans).unwrap(), spans.records.len() as u64);
+    assert_eq!(s.add(&spans).unwrap(), 0, "the same span again");
+    assert_eq!(s.add(&b).unwrap(), 3, "events carry no identity of their own: payload-level dedup handles retries");
 }

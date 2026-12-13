@@ -20,6 +20,7 @@ pub mod catalog;
 pub mod detect;
 pub mod hw;
 mod loopback;
+pub mod report;
 mod store;
 pub mod telemetry;
 
@@ -47,6 +48,9 @@ pub const RECENT_ANSWERS: usize = 500;
 const IDLE_US: i64 = 120_000_000;
 /// A TCP connection that sent FIN or RST is released this long after its last packet
 const CLOSED_US: i64 = 2_000_000;
+/// The worker processes queued frames at most once per this period
+const BATCH_PERIOD: Duration = Duration::from_millis(20);
+const BATCH: usize = 4096;
 /// A connection the tick has not labelled within this time is treated as not AI.
 const LABEL_WAIT_US: i64 = 10_000_000;
 
@@ -119,7 +123,24 @@ pub struct Stats {
     pub store_error: Option<String>,
     /// Loopback source status (engines on this machine)
     pub loopback: Option<String>,
+    /// The engine's own cost (wall time spent working, ms since start)
+    pub cost: Cost,
 }
+
+/// Time the AI engine spends on its own work, per component (ms since start; wall time of
+/// CPU-bound sections, so it approximates CPU time).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Cost {
+    pub worker_ms: f64,
+    pub worker_wakeups: u64,
+    /// Labelling in the monitor tick (`note`)
+    pub labelling_ms: f64,
+    /// OS socket table reads for loopback attribution
+    pub socket_table_ms: f64,
+    pub socket_table_reads: u64,
+}
+
+static NOTE_NS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
@@ -176,11 +197,88 @@ fn unix_us() -> i64 {
 }
 
 /// Starts the engine once per process. `data_dir`: where `ai.sqlite` is written (None: memory only).
+/// User settings (`ai.json` in the data directory). AI observability is off until the user turns
+/// it on, even in a build that includes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub enabled: bool,
+    /// Unvalidated answer detection for cloud services (experimental)
+    pub cloud_answers: bool,
+}
+
+fn settings_file(dir: &std::path::Path) -> PathBuf {
+    dir.join("ai.json")
+}
+
+/// Settings from the data directory (defaults when absent or unreadable). `TRINETRA_AI=1` turns AI
+/// observability on regardless (tests, headless use).
+#[must_use]
+pub fn settings(dir: Option<&std::path::Path>) -> Settings {
+    let mut s: Settings = dir.and_then(|d| std::fs::read(settings_file(d)).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    s.enabled |= std::env::var_os("TRINETRA_AI").is_some_and(|v| v == "1");
+    s
+}
+
+/// Saves the settings. Turning AI observability on starts it now; turning it off stops it now
+/// (turning it on again in the same session needs a restart, because its threads have ended).
+///
+/// # Errors
+/// When the settings can't be written.
+pub fn set_settings(dir: &std::path::Path, s: &Settings) -> Result<(), String> {
+    let tmp = dir.join("ai.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, settings_file(dir)).map_err(|e| e.to_string())?;
+    if let Some(e) = ENGINE.get() {
+        e.cloud_answers.store(s.cloud_answers, Ordering::Relaxed);
+    }
+    if s.enabled {
+        init(Some(dir.to_path_buf()));
+    } else if running() {
+        let _ = shutdown(Duration::from_secs(3));
+    }
+    Ok(())
+}
+
+/// The engine is running (started and not stopped).
+#[must_use]
+pub fn running() -> bool {
+    ENGINE.get().is_some() && !stopping()
+}
+
+/// The engine was stopped in this session and can't start again until the app restarts.
+#[must_use]
+pub fn restart_needed() -> bool {
+    ENGINE.get().is_some() && stopping()
+}
+
+static DB_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// `ai.sqlite`, when the engine runs with a data directory.
+#[must_use]
+pub fn db_path() -> Option<PathBuf> {
+    DB_PATH.get().cloned()
+}
+
+/// Starts the engine if the user turned it on (see [`settings`]).
+pub fn init_if_enabled(data_dir: Option<PathBuf>) {
+    let s = settings(data_dir.as_deref());
+    if s.enabled {
+        init(data_dir);
+        if let Some(e) = ENGINE.get() {
+            e.cloud_answers.fetch_or(s.cloud_answers, Ordering::Relaxed);
+        }
+    }
+}
+
 pub fn init(data_dir: Option<PathBuf>) {
     if ENGINE.get().is_some() {
         return;
     }
     let db_path = data_dir.as_ref().map(|d| d.join("ai.sqlite"));
+    if let Some(p) = &db_path {
+        let _ = DB_PATH.set(p.clone());
+    }
     // one schema initialisation (WAL switch and tables) before any writer thread opens the file
     let schema_error = db_path.as_ref().and_then(|p| init_schema(p).err());
     let (tx, rx) = sync_channel(QUEUE_FRAMES);
@@ -211,6 +309,11 @@ static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new())
 /// True once shutdown was requested: every AI thread exits its loop.
 pub(crate) fn stopping() -> bool {
     STOP.load(Ordering::Relaxed)
+}
+
+/// Registers a thread that `shutdown` waits for.
+pub(crate) fn adopt(h: std::thread::JoinHandle<()>) {
+    THREADS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(h);
 }
 
 /// Spawns a named AI thread that `shutdown` waits for.
@@ -290,6 +393,14 @@ pub fn note(
     now_unix: u64,
 ) {
     let Some(e) = ENGINE.get() else { return };
+    let t0 = Instant::now();
+    note_inner(e, key, app, host, remote_private, bytes_in, bytes_out, now_unix);
+    #[allow(clippy::cast_possible_truncation)]
+    NOTE_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn note_inner(e: &Engine, key: ConnKey, app: &str, host: Option<&str>, remote_private: bool, bytes_in: u64, bytes_out: u64, now_unix: u64) {
     let (_, _, remote, rport, _) = key;
     let service = host
         .and_then(catalog::by_host)
@@ -337,6 +448,10 @@ pub fn snapshot() -> Option<Snapshot> {
     let mut stats = s.stats.clone();
     stats.frames = e.frames.load(Ordering::Relaxed);
     stats.queue_dropped = e.dropped.load(Ordering::Relaxed);
+    #[allow(clippy::cast_precision_loss)]
+    {
+        stats.cost.labelling_ms = NOTE_NS.load(Ordering::Relaxed) as f64 / 1e6;
+    }
     Some(Snapshot {
         enabled: true,
         cloud_answers: e.cloud_answers.load(Ordering::Relaxed),
@@ -421,6 +536,8 @@ struct Conn {
     first_us: i64,
     /// FIN or RST seen
     closing: bool,
+    /// Loopback payload bytes (in, out) not yet added to usage (the tick never sees loopback)
+    unreported: (u64, u64),
     label: State,
 }
 
@@ -529,15 +646,23 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
     let mut refused = 0u64;
     let mut last_maint = Instant::now();
     let mut last_flush = Instant::now();
-    let mut batch: Vec<Frame> = Vec::with_capacity(512);
+    let mut batch: Vec<Frame> = Vec::with_capacity(BATCH);
+    let mut last_batch = Instant::now();
     loop {
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(f) => batch.push(f),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        // frames carry capture timestamps, so batching them costs no timing accuracy: wake at most
+        // once per BATCH_PERIOD instead of once per frame
+        if let Some(rest) = BATCH_PERIOD.checked_sub(last_batch.elapsed()) {
+            std::thread::sleep(rest);
+        }
+        last_batch = Instant::now();
         let stop = stopping();
-        while batch.len() < 512 {
+        let busy = Instant::now();
+        while batch.len() < BATCH {
             match rx.try_recv() {
                 Ok(f) => batch.push(f),
                 Err(_) => break,
@@ -545,8 +670,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
         }
         let cloud = e.cloud_answers.load(Ordering::Relaxed);
         {
-            let mut s = lock(e);
-            let now_unix = u64::try_from(unix_us() / 1_000_000).unwrap_or(0);
+            let s = lock(e);
             for (key, ev, closing) in batch.drain(..).filter_map(|f| decode_frame(&f)) {
                 if ev.len == 0 && !conns.contains_key(&key) {
                     continue;
@@ -555,7 +679,7 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                     refused += 1;
                     continue;
                 }
-                let c = conns.entry(key).or_insert_with(|| Conn { seg: Segment::new(), last_us: ev.t_us, first_us: ev.t_us, closing: false, label: State::Pending });
+                let c = conns.entry(key).or_insert_with(|| Conn { seg: Segment::new(), last_us: ev.t_us, first_us: ev.t_us, closing: false, unreported: (0, 0), label: State::Pending });
                 c.last_us = ev.t_us;
                 c.closing |= closing;
                 if matches!(c.label, State::Pending) {
@@ -563,12 +687,14 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                 }
                 match &c.label {
                     State::Analyse(l, engine) => {
-                        if key.2.is_loopback()
-                            && let Some(svc) = &l.service
-                        {
-                            // the tick never sees loopback: payload bytes are counted here
-                            let (bi, bo) = if ev.up { (0, u64::from(ev.len)) } else { (u64::from(ev.len), 0) };
-                            add_usage(&mut s, &l.app, svc.clone(), bi, bo, now_unix);
+                        if key.2.is_loopback() && l.service.is_some() {
+                            // the tick never sees loopback: payload bytes are counted here (added to usage
+                            // once per second, in maintenance)
+                            if ev.up {
+                                c.unreported.1 += u64::from(ev.len);
+                            } else {
+                                c.unreported.0 += u64::from(ev.len);
+                            }
                         }
                         for a in c.seg.push(ev, &p, *engine, SEGMENT_CAP) {
                             found.push((l.clone(), a));
@@ -583,7 +709,8 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                 }
             }
         }
-        if last_maint.elapsed() >= Duration::from_secs(1) {
+        // on stop too: the last loopback bytes, answers and usage are written before the thread ends
+        if stop || last_maint.elapsed() >= Duration::from_secs(1) {
             last_maint = Instant::now();
             let now = unix_us();
             {
@@ -597,7 +724,14 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                     apply_label(c, s.labels.get(key), cloud);
                 }
             }
+            let mut loop_usage: Vec<(Label, u64, u64)> = vec![];
             conns.retain(|_, c| {
+                if c.unreported != (0, 0)
+                    && let State::Analyse(l, _) = &c.label
+                {
+                    loop_usage.push((l.clone(), c.unreported.0, c.unreported.1));
+                    c.unreported = (0, 0);
+                }
                 if let State::Analyse(l, engine) = &c.label {
                     for a in c.seg.poll(now, &p, *engine) {
                         found.push((l.clone(), a));
@@ -617,6 +751,12 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
                 keep
             });
             let mut s = lock(e);
+            let now_unix = u64::try_from(now / 1_000_000).unwrap_or(0);
+            for (l, bi, bo) in loop_usage {
+                if let Some(svc) = l.service {
+                    add_usage(&mut s, &l.app, svc, bi, bo, now_unix);
+                }
+            }
             s.labels.retain(|k, _| conns.contains_key(k));
             let records: Vec<AnswerRecord> = found
                 .drain(..)
@@ -670,6 +810,12 @@ fn worker(rx: &Receiver<Frame>, data_dir: Option<PathBuf>) {
             } else if flush {
                 last_flush = Instant::now();
             }
+        }
+        {
+            let mut s = lock(e);
+            s.stats.cost.worker_ms += busy.elapsed().as_secs_f64() * 1e3;
+            s.stats.cost.worker_wakeups += 1;
+            (s.stats.cost.socket_table_ms, s.stats.cost.socket_table_reads) = (procs.cost_ms, procs.reads);
         }
         if stop {
             return;

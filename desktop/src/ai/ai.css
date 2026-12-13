@@ -1,0 +1,14 @@
+/* AI observability page: only what the shared styles don't already provide. */
+.ai-page { display: flex; flex-direction: column; gap: 28px; }
+.ai-page h2 { font-family: var(--display); font-size: 18px; font-weight: 600; }
+.ai-section { display: flex; flex-direction: column; gap: 10px; }
+.ev {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--slate); color: var(--text-2); white-space: nowrap; vertical-align: 1px;
+}
+.ev-observed { border-color: var(--glacier); color: var(--glacier); }
+.ev-reported { border-color: var(--gold); color: var(--gold); }
+.ev-estimated { border-style: dashed; }
+.ev-unknown { opacity: 0.75; }
+.ai-unknown { color: var(--text-2); }
+.ai-actions { display: flex; gap: 8px; }

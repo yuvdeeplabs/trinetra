@@ -18,6 +18,8 @@ import Bindu from "./bindu/Bindu";
 import River from "./river/River";
 import Atlas from "./atlas/Atlas";
 import Lab from "./lab/Lab";
+import AI from "./ai/AI";
+import { aiStatus } from "./ai/aiApi";
 import { ContextMenuHost } from "./ui/ContextMenu";
 import { SearchHost } from "./ui/Search";
 import { targetLabel } from "./ui/target";
@@ -34,7 +36,8 @@ const SECTIONS: { id: Section; label: string; glyph: string }[] = [
   { id: "history", label: "History", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2" },
 ];
 const ABOUT = { id: "about" as const, label: "About", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5" };
-const NAV = [...SECTIONS, ABOUT];
+const AI_SECTION: { id: Section; label: string; glyph: string } = { id: "ai", label: "AI", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" };
+const NAV = [...SECTIONS, AI_SECTION, ABOUT];
 
 function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string, string>; onOpenApp: (id: string) => void }) {
   const apps = useStableRanking(s.apps.filter((a) => totalOf(a) > 0), totalOf);
@@ -78,6 +81,13 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [stack, setStack] = useState<Frame[]>([{ section: "metro" }]);
+  // the AI section exists only in builds that include AI observability
+  const [aiBuilt, setAiBuilt] = useState(false);
+  useEffect(() => {
+    aiStatus()
+      .then((s) => setAiBuilt(s.built))
+      .catch(() => setAiBuilt(false));
+  }, []);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("trinetra.onboarded") === "1");
   const requested = useRef(new Set<string>());
   const content = useRef<HTMLElement>(null);
@@ -238,6 +248,8 @@ export default function App() {
     page = <Networks appName={appName} />;
   } else if (top.section === "history") {
     page = <History appName={appName} />;
+  } else if (top.section === "ai") {
+    page = <AI />;
   } else {
     page = <Metro snapshot={snapshot} icons={icons} />;
   }
@@ -251,7 +263,7 @@ export default function App() {
           Trinetra
         </div>
         <ul role="list">
-          {NAV.map((s) => (
+          {[...SECTIONS, ...(aiBuilt ? [AI_SECTION] : []), ABOUT].map((s) => (
             <li key={s.id} className={s.id === "about" ? "nav-end" : undefined}>
               <button
                 type="button"

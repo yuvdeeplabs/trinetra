@@ -88,6 +88,11 @@ fn monitor_bench() {
     let _ = std::fs::remove_dir_all(&dir);
     let (base_cpu, base_ws, _) = proc_stats().unwrap();
     let t_start = Instant::now();
+    #[cfg(feature = "ai")]
+    if !none {
+        std::fs::create_dir_all(&dir).unwrap();
+        super::ai::init(Some(dir.clone())); // opt-in: on for the AI build's rounds
+    }
     let monitor = (!none).then(|| Monitor::start(Some(dir.clone())));
     if let Some(m) = &monitor {
         while t_start.elapsed() < Duration::from_secs(20) && m.now().state != super::MonitorState::Running {
@@ -127,7 +132,18 @@ fn monitor_bench() {
         std::thread::sleep(Duration::from_secs(8)); // let the last answers close (outside the measured window)
         m.ai()
     })
-    .map(|s| format!("answers {} of {} generations sent (incl. warm-up); {:?}", s.answers.len(), gen_ms.len() + 1, s.stats));
+    .map(|s| {
+        let hw = crate::backend::ai::hw::snapshot();
+        format!(
+            "answers {} of {} generations sent (incl. warm-up); hw samples {} mean {:?} ms; cost {:?}; {:?}",
+            s.answers.len(),
+            gen_ms.len() + 1,
+            hw.samples,
+            hw.sample_ms_mean,
+            s.stats.cost,
+            s.stats
+        )
+    });
     #[cfg(not(feature = "ai"))]
     let ai_stats: Option<String> = None;
     let t_stop = Instant::now();

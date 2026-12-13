@@ -332,13 +332,18 @@ fn recent() -> std::sync::MutexGuard<'static, std::collections::VecDeque<attrib:
     RECENT.get_or_init(std::sync::Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Remembers the model calls of a received batch (bounded) and marks AI activity.
-pub fn note_batch(b: &Batch) {
+/// The model calls in a received batch.
+#[must_use]
+pub fn calls_of(b: &Batch) -> Vec<attrib::ModelCall> {
     if b.records.is_empty() {
-        return;
+        return vec![];
     }
+    attrib::model_calls(&b.records).0
+}
+
+/// Remembers model calls (bounded) for correlation and marks AI activity.
+pub fn note_calls(calls: Vec<attrib::ModelCall>) {
     super::hw::activity();
-    let (calls, _, _) = attrib::model_calls(&b.records);
     let mut r = recent();
     for c in calls {
         if r.len() >= RECENT_CALLS {
@@ -371,6 +376,10 @@ impl Store {
                service text, name text, trace_id text, span_id text, parent_id text, session_id text, task_id text,
                attrs text, status integer);
              create index if not exists record_task on record(task_id, ts_ns);
+             drop index if exists record_span;
+             delete from record where kind = 'span' and span_id is not null and id not in
+               (select min(id) from record where kind = 'span' and span_id is not null group by trace_id, span_id);
+             create unique index if not exists record_span_id on record(trace_id, span_id) where kind = 'span' and span_id is not null;
              create index if not exists record_ts on record(ts_ns);
              create table if not exists span_rollup(task_id text, service text, name text, minute integer, n integer, total_ns integer,
                primary key(task_id, service, name, minute));
@@ -381,18 +390,20 @@ impl Store {
         Ok(Self { db, inserts: 0 })
     }
 
-    pub fn add(&mut self, b: &Batch) -> rusqlite::Result<()> {
+    /// Writes a batch; returns the records written (a span already stored is not written again).
+    pub fn add(&mut self, b: &Batch) -> rusqlite::Result<u64> {
         let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut written = 0u64;
         {
             let mut st = tx.prepare_cached(
-                "insert into record(kind,ts_ns,end_ns,service,name,trace_id,span_id,parent_id,session_id,task_id,attrs,status)
+                "insert or ignore into record(kind,ts_ns,end_ns,service,name,trace_id,span_id,parent_id,session_id,task_id,attrs,status)
                  values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             )?;
             for r in &b.records {
-                st.execute(params![
+                written += st.execute(params![
                     r.kind, r.ts_ns, r.end_ns, r.service, r.name, r.trace_id, r.span_id, r.parent_id, r.session_id, r.task_id,
                     Value::Object(r.attrs.clone()).to_string(), r.status
-                ])?;
+                ])? as u64;
             }
             let mut ru = tx.prepare_cached(
                 "insert into span_rollup values (?1,?2,?3,?4,?5,?6) on conflict(task_id,service,name,minute)
@@ -408,7 +419,7 @@ impl Store {
             self.inserts = 0;
             self.prune()?;
         }
-        Ok(())
+        Ok(written)
     }
 
     pub fn prune(&mut self) -> rusqlite::Result<()> {

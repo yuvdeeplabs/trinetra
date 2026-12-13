@@ -36,86 +36,175 @@ pub struct Status {
     pub handle_us_total: u64,
     pub store_error: Option<String>,
     pub last_error: Option<String>,
+    /// Exports received again (exporter retries): acknowledged, not stored twice
+    pub duplicates: u64,
+    /// Records written to the store (spans already stored are not written again)
+    pub stored: u64,
 }
 
-static STATUS: OnceLock<Mutex<Status>> = OnceLock::new();
+/// Exports remembered for duplicate detection (an exporter that retries sends the same payload).
+const RECENT_PAYLOADS: usize = 4096;
 
-fn status() -> std::sync::MutexGuard<'static, Status> {
-    STATUS.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+type Shared = Arc<Mutex<Status>>;
+
+fn lock(s: &Shared) -> std::sync::MutexGuard<'_, Status> {
+    s.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Receiver state and counters.
+/// The app's receiver (started by [`start`]).
+static MAIN: OnceLock<Shared> = OnceLock::new();
+
+/// Receiver state and counters of the app's receiver.
 #[must_use]
 pub fn snapshot() -> Status {
-    status().clone()
+    MAIN.get().map(|s| lock(s).clone()).unwrap_or_default()
 }
 
-/// Starts the receiver once. `db`: `ai.sqlite` (None: kept in a bounded in-memory database).
+/// Starts the app's receiver once (stopped by the AI engine's shutdown). `db`: `ai.sqlite` (None: a
+/// bounded in-memory database).
 pub fn start(db: Option<PathBuf>, port: u16) {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
+    let shared = Shared::default();
+    if MAIN.set(Arc::clone(&shared)).is_err() {
         return;
     }
-    let (tx, rx) = sync_channel::<Batch>(QUEUE_BATCHES);
-    crate::backend::ai::spawn("ai-otlp-store", move || {
-        let path = db.unwrap_or_else(|| PathBuf::from(":memory:"));
-        let mut store = match Store::open(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                status().store_error = Some(e.to_string());
-                return;
-            }
-        };
-        while let Ok(b) = rx.recv() {
-            if let Err(e) = store.add(&b) {
-                status().store_error = Some(e.to_string());
-            }
-        }
-    });
-    crate::backend::ai::spawn("ai-otlp", move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                status().error = Some(e.to_string());
-                return;
-            }
-        };
-        rt.block_on(serve(port, tx));
-    });
+    let r = Receiver::spawn_with(db, port, QUEUE_BATCHES, shared);
+    for h in r.threads {
+        crate::backend::ai::adopt(h);
+    }
 }
 
-async fn serve(port: u16, tx: SyncSender<Batch>) {
+/// One receiver: a listener thread and a storage thread behind a bounded queue.
+pub struct Receiver {
+    status: Shared,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Receiver {
+    /// Starts a receiver on 127.0.0.1:`port` with a store queue of `queue` batches.
+    #[must_use]
+    pub fn spawn(db: Option<PathBuf>, port: u16, queue: usize) -> Self {
+        Self::spawn_with(db, port, queue, Shared::default())
+    }
+
+    fn spawn_with(db: Option<PathBuf>, port: u16, queue: usize, status: Shared) -> Self {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = sync_channel::<Batch>(queue.max(1));
+        let mut threads = vec![];
+        let st = Arc::clone(&status);
+        if let Ok(h) = std::thread::Builder::new().name("ai-otlp-store".into()).spawn(move || {
+            let path = db.unwrap_or_else(|| PathBuf::from(":memory:"));
+            let mut store = match Store::open(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    lock(&st).store_error = Some(e.to_string());
+                    return;
+                }
+            };
+            // ends when the listener drops its sender, after writing everything queued
+            while let Ok(b) = rx.recv() {
+                let r = store.add(&b);
+                let mut s = lock(&st);
+                match r {
+                    Ok(n) => s.stored += n,
+                    Err(e) => s.store_error = Some(e.to_string()),
+                }
+            }
+        }) {
+            threads.push(h);
+        }
+        let (st, sp) = (Arc::clone(&status), Arc::clone(&stop));
+        if let Ok(h) = std::thread::Builder::new().name("ai-otlp".into()).spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    lock(&st).error = Some(e.to_string());
+                    return;
+                }
+            };
+            rt.block_on(serve(port, tx, st, sp));
+        }) {
+            threads.push(h);
+        }
+        Self { status, stop, threads }
+    }
+
+    #[must_use]
+    pub fn status(&self) -> Status {
+        lock(&self.status).clone()
+    }
+
+    /// Stops listening, lets the store write what is queued, and waits up to `timeout`.
+    /// Returns false if a thread was still running.
+    pub fn stop(self, timeout: Duration) -> bool {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let deadline = Instant::now() + timeout;
+        let mut ok = true;
+        for h in self.threads {
+            while !h.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ok &= h.is_finished();
+            if h.is_finished() {
+                let _ = h.join();
+            }
+        }
+        ok
+    }
+}
+
+struct Ctx {
+    tx: SyncSender<Batch>,
+    status: Shared,
+    port: u16,
+    /// Hashes of recent payloads (bounded), for duplicate exports
+    seen: Mutex<(std::collections::HashSet<u128>, std::collections::VecDeque<u128>)>,
+}
+
+async fn serve(port: u16, tx: SyncSender<Batch>, status: Shared, stop: Arc<std::sync::atomic::AtomicBool>) {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            status().error = Some(format!("can't listen on {addr}: {e} (another OTLP receiver may be running)"));
+            lock(&status).error = Some(format!("can't listen on {addr}: {e} (another OTLP receiver may be running)"));
             return;
         }
     };
-    status().listening = Some(addr.to_string());
+    lock(&status).listening = Some(addr.to_string());
+    let ctx = Arc::new(Ctx { tx, status, port, seen: Mutex::default() });
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
-        if crate::backend::ai::stopping() {
-            status().listening = None;
-            return; // drops the queue sender: the store thread writes what is queued, then exits
+        if crate::backend::ai::stopping() || stop.load(std::sync::atomic::Ordering::Relaxed) {
+            lock(&ctx.status).listening = None;
+            // in-flight connections end with the runtime; dropping the context drops the queue
+            // sender: the store thread writes what is queued, then exits
+            return;
         }
         let Ok(Ok((stream, _))) = tokio::time::timeout(Duration::from_millis(250), listener.accept()).await else { continue };
         let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
-            status().busy += 1;
+            lock(&ctx.status).busy += 1;
             continue; // dropped: the exporter retries
         };
-        let tx = tx.clone();
+        let ctx = Arc::clone(&ctx);
         tokio::spawn(async move {
             let svc = hyper::service::service_fn(move |req| {
-                let tx = tx.clone();
-                async move { Ok::<_, std::convert::Infallible>(handle(req, &tx).await) }
+                let ctx = Arc::clone(&ctx);
+                async move { Ok::<_, std::convert::Infallible>(handle(req, &ctx).await) }
             });
             let conn = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(stream), svc);
             let _ = tokio::time::timeout(CONNECTION_TIMEOUT, conn).await;
             drop(permit);
         });
     }
+}
+
+/// Host header values a local exporter sends; anything else (a web page's name re-pointed at
+/// 127.0.0.1, "DNS rebinding") is refused.
+fn host_allowed(host: Option<&str>, port: u16) -> bool {
+    let Some(h) = host else { return true }; // HTTP/1.0 clients may omit it
+    let h = h.trim().to_ascii_lowercase();
+    let name = h.strip_suffix(&format!(":{port}")).unwrap_or(&h);
+    matches!(name, "127.0.0.1" | "localhost" | "[::1]")
 }
 
 fn reply(code: StatusCode, pb: bool, body: &'static [u8]) -> Response<Full<Bytes>> {
@@ -127,62 +216,91 @@ fn reply(code: StatusCode, pb: bool, body: &'static [u8]) -> Response<Full<Bytes
     r
 }
 
-fn reject(code: StatusCode, why: &str) -> Response<Full<Bytes>> {
-    let mut s = status();
+fn reject(st: &Shared, code: StatusCode, why: &str) -> Response<Full<Bytes>> {
+    let mut s = lock(st);
     s.rejected += 1;
     s.last_error = Some(why.chars().take(200).collect());
     reply(code, false, b"")
 }
 
-async fn handle(req: Request<Incoming>, tx: &SyncSender<Batch>) -> Response<Full<Bytes>> {
+async fn handle(req: Request<Incoming>, ctx: &Ctx) -> Response<Full<Bytes>> {
     let t0 = Instant::now();
+    let st = &ctx.status;
     let kind = match (req.method().as_str(), req.uri().path()) {
         ("POST", "/v1/traces") => 0,
         ("POST", "/v1/logs") => 1,
         ("POST", "/v1/metrics") => 2,
-        _ => return reject(StatusCode::NOT_FOUND, "unknown path or method"),
+        _ => return reject(st, StatusCode::NOT_FOUND, "unknown path or method"),
     };
     let h = req.headers();
+    if !host_allowed(h.get(hyper::header::HOST).and_then(|v| v.to_str().ok()), ctx.port) {
+        return reject(st, StatusCode::FORBIDDEN, "Host is not this machine's loopback name (refused)");
+    }
     if let Some(o) = h.get(hyper::header::ORIGIN).and_then(|v| v.to_str().ok())
         && !o.starts_with("moz-extension://")
         && !o.starts_with("chrome-extension://")
     {
-        return reject(StatusCode::FORBIDDEN, "request from a web page refused");
+        return reject(st, StatusCode::FORBIDDEN, "request from a web page refused");
     }
     let ctype = h.get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     let pb = ctype.contains("protobuf");
     if !pb && !ctype.contains("json") {
-        return reject(StatusCode::UNSUPPORTED_MEDIA_TYPE, "content type must be protobuf or JSON");
+        return reject(st, StatusCode::UNSUPPORTED_MEDIA_TYPE, "content type must be protobuf or JSON");
     }
     let gzip = h.get(hyper::header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()) == Some("gzip");
     let Ok(body) = Limited::new(req.into_body(), MAX_BODY).collect().await.map(http_body_util::Collected::to_bytes) else {
-        return reject(StatusCode::PAYLOAD_TOO_LARGE, "body larger than the limit or unreadable");
+        return reject(st, StatusCode::PAYLOAD_TOO_LARGE, "body larger than the limit or unreadable");
     };
     let n = body.len();
     let raw: Vec<u8> = if gzip {
         let mut out = Vec::new();
         let limit = u64::try_from(MAX_INFLATED).unwrap_or(u64::MAX);
         if flate2::read::GzDecoder::new(&body[..]).take(limit).read_to_end(&mut out).is_err() {
-            return reject(StatusCode::BAD_REQUEST, "bad gzip");
+            return reject(st, StatusCode::BAD_REQUEST, "bad gzip");
         }
         out
     } else {
         body.to_vec()
     };
+    // an exporter that retries (timeout, 503) sends the same payload again: accept it, store it once
+    let digest = ring::digest::digest(&ring::digest::SHA256, &raw);
+    // signal kind in the first byte, then 120 bits of the payload's SHA-256
+    let key = digest.as_ref().iter().take(15).fold(u128::from(kind), |a, b| (a << 8) | u128::from(*b));
+    {
+        let seen = ctx.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.0.contains(&key) {
+            drop(seen);
+            lock(st).duplicates += 1;
+            return reply(StatusCode::OK, pb, if pb { b"" } else { b"{}" });
+        }
+    }
     let batch = match decode(kind, pb, &raw) {
         Ok(b) => b,
-        Err(e) => return reject(StatusCode::BAD_REQUEST, &e),
+        Err(e) => return reject(st, StatusCode::BAD_REQUEST, &e),
     };
-    super::note_batch(&batch);
     let (records, rolled) = (batch.records.len() as u64, batch.rollup.values().map(|v| u64::try_from(v.0).unwrap_or(0)).sum::<u64>());
-    match tx.try_send(batch) {
+    let calls = super::calls_of(&batch);
+    match ctx.tx.try_send(batch) {
         Ok(()) => {}
         Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-            status().busy += 1;
+            // not remembered as seen: the retry must be stored
+            lock(st).busy += 1;
             return reply(StatusCode::SERVICE_UNAVAILABLE, pb, b"");
         }
     }
-    let mut s = status();
+    {
+        let mut seen = ctx.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.1.len() >= RECENT_PAYLOADS
+            && let Some(old) = seen.1.pop_front()
+        {
+            seen.0.remove(&old);
+        }
+        if seen.0.insert(key) {
+            seen.1.push_back(key);
+        }
+    }
+    super::note_calls(calls);
+    let mut s = lock(st);
     s.requests += 1;
     s.records += records;
     s.rolled_up += rolled;

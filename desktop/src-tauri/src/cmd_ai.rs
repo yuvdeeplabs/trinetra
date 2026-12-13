@@ -1,0 +1,95 @@
+//! Tauri commands: AI observability (experimental). Present in every build so the UI can say
+//! whether the build includes it; the engine itself exists only with the `ai` feature, and runs
+//! only after the user turns it on.
+
+use tauri::Manager as _;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStatus {
+    /// This build includes AI observability (cargo feature `ai`)
+    built: bool,
+    enabled: bool,
+    running: bool,
+    /// Turned off in this session: turning it on again takes effect after a restart
+    restart_needed: bool,
+    cloud_answers: bool,
+}
+
+#[cfg(feature = "ai")]
+mod imp {
+    use trinetra_core::backend::ai;
+
+    pub fn status(dir: Option<&std::path::Path>) -> super::AiStatus {
+        let s = ai::settings(dir);
+        super::AiStatus { built: true, enabled: s.enabled, running: ai::running(), restart_needed: ai::restart_needed(), cloud_answers: s.cloud_answers }
+    }
+
+    pub fn set(dir: Option<&std::path::Path>, enabled: bool, cloud_answers: bool) -> Result<(), String> {
+        let dir = dir.ok_or("no data directory")?;
+        ai::set_settings(dir, &ai::Settings { enabled, cloud_answers })
+    }
+
+    pub fn overview(window_secs: i64) -> Result<serde_json::Value, String> {
+        let o = ai::report::overview(window_secs).ok_or("AI observability is off")?;
+        serde_json::to_value(o).map_err(|e| e.to_string())
+    }
+
+    pub fn accept(task_id: &str, accepted: bool) -> Result<bool, String> {
+        let db = ai::db_path().ok_or("AI observability is off")?;
+        ai::telemetry::tasks::accept(&db, task_id, accepted, None)
+    }
+}
+
+#[cfg(not(feature = "ai"))]
+mod imp {
+    const NOT_BUILT: &str = "This build of Trinetra doesn't include AI observability";
+
+    pub fn status(_: Option<&std::path::Path>) -> super::AiStatus {
+        super::AiStatus { built: false, enabled: false, running: false, restart_needed: false, cloud_answers: false }
+    }
+
+    pub fn set(_: Option<&std::path::Path>, _: bool, _: bool) -> Result<(), String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn overview(_: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn accept(_: &str, _: bool) -> Result<bool, String> {
+        Err(NOT_BUILT.into())
+    }
+}
+
+fn dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_local_data_dir().ok()
+}
+
+#[tauri::command(async)]
+pub fn ai_status(app: tauri::AppHandle) -> AiStatus {
+    imp::status(dir(&app).as_deref())
+}
+
+/// Turns AI observability on or off (saved; on starts it now, off stops it now).
+#[tauri::command(async)]
+pub fn ai_set_enabled(app: tauri::AppHandle, enabled: bool, cloud_answers: bool) -> Result<AiStatus, String> {
+    let d = dir(&app);
+    imp::set(d.as_deref(), enabled, cloud_answers)?;
+    Ok(imp::status(d.as_deref()))
+}
+
+/// Everything the engine knows about the last `window_secs`, each value with its evidence.
+#[tauri::command(async)]
+pub fn ai_overview(window_secs: i64) -> Result<serde_json::Value, String> {
+    imp::overview(window_secs.clamp(60, 30 * 86_400))
+}
+
+/// The user's own decision on an agent task's result (never set automatically).
+#[tauri::command(async)]
+pub fn ai_set_task_acceptance(task_id: String, accepted: bool) -> Result<bool, String> {
+    if task_id.len() > 64 || !task_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("not a task id".into());
+    }
+    imp::accept(&task_id, accepted)
+}

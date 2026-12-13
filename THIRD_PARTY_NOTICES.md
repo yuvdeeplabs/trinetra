@@ -79,6 +79,15 @@ on Linux also `libbpf-rs` (LGPL-2.1 OR BSD-2-Clause, used under BSD-2-Clause) an
 (MIT OR Apache-2.0).
 The complete list with versions is reproducible with `cargo metadata`.
 
+Experimental AI observability (cargo feature `ai`, off by default and not in released builds)
+adds: `opentelemetry-proto`, `opentelemetry`, `opentelemetry_sdk`, `prost`, `prost-derive`
+(Apache-2.0; the OTLP message definitions are generated from the OpenTelemetry protocol
+specification, Apache-2.0), `hyper`, `hyper-util`, `http-body-util` (MIT), `regex`, `const-hex`,
+`httpdate` (MIT OR Apache-2.0), and Trinetra's own helper crate `trinetra-gpustats` with
+`windows-registry` (MIT OR Apache-2.0). On Windows it reads the operating system's GPU
+performance counters; it may start `nvidia-smi` (installed with NVIDIA's driver, not bundled) as a
+separate program for board power. No vendor SDK is linked.
+
 ## Frontend packages (bundled into the app's interface)
 React and React DOM (MIT), `@tauri-apps/api` (Apache-2.0 OR MIT).
 

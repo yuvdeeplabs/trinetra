@@ -9,6 +9,10 @@ publish = false
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# AI observability (experimental, off by default; also off at run time until the user turns it on)
+ai = ["trinetra_core/ai"]
+
 [dependencies]
 trinetra_core = { package = "sniffnet", path = "../.." }
 tauri = { version = "2", features = ["tray-icon"] }

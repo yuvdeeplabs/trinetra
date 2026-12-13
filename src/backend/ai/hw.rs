@@ -1,8 +1,11 @@
 //! Capability-detected hardware telemetry for AI work. Collectors are probed at start and used only
 //! if present; a missing collector is reported with its reason and its metrics stay unknown.
 //!
-//! * NVIDIA GPUs: `nvidia-smi` (installed with the driver; no SDK linked), utilization, memory, board
-//!   power, and which processes hold a GPU context.
+//! * Windows, any vendor (AMD, Intel, NVIDIA): the WDDM GPU performance counters and the DirectX
+//!   adapter registry (`trinetra-gpustats`): utilization, memory, and utilization and memory per
+//!   process. These counters carry no power.
+//! * NVIDIA GPUs: `nvidia-smi` (installed with the driver; no SDK linked): board power (and, where
+//!   the WDDM counters are absent, utilization, memory and which processes hold a GPU context).
 //! * Linux AMD/Intel GPUs: DRM sysfs (`gpu_busy_percent`, hwmon `power1_average`), plain file reads.
 //! * AI processes (engines and agents): CPU and resident memory from the OS process table.
 //!
@@ -29,6 +32,8 @@ const PERIOD_NS: i64 = 2_000_000_000;
 const SCAN_PERIOD: Duration = Duration::from_secs(15);
 const ACTIVE_NS: i64 = 120_000_000_000;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// nvidia-smi's process list (only without the WDDM counters) changes slowly: read it this often
+const SMI_PIDS_PERIOD: Duration = Duration::from_secs(10);
 /// Process names treated as AI engines or agents (lower case, no extension).
 const AI_PROCESSES: &[&str] = &[
     "ollama", "ollama app", "ollama-exp", "llama-server", "lm studio", "lms", "vllm", "claude", "codex", "aider", "cursor", "gemini",
@@ -40,6 +45,8 @@ pub struct Device {
     pub hwid: Option<String>,
     pub name: String,
     pub collector: &'static str,
+    /// Windows adapter LUID (this boot)
+    pub luid: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -60,8 +67,18 @@ pub struct ProcSample {
     pub name: String,
     pub cpu_pct: f64,
     pub rss_mb: f64,
-    /// The driver lists this process as holding a GPU context (NVIDIA only; None = unknown)
+    /// Uses a GPU: from the WDDM counters (any vendor) or nvidia-smi's process list; None = unknown
     pub on_gpu: Option<bool>,
+    /// Per GPU: utilization and dedicated memory of this process (WDDM counters only)
+    pub gpu: Vec<ProcGpu>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProcGpu {
+    /// Index into `Status::devices`
+    pub device: usize,
+    pub util_pct: f64,
+    pub dedicated_mb: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -170,7 +187,7 @@ fn smi_devices() -> Result<Vec<Device>, String> {
             let f: Vec<&str> = l.split(',').map(str::trim).collect();
             // pci.device_id is 0xDDDDVVVV
             let hwid = f.get(1).and_then(|d| u32::from_str_radix(d.trim_start_matches("0x"), 16).ok()).map(|v| format!("pci:{:04x}:{:04x}", v & 0xffff, v >> 16));
-            Device { hwid, name: f.get(2).map_or_else(String::new, |s| (*s).to_owned()), collector: "nvidia-smi" }
+            Device { hwid, name: f.get(2).map_or_else(String::new, |s| (*s).to_owned()), collector: "nvidia-smi", luid: None }
         })
         .collect())
 }
@@ -194,12 +211,39 @@ fn parse_smi(out: &str, base: usize, ts: i64) -> Vec<GpuSample> {
         .collect()
 }
 
-fn smi_sample(base: usize, ts: i64) -> (Vec<GpuSample>, Vec<u32>) {
-    let gs = run("nvidia-smi", &[SMI_GPU, "--format=csv,noheader,nounits"]).map(|o| parse_smi(&o, base, ts)).unwrap_or_default();
-    let pids = run("nvidia-smi", &["--query-compute-apps=pid", "--format=csv,noheader,nounits"])
+fn smi_sample(ts: i64) -> Vec<GpuSample> {
+    run("nvidia-smi", &[SMI_GPU, "--format=csv,noheader,nounits"]).map(|o| parse_smi(&o, 0, ts)).unwrap_or_default()
+}
+
+fn smi_pids() -> Vec<u32> {
+    run("nvidia-smi", &["--query-compute-apps=pid", "--format=csv,noheader,nounits"])
         .map(|o| o.lines().filter_map(|l| l.trim().parse().ok()).collect())
-        .unwrap_or_default();
-    (gs, pids)
+        .unwrap_or_default()
+}
+
+/// Windows adapters that are live in the counters (registry entries can be left from an earlier
+/// boot), without the software renderer.
+fn wddm_devices(c: &mut trinetra_gpustats::Counters) -> Vec<(trinetra_gpustats::Adapter, Device)> {
+    let live: Vec<u64> = c.sample().map(|s| s.adapters.iter().map(|a| a.luid).collect()).unwrap_or_default();
+    trinetra_gpustats::adapters()
+        .into_iter()
+        .filter(|a| live.contains(&a.luid) && !a.software)
+        .map(|a| {
+            let d = Device { hwid: Some(format!("pci:{:04x}:{:04x}", a.vendor_id, a.device_id)), name: a.name.clone(), collector: "WDDM counters", luid: Some(a.luid) };
+            (a, d)
+        })
+        .collect()
+}
+
+/// nvidia-smi line index -> device index, only where the PCI id is unique on both sides (a PCI
+/// vendor/device pair names a model, not a board: identical GPUs are not matched).
+fn match_smi(smi: &[Device], devices: &[Device]) -> Vec<(usize, usize)> {
+    let count = |list: &[Device], h: &Option<String>| list.iter().filter(|d| d.hwid == *h).count();
+    smi.iter()
+        .enumerate()
+        .filter(|(_, d)| d.hwid.is_some() && count(smi, &d.hwid) == 1 && count(devices, &d.hwid) == 1)
+        .filter_map(|(i, d)| devices.iter().position(|x| x.hwid == d.hwid).map(|j| (i, j)))
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -276,23 +320,54 @@ pub fn start(db: Option<PathBuf>) {
 
 #[allow(clippy::too_many_lines)]
 fn collect(db: Option<PathBuf>) {
-    let mut devices = vec![];
+    let mut devices: Vec<Device> = vec![];
     let (mut available, mut unavailable) = (vec![], vec![]);
-    let smi = match smi_devices() {
+    // Windows: vendor-neutral counters first
+    let mut wddm = None;
+    let mut adapters: Vec<trinetra_gpustats::Adapter> = vec![];
+    if cfg!(windows) {
+        match trinetra_gpustats::Counters::open() {
+            Ok(mut c) => {
+                let found = wddm_devices(&mut c);
+                available.push(format!("WDDM GPU counters ({} GPU, any vendor; utilization and memory, per process too)", found.len()));
+                for (a, d) in found {
+                    adapters.push(a);
+                    devices.push(d);
+                }
+                wddm = Some(c);
+            }
+            Err(e) => unavailable.push(format!("Windows GPU counters: {e}")),
+        }
+    }
+    let smi_devs = smi_devices();
+    let mut smi_map: Vec<(usize, usize)> = vec![];
+    let smi = match smi_devs {
         Ok(d) if !d.is_empty() => {
-            available.push(format!("nvidia-smi ({} GPU)", d.len()));
-            devices.extend(d);
+            if wddm.is_some() {
+                smi_map = match_smi(&d, &devices);
+                for &(_, j) in &smi_map {
+                    devices[j].collector = "WDDM counters + nvidia-smi (power)";
+                }
+                if smi_map.len() < d.len() {
+                    unavailable.push("nvidia-smi power for identical NVIDIA GPUs: can't be matched to an adapter (unknown)".into());
+                }
+                available.push(format!("nvidia-smi board power ({} GPU)", smi_map.len()));
+            } else {
+                smi_map = (0..d.len()).map(|i| (i, devices.len() + i)).collect();
+                available.push(format!("nvidia-smi ({} GPU)", d.len()));
+                devices.extend(d);
+            }
             true
         }
-        Ok(_) => {
-            unavailable.push("nvidia-smi: no NVIDIA GPU".to_owned());
-            false
-        }
+        Ok(_) => false,
         Err(e) => {
-            unavailable.push(format!("NVIDIA GPUs: {e}"));
+            unavailable.push(format!("NVIDIA power: {e}"));
             false
         }
     };
+    if wddm.is_some() && devices.iter().any(|d| !d.collector.contains("nvidia-smi")) {
+        unavailable.push("power of GPUs without a vendor tool: not exposed by the OS counters (unknown)".into());
+    }
     let drm_base = devices.len();
     let cards = drm_cards();
     if cfg!(target_os = "linux") {
@@ -301,11 +376,14 @@ fn collect(db: Option<PathBuf>) {
         } else {
             available.push(format!("DRM sysfs ({} GPU)", cards.len()));
         }
-    } else {
-        unavailable.push("non-NVIDIA GPUs on this OS: no collector yet (utilization and power unknown)".into());
+    } else if wddm.is_none() {
+        unavailable.push("non-NVIDIA GPUs: no collector on this OS (utilization and power unknown)".into());
     }
     devices.extend(cards.iter().map(|c| c.1.clone()));
     available.push("process CPU and memory (OS process table)".into());
+    let luid_index: HashMap<u64, usize> = devices.iter().enumerate().filter_map(|(i, d)| d.luid.map(|l| (l, i))).collect();
+    let dedicated_total: HashMap<usize, f64> =
+        adapters.iter().filter(|a| a.dedicated_bytes > 0).filter_map(|a| luid_index.get(&a.luid).map(|&i| (i, a.dedicated_bytes as f64 / 1_048_576.0))).collect();
     {
         let mut s = shared();
         s.status.devices = devices;
@@ -321,6 +399,7 @@ fn collect(db: Option<PathBuf>) {
     let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32)> = HashMap::new();
     let mut names: Vec<(Option<String>, String)> = vec![];
     let (mut last_scan, mut ai_pids): (Option<std::time::Instant>, Vec<sysinfo::Pid>) = (None, vec![]);
+    let (mut gpu_pids, mut last_pids): (Vec<u32>, Option<std::time::Instant>) = (vec![], None);
     loop {
         let slept = std::time::Instant::now();
         while slept.elapsed() < PERIOD && !super::stopping() {
@@ -337,7 +416,41 @@ fn collect(db: Option<PathBuf>) {
         }
         let t0 = std::time::Instant::now();
         let ts = now_ns();
-        let (mut gs, gpu_pids) = if smi { smi_sample(0, ts) } else { (vec![], vec![]) };
+        let mut gs: Vec<GpuSample> = vec![];
+        let mut proc_gpu: HashMap<u32, Vec<ProcGpu>> = HashMap::new();
+        if let Some(Ok(w)) = wddm.as_mut().map(trinetra_gpustats::Counters::sample) {
+            for a in &w.adapters {
+                if let Some(&device) = luid_index.get(&a.luid) {
+                    gs.push(GpuSample {
+                        ts_ns: ts,
+                        device,
+                        util_pct: a.util_pct,
+                        mem_used_mb: a.dedicated_used.map(|b| b as f64 / 1_048_576.0),
+                        mem_total_mb: dedicated_total.get(&device).copied(),
+                        power_w: None,
+                    });
+                }
+            }
+            for p in &w.processes {
+                if let Some(&device) = luid_index.get(&p.luid) {
+                    proc_gpu.entry(p.pid).or_default().push(ProcGpu { device, util_pct: p.util_pct, dedicated_mb: p.dedicated_used.map(|b| b as f64 / 1_048_576.0) });
+                }
+            }
+        }
+        if smi {
+            for line in smi_sample(ts) {
+                let Some(&(_, device)) = smi_map.iter().find(|(i, _)| *i == line.device) else { continue };
+                if let Some(g) = gs.iter_mut().find(|g| g.device == device) {
+                    g.power_w = line.power_w; // the WDDM sample keeps utilization and memory
+                } else {
+                    gs.push(GpuSample { device, ..line });
+                }
+            }
+            if wddm.is_none() && last_pids.is_none_or(|t: std::time::Instant| t.elapsed() >= SMI_PIDS_PERIOD) {
+                last_pids = Some(std::time::Instant::now());
+                gpu_pids = smi_pids();
+            }
+        }
         gs.extend(drm_sample(&cards, drm_base, ts));
         let mut procs = vec![];
         if let Some(sys) = system.as_mut() {
@@ -367,7 +480,12 @@ fn collect(db: Option<PathBuf>) {
                         name: stem.to_owned(),
                         cpu_pct: f64::from(p.cpu_usage()),
                         rss_mb: p.memory() as f64 / 1_048_576.0,
-                        on_gpu: smi.then(|| gpu_pids.contains(&pid.as_u32())),
+                        on_gpu: if wddm.is_some() {
+                            Some(proc_gpu.get(&pid.as_u32()).is_some_and(|g| g.iter().any(|x| x.util_pct > 0.0 || x.dedicated_mb.is_some_and(|m| m > 0.0))))
+                        } else {
+                            smi.then(|| gpu_pids.contains(&pid.as_u32()))
+                        },
+                        gpu: proc_gpu.remove(&pid.as_u32()).unwrap_or_default(),
                     });
                 }
             }
@@ -456,5 +574,31 @@ mod tests {
         assert_eq!(integrate(n.iter(), 3_000_000_000, 7_000_000_000), None);
         // shorter than a period: mean power x duration
         assert!((integrate(s.iter(), 4_000_000_000, 4_500_000_000).unwrap() - 50.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// The collector on this machine: devices, sources and one sample.
+    #[test]
+    #[ignore = "reads this machine's GPUs"]
+    #[allow(clippy::print_stdout)]
+    fn hw_live() {
+        super::activity();
+        super::start(None);
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let s = super::snapshot();
+        println!("available {:?}\nunavailable {:?}", s.available, s.unavailable);
+        for (i, d) in s.devices.iter().enumerate() {
+            println!("device {i}: {} {:?} {} luid {:?}", d.name, d.hwid, d.collector, d.luid);
+        }
+        for g in &s.latest {
+            println!("sample device {} util {:?} mem {:?}/{:?} MB power {:?} W", g.device, g.util_pct, g.mem_used_mb.map(f64::round), g.mem_total_mb.map(f64::round), g.power_w);
+        }
+        for p in &s.ai_processes {
+            println!("ai process {} cpu {:.1}% rss {:.0} MB on_gpu {:?} gpu {:?}", p.name, p.cpu_pct, p.rss_mb, p.on_gpu, p.gpu);
+        }
+        println!("sample mean {:?} ms", s.sample_ms_mean);
+        assert!(!s.devices.is_empty() || !s.unavailable.is_empty());
     }
 }

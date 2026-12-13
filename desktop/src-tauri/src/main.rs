@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cmd_acct;
+mod cmd_ai;
 mod cmd_atlas;
 mod cmd_lab;
 mod cmd_ux;
@@ -369,6 +370,12 @@ fn main() {
             cmd_acct::acct_set_retention,
             cmd_acct::acct_set_autostart,
             cmd_acct::acct_export_csv,
+            // --- AI observability (experimental; cmd_ai) ---
+            cmd_ai::ai_status,
+            cmd_ai::ai_set_enabled,
+            cmd_ai::ai_overview,
+            cmd_ai::ai_set_task_acceptance,
+            // --- end AI observability ---
         ])
         .build(tauri::generate_context!())
         .map(|app| {

@@ -13,6 +13,7 @@ export type Section =
   | "services"
   | "networks"
   | "history"
+  | "ai" // AI observability (experimental; only in builds that include it)
   | "about";
 
 /** What a traffic view is narrowed to. Every field is optional; all given fields must match. */

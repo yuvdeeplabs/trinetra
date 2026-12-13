@@ -5,7 +5,7 @@
 //! `TRINETRA_AI_TEST_OLLAMA=<host>:11434 [TRINETRA_AI_TEST_MODEL=<model>] cargo test --release -p sniffnet
 //! --lib --features ai ai_live -- --ignored --nocapture`
 
-#![allow(clippy::doc_markdown, clippy::print_stdout, clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
+#![allow(clippy::items_after_statements, clippy::doc_markdown, clippy::print_stdout, clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
 
 use crate::backend::Monitor;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -80,6 +80,8 @@ fn ai_live() {
     let model = std::env::var("TRINETRA_AI_TEST_MODEL").unwrap_or_else(|_| "qwen2.5-coder:1.5b".into());
     let dir = std::env::temp_dir().join(format!("trinetra-ai-live-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::backend::ai::init(Some(dir.clone())); // AI observability is opt-in: on for this test
     let monitor = Monitor::start(Some(dir.clone()));
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) && monitor.now().state != crate::backend::MonitorState::Running {
@@ -221,6 +223,7 @@ fn ai_live_loopback() {
             });
         }
     });
+    crate::backend::ai::init(None); // AI observability is opt-in: on for this test
     let monitor = Monitor::start(None);
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) && monitor.now().state != crate::backend::MonitorState::Running {
@@ -366,6 +369,8 @@ fn ai_integration_live() {
     let dir = std::env::temp_dir().join(format!("trinetra-ai-int-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(crate::backend::ai::otlp_port(), port, "run with TRINETRA_OTLP_PORT=14333");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::backend::ai::init(Some(dir.clone())); // AI observability is opt-in: on for this test
     let monitor = Monitor::start(Some(dir.clone()));
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) && monitor.now().state != crate::backend::MonitorState::Running {
@@ -407,6 +412,38 @@ fn ai_integration_live() {
     println!("receiver {:?} requests {} records {}", otlp.listening, otlp.requests, otlp.records);
     println!("stats {:?}", snap.stats);
     println!("process CPU over the run: {cpu:?} s");
+    // the desktop's view: every value has its evidence, and unknown is never a number
+    let o = crate::backend::ai::report::overview(3600).expect("overview");
+    let ag = o.agents.as_ref().expect("agent telemetry");
+    println!(
+        "overview: {} activity rows, {} answers, agents {} records / {} model calls / {} tasks; hw {} devices",
+        o.activity.len(),
+        o.answers.len(),
+        ag.records,
+        ag.model_calls,
+        ag.tasks.len(),
+        o.hardware.devices.len()
+    );
+    assert_eq!(otlp.stored, otlp.records, "every record received was stored (none dropped as a duplicate)");
+    assert!(ag.model_calls >= 1 && ag.tasks.iter().any(|t| t.id == r.id && t.accepted.is_none()), "task missing or not pending");
+    let j = serde_json::to_value(&o).unwrap();
+    fn check(v: &serde_json::Value, bad: &mut usize) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let (Some(e), Some(val)) = (m.get("evidence"), m.get("value"))
+                    && (e == "unknown") != val.is_null()
+                {
+                    *bad += 1;
+                }
+                m.values().for_each(|x| check(x, bad));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| check(x, bad)),
+            _ => {}
+        }
+    }
+    let mut bad = 0;
+    check(&j, &mut bad);
+    assert_eq!(bad, 0, "a value and its evidence disagree");
     let t = Instant::now();
     let late = crate::backend::ai::shutdown(Duration::from_secs(5));
     println!("AI shutdown {:.0} ms, threads still running: {late:?}", t.elapsed().as_secs_f64() * 1e3);

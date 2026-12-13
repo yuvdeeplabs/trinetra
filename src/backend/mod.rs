@@ -464,7 +464,7 @@ impl Monitor {
         };
         packets::init(data_dir.clone());
         #[cfg(feature = "ai")]
-        ai::init(data_dir.clone());
+        ai::init_if_enabled(data_dir.clone());
         // interface byte counters: independent of capture, its own thread and database
         accounting::start(data_dir.clone());
         let (history, history_error) = match data_dir.map(|d| d.join("history.sqlite")) {
