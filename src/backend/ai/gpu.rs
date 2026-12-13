@@ -78,6 +78,7 @@ pub fn vendor_name(id: u32) -> Option<&'static str> {
         0x8086 => Some("Intel"),
         0x106b => Some("Apple"),
         0x5143 => Some("Qualcomm"),
+        0x1414 => Some("Microsoft (virtual)"),
         _ => None,
     }
 }
@@ -335,9 +336,7 @@ impl AppleIoreg {
         if found.is_empty() {
             return Err(Some("macOS GPU statistics: no IOAccelerator found".into()));
         }
-        if found.iter().all(|f| f.1.is_none()) {
-            return Err(Some("macOS GPU statistics: the GPU reports no utilization (e.g. a virtual machine)".into()));
-        }
+        // a GPU without statistics (e.g. a virtual machine's) is still listed; its values stay unknown
         let devices = found.into_iter().map(|(name, ..)| Device { hwid: None, name, collector: "macOS IOAccelerator".into(), luid: None }).collect();
         Ok(Box::new(Self { devices }))
     }

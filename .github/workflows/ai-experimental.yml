@@ -78,6 +78,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p desktop/dist   # the frontend is not built here; the shell only embeds it
+          # the Linux app bundles the capture helpers as resources
+          if [ "$RUNNER_OS" = Linux ]; then cargo build --release -p trinetra-capture -p trinetra-ebpf; fi
           cargo check -p trinetra --features ai
           cargo check -p trinetra
       - name: Desktop interface types
