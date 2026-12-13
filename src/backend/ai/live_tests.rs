@@ -461,3 +461,58 @@ fn ai_integration_live() {
         }
     }
 }
+
+/// Product demo driver: runs a real agent task through the engine's task runner against a running
+/// Trinetra (its receiver port and its `ai.sqlite`), so the app shows it like any other task.
+/// Claude Code on a local Ollama model, an MCP tool server, and an independent check. No cloud model.
+/// `TRINETRA_DEMO_DB=<data dir>/ai.sqlite TRINETRA_DEMO_PORT=4318 TRINETRA_DEMO_OLLAMA=127.0.0.1:11434
+/// [TRINETRA_DEMO_MODEL=qwen-local:latest] cargo test --release -p sniffnet --lib --features ai ai_demo -- --ignored --nocapture`
+#[test]
+#[ignore = "drives a running Trinetra with a local model"]
+fn ai_demo() {
+    let db = std::path::PathBuf::from(std::env::var("TRINETRA_DEMO_DB").expect("TRINETRA_DEMO_DB"));
+    let port: u16 = std::env::var("TRINETRA_DEMO_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4318);
+    let addr = std::env::var("TRINETRA_DEMO_OLLAMA").unwrap_or_else(|_| "127.0.0.1:11434".into());
+    let model = std::env::var("TRINETRA_DEMO_MODEL").unwrap_or_else(|_| "qwen-local:latest".into());
+    let dir = std::env::temp_dir().join(format!("trinetra-ai-demo-{}", std::process::id()));
+    let proj = dir.join("invoice");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("invoice.py"), "def line_total(qty, unit, discount_pct=0):\n    return qty * unit  # TODO: apply the discount, round to cents\n").unwrap();
+    std::fs::write(
+        proj.join("test_invoice.py"),
+        "import unittest\nfrom invoice import line_total\n\nclass T(unittest.TestCase):\n    def test_discount(self):\n        self.assertEqual(line_total(3, 19.99, 10), 53.97)\n    def test_plain(self):\n        self.assertEqual(line_total(2, 5.0), 10.0)\n\nif __name__ == '__main__':\n    unittest.main()\n",
+    )
+    .unwrap();
+    let mcp_server = std::env::current_dir().unwrap().join("experiments/agentobs/demo/mcp_invoice.py");
+    let mcp = proj.join("mcp.json");
+    std::fs::write(&mcp, serde_json::json!({"mcpServers": {"invoice": {"command": "python", "args": [mcp_server]}}}).to_string()).unwrap();
+    let mut spec = agent_task_spec(&addr, &model, &dir);
+    spec.name = "Fix the invoice discount (demo)".into();
+    spec.project = "invoice-demo".into();
+    spec.cwd = Some(proj.clone());
+    spec.verify = Some("python -m unittest -q".into());
+    spec.timeout = Duration::from_secs(600);
+    spec.flush = Duration::from_secs(6);
+    spec.argv = vec![
+        if cfg!(windows) { "claude.exe" } else { "claude" }.into(),
+        "-p".into(),
+        "invoice.py has a bug: line_total ignores discount_pct. First call the price_check tool with qty 3, unit 19.99, \
+         discount_pct 10 to get the expected total. Then fix line_total in invoice.py so it applies the percentage \
+         discount and rounds to 2 decimals. Edit invoice.py only."
+            .into(),
+        "--mcp-config".into(),
+        mcp.to_string_lossy().into_owned(),
+        "--allowedTools".into(),
+        "Read,Edit,Write,mcp__invoice__price_check".into(),
+    ];
+    let t = Instant::now();
+    let r = crate::backend::ai::telemetry::tasks::run_task(&spec, port, Some(&db)).expect("task");
+    println!(
+        "task {} exit {} in {:.0} s; verification {:?}",
+        r.id,
+        r.exit_code,
+        t.elapsed().as_secs_f64(),
+        r.verification.as_ref().map(|v| (&v.verdict, &v.baseline_exits, &v.clean_exits))
+    );
+    println!("project kept at {}", proj.display());
+}

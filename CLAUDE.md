@@ -31,6 +31,15 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
 - Always state capability status as **tested** (run on real hardware or a CI machine), **supported**
   (implemented and unit-tested, not yet run on that platform) or **unavailable** (with the reason).
 
+## Product direction: AI is first-class (owner, December 13, 2026)
+- AI observability is a first-class capability of Trinetra and a potential major enterprise selling
+  point, not a feature confined to its own sidebar tab. The current AI page is an interim surface
+  for review.
+- Direction: integrate AI into Bindu, Metro, River, Atlas, Glance and Buildroom, and consider a
+  dedicated AI visualization mode in Bindu connecting agents, models, tools and infrastructure.
+- Not yet designed: no redesign of those surfaces until the owner approves a design. Existing
+  surfaces keep their design language; keep the evidence distinctions visible wherever AI appears.
+
 ## Development policy: local inference first (owner, permanent)
 - Use the local Ollama on the owner's Windows laptop (RTX 4080), `http://127.0.0.1:11434`, model
   `qwen-local:latest`, wherever practical: code analysis, boilerplate, test generation, repetitive
