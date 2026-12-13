@@ -37,6 +37,7 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
   for review.
 - Direction: integrate AI into Bindu, Metro, River, Atlas, Glance and Buildroom, and consider a
   dedicated AI visualization mode in Bindu connecting agents, models, tools and infrastructure.
+  Proposal awaiting the owner's decision: `docs/ai/PRODUCT-DIRECTION.md`.
 - Not yet designed: no redesign of those surfaces until the owner approves a design. Existing
   surfaces keep their design language; keep the evidence distinctions visible wherever AI appears.
 
