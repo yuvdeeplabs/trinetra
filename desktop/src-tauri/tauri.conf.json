@@ -39,6 +39,6 @@
     "copyright": "Copyright (c) 2026 Trinetra contributors. Based on Sniffnet, copyright (c) Giuliano Bellini and contributors. MIT License.",
     "shortDescription": "Local-first network observatory",
     "longDescription": "A local-first network observatory with application-level traffic monitoring, service attribution, ASN intelligence and technical connection exploration.",
-    "homepage": "https://github.com/azz-kikkr/trinetra"
+    "homepage": "https://github.com/yuvdeeplabs/trinetra"
   }
 }

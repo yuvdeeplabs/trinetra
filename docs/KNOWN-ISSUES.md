@@ -1,8 +1,8 @@
 # Known issues and limitations (v0.4.0-rc.1)
 
-The public beta (release candidate) [v0.4.0-rc.1](https://github.com/azz-kikkr/trinetra/releases/tag/v0.4.0-rc.1)
+The public beta (release candidate) [v0.4.0-rc.1](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.4.0-rc.1)
 is built from commit `19fa250`. The stable release is
-[v0.2.0](https://github.com/azz-kikkr/trinetra/releases/tag/v0.2.0). This page lists what is
+[v0.2.0](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0). This page lists what is
 unresolved or unvalidated. Features are frozen while the RC is validated on real machines
 ([checklist](VALIDATION-v0.4.md)).
 
