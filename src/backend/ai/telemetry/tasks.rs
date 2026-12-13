@@ -193,6 +193,20 @@ pub fn changed(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Ve
     a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
 }
 
+/// Marks a child as non-interactive. On Windows it gets no console window: Trinetra is a GUI
+/// process, so a console program (nvidia-smi, cmd, an agent CLI) would otherwise flash one. Its
+/// output is still captured through pipes. Elsewhere nothing changes.
+pub fn background(c: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = c;
+}
+
 fn shell(cmd: &str) -> Command {
     if cfg!(windows) {
         let mut c = Command::new("cmd");
@@ -209,6 +223,7 @@ const CLEAN_ENV: &[&str] = &["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP",
 
 /// Runs `cmd` with a timeout; returns (exit code or -9 on timeout, last 8 KiB of output).
 pub fn run_bounded(mut c: Command, timeout: Duration) -> (i32, String) {
+    background(&mut c);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let Ok(mut child) = c.spawn() else { return (-1, String::new()) };
     let (mut so, mut se) = (child.stdout.take(), child.stderr.take());

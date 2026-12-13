@@ -1,13 +1,17 @@
 [package]
 name = "trinetra-gpustats"
 version = "0.1.0"
-description = "Vendor-neutral GPU counters on Windows (WDDM performance counters and the DirectX adapter registry)"
+description = "GPU readings without vendor SDKs: Windows WDDM counters and adapter registry; NVIDIA NVML loaded at run time"
 edition.workspace = true
 license.workspace = true
 publish = false
 
 # This crate holds the only FFI the AI hardware collector needs, so the main crate can keep
 # `unsafe_code = "forbid"`. Every unsafe block is commented with its invariant.
+
+[dependencies]
+# loads the NVIDIA driver's own NVML at run time, only if present
+libloading = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_System_Performance"] }

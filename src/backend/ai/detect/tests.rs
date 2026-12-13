@@ -220,3 +220,41 @@ fn non_ai_controls_are_quiet_or_bulk() {
     assert!(run(&mut d, false, 8192).0.is_empty());
 }
 
+
+/// An agent loop on one kept-alive engine connection: each model call is sent 20 to 60 ms after the
+/// previous answer ends (the tool ran in between), with a large prompt. Every call is its own answer.
+fn agent_loop(r: &mut Rng, streamed: bool) -> Trace {
+    let mut tr = Trace::default();
+    let mut t = 10.0;
+    for _ in 0..10 {
+        let t0 = t;
+        let sent = tr.request(t0, r.n(20_000, 60_000));
+        let first = sent + if streamed { r.f(0.08, 0.6) } else { r.f(0.5, 4.0) };
+        let end = if streamed {
+            let dur = r.f(0.6, 7.0);
+            stream(&mut tr, r, first, dur, (0.012, 0.03), (130, 220), 0, false)
+        } else {
+            tr.bulk(first, r.n(600, 3000), 3e6)
+        };
+        tr.truth.push((t0, first - t0, end));
+        t = end + r.f(0.02, 0.06);
+    }
+    tr
+}
+
+#[test]
+fn agent_calls_back_to_back_are_separate_answers() {
+    for seed in [3, 4, 5] {
+        let mut r = Rng(seed * 2_654_435_761);
+        for streamed in [true, false] {
+            let mut tr = agent_loop(&mut r, streamed);
+            let (found, _) = run(&mut tr, true, 8192);
+            assert_eq!(found.len(), tr.truth.len(), "seed {seed} streamed {streamed}: {} answers for {} calls", found.len(), tr.truth.len());
+            for (a, &(s, ttfb, end)) in found.iter().zip(&tr.truth) {
+                assert!((a.start_us as f64 / 1e6 - s).abs() < 0.01, "start {} vs {s}", a.start_us);
+                assert!((a.ttfb_ms / 1e3 - ttfb).abs() < 0.05, "ttfb {} vs {ttfb}", a.ttfb_ms);
+                assert!((a.start_us as f64 / 1e6 + a.duration_ms / 1e3 - end).abs() < 0.05, "end");
+            }
+        }
+    }
+}

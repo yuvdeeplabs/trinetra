@@ -5,8 +5,9 @@
 //!    `group_gap` form one group (an answer request often comes with pre-flight calls).
 //! 2. Downstream bursts: downstream data packets closer than `burst_gap`. Bursts larger than
 //!    `big_burst` are bulk transfers and do not define streaming.
-//! 3. Episodes: runs of downstream bursts with silences shorter than `gap`, split where a new request
-//!    arrives during a pause of at least `split` on engine connections (several answers on one kept-alive connection).
+//! 3. Episodes: runs of downstream bursts with silences shorter than `gap`, split on engine
+//!    connections wherever a new request arrives between bursts (several answers on one kept-alive
+//!    connection, including agent loops that send the next call within tens of ms).
 //! 4. An episode is a streamed answer when it is dense somewhere (`onset_n` small bursts within
 //!    `onset_win`) and lasts `min_stream` with `min_bursts` small bursts. It starts at the latest
 //!    request group before the dense onset.
@@ -36,7 +37,6 @@ pub struct Params {
     pub min_stream_engine_us: i64,
     pub min_bursts: usize,
     pub max_ttfb_us: i64,
-    pub split_us: i64,
     /// Least wait before a non-streamed engine answer (metadata calls answer in ~30 ms)
     pub min_wait_us: i64,
 }
@@ -57,7 +57,6 @@ impl Default for Params {
             min_stream_engine_us: 200_000,
             min_bursts: 5,
             max_ttfb_us: 60_000_000,
-            split_us: 1_000_000,
             min_wait_us: 150_000,
         }
     }
@@ -138,9 +137,10 @@ pub fn detect(ev: &[Ev], p: &Params, engine: bool) -> Vec<Answer> {
     let mut i = 0;
     while i < bursts.len() {
         let mut j = i;
-        // on engine connections, a new request during a pause of at least `split_us` starts a new answer
-        // (kept-alive connections); not on web apps, which upload telemetry during thinking pauses
-        let new_request = |a: i64, b: i64| engine && b - a >= p.split_us && groups.iter().any(|g| g.0 > a && g.0 < b);
+        // on engine connections (HTTP/1.1, no pipelining), a request sent after downstream data
+        // starts a new answer however short the pause: agent loops send the next call within tens
+        // of ms. Not on web apps, which upload telemetry during thinking pauses.
+        let new_request = |a: i64, b: i64| engine && groups.iter().any(|g| g.0 > a && g.0 < b);
         while j + 1 < bursts.len() && bursts[j + 1].0 - bursts[j].1 <= p.gap_us && !new_request(bursts[j].1, bursts[j + 1].0) {
             j += 1;
         }
@@ -176,7 +176,9 @@ pub fn detect(ev: &[Ev], p: &Params, engine: bool) -> Vec<Answer> {
             if out.iter().any(|d| d.start_us == g.0) {
                 continue;
             }
-            let resp: Vec<&Span> = bursts.iter().filter(|b| b.0 > g.1 && b.0 - g.1 <= p.max_ttfb_us).take(3).collect();
+            // the response ends where the next request on this connection begins (no pipelining)
+            let next_req = groups.iter().map(|n| n.0).find(|&t| t > g.1).unwrap_or(i64::MAX);
+            let resp: Vec<&Span> = bursts.iter().filter(|b| b.0 > g.1 && b.0 < next_req && b.0 - g.1 <= p.max_ttfb_us).take(3).collect();
             let Some(b) = resp.first() else { continue };
             let single = resp.len() < 3 || resp[2].0 - b.1 > p.gap_us;
             if b.0 - g.1 >= p.min_wait_us && single && b.0 > covered_until {

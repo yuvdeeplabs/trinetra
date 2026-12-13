@@ -13,6 +13,8 @@
 
 #![allow(unsafe_code)]
 
+pub mod nvml;
+
 use std::collections::HashMap;
 
 /// A graphics adapter known to DirectX.

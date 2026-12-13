@@ -100,6 +100,9 @@ root `Cargo.toml` changes go in your final report for the lead to merge, with li
   with safe argument lists, timeouts and bounded output. No GPL code linked or copied.
 - Every wait, request, subprocess and test has a timeout and a failure path. No indefinite
   polling or silent retries.
+- Prefer native OS or driver APIs to spawning programs repeatedly. Every non-interactive child
+  process on Windows gets `CREATE_NO_WINDOW` (the app is a GUI process; a console program would
+  flash a window): see `ai::telemetry::tasks::background`.
 - Rust: `unsafe` is forbidden in the main crate; clippy clean (`cargo clippy --all-targets`).
   TS: `npx tsc --noEmit` clean. Respect reduced motion; stop animations when hidden.
 

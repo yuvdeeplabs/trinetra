@@ -8493,6 +8493,7 @@ dependencies = [
 name = "trinetra-gpustats"
 version = "0.1.0"
 dependencies = [
+ "libloading 0.8.9",
  "windows 0.62.2",
  "windows-registry",
 ]

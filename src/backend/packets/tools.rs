@@ -134,11 +134,17 @@ fn kill(child: &mut Child) {
 /// # Errors
 /// When the program can't be started.
 pub fn run_bounded(program: &Path, args: &[OsString], timeout: Duration, cap: usize) -> Result<Bounded, String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // TShark and dumpcap are console programs: without this, each run flashes a console window
+    // from the (GUI) app on Windows. Output is still captured through the pipes.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| format!("Can't start {}: {e}", program.display()))?;
     let out_rx = child.stdout.take().map(|s| reader(s, cap));

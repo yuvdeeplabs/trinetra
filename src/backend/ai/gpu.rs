@@ -7,7 +7,8 @@
 //! | `Wddm`       | Windows   | any (WDDM driver)      | yes         | dedicated    | no    | yes         |
 //! | `Drm`        | Linux     | AMD (amdgpu); Intel listed, counters unknown | AMD | AMD VRAM | AMD hwmon | no |
 //! | `AppleIoreg` | macOS     | Apple Silicon, Mac GPUs with IOAccelerator statistics | yes | in use | no | no |
-//! | `NvidiaSmi`  | any       | NVIDIA (driver's tool) | yes         | yes          | yes   | GPU holders |
+//! | `Nvml`       | Windows, Linux | NVIDIA (driver's NVML, loaded at run time) | yes | yes | yes | GPU holders |
+//! | `NvidiaSmi`  | any       | NVIDIA, only when NVML can't be loaded (hidden subprocess) | yes | yes | yes | GPU holders |
 //!
 //! Every field a source does not provide stays `None` (unknown), never 0. Sources are opened in
 //! order: OS counters first, then vendor tools, which add what the OS lacks (e.g. NVIDIA power on
@@ -49,7 +50,9 @@ pub trait GpuSource {
 pub fn open_all() -> (Vec<Box<dyn GpuSource>>, Vec<String>) {
     let mut out: Vec<Box<dyn GpuSource>> = vec![];
     let mut unavailable = vec![];
-    for opened in [Wddm::open(), Drm::open(), AppleIoreg::open(), NvidiaSmi::open()] {
+    // NVIDIA: the driver's library in-process; its command-line tool only as a fallback
+    let nvidia = Nvml::open().or_else(|nvml_err| NvidiaSmi::open().map_err(|smi_err| smi_err.map(|s| format!("{s}; {}", nvml_err.unwrap_or_default()))));
+    for opened in [Wddm::open(), Drm::open(), AppleIoreg::open(), nvidia] {
         match opened {
             Ok(s) => out.push(s),
             Err(Some(why)) => unavailable.push(why),
@@ -83,7 +86,70 @@ pub fn vendor_name(id: u32) -> Option<&'static str> {
     }
 }
 
-// ---------- NVIDIA: nvidia-smi (any OS) ----------
+// ---------- NVIDIA: NVML (in-process, no subprocess) ----------
+
+struct Nvml {
+    lib: trinetra_gpustats::nvml::Nvml,
+    devices: Vec<Device>,
+    pids: Option<Vec<u32>>,
+    last_pids: Option<Instant>,
+}
+
+impl Nvml {
+    fn open() -> Result<Box<dyn GpuSource>, Option<String>> {
+        let lib = trinetra_gpustats::nvml::Nvml::open().map_err(Some)?;
+        let devices: Vec<Device> = lib
+            .devices()
+            .into_iter()
+            .map(|d| Device {
+                hwid: (d.device_id != 0).then(|| format!("pci:{:04x}:{:04x}", d.vendor_id, d.device_id)),
+                name: d.name,
+                collector: "NVML".into(),
+                luid: None,
+            })
+            .collect();
+        if devices.is_empty() {
+            return Err(Some("NVIDIA: NVML lists no GPU".into()));
+        }
+        Ok(Box::new(Self { lib, devices, pids: None, last_pids: None }))
+    }
+}
+
+impl GpuSource for Nvml {
+    fn devices(&self) -> &[Device] {
+        &self.devices
+    }
+    fn describe(&self) -> String {
+        format!("NVIDIA NVML ({} GPU; utilization, memory, board power; driver library, no subprocess)", self.devices.len())
+    }
+    fn power(&self, _: usize) -> bool {
+        true
+    }
+    #[allow(clippy::cast_precision_loss)]
+    fn read(&mut self, ts_ns: i64, per_process_known: bool) -> Reading {
+        let gpus = self
+            .lib
+            .sample()
+            .into_iter()
+            .enumerate()
+            .map(|(device, s)| GpuSample {
+                ts_ns,
+                device,
+                util_pct: s.util_pct,
+                mem_used_mb: s.mem_used.map(|b| b as f64 / 1_048_576.0),
+                mem_total_mb: s.mem_total.map(|b| b as f64 / 1_048_576.0),
+                power_w: s.power_w,
+            })
+            .collect();
+        if !per_process_known && self.last_pids.is_none_or(|t| t.elapsed() >= SMI_PIDS_PERIOD) {
+            self.last_pids = Some(Instant::now());
+            self.pids = self.lib.compute_pids();
+        }
+        Reading { gpus, procs: None, holders: if per_process_known { None } else { self.pids.clone() } }
+    }
+}
+
+// ---------- NVIDIA: nvidia-smi (fallback when NVML can't be loaded) ----------
 
 const SMI_GPU: &str = "--query-gpu=index,pci.device_id,name,utilization.gpu,memory.used,memory.total,power.draw";
 
