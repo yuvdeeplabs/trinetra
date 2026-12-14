@@ -329,7 +329,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
             </section>
           </div>
         </div>
-        {customizing && <Customize onClose={() => setCustomizing(false)} />}
+        {customizing && <Customize onClose={() => setCustomizing(false)} live={s} />}
       </div>
     </div>
   );

@@ -145,6 +145,25 @@
   .customize { position: static; max-height: none; width: 100%; flex-basis: auto; }
 }
 
+/* overlay settings */
+.overlay-preview { border-radius: 10px; padding: 14px 10px; min-height: 44px; display: flex; align-items: flex-start; overflow-x: auto;
+  background: linear-gradient(115deg, #dfe8ef 0%, #f6efd9 22%, #7c9a6a 38%, #2c3b2a 52%, #b7c9d8 70%, #4d6274 86%, #f3f4f1 100%); }
+.order-pick { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.order-pick legend { font-size: 12px; color: var(--text-2); padding: 0; margin-bottom: 4px; }
+.order-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.order-btns { display: inline-flex; gap: 2px; }
+.order-btns button { background: transparent; border: 1px solid rgba(232, 236, 242, 0.12); border-radius: 5px; width: 24px; height: 22px; cursor: pointer; color: var(--text-2); }
+.order-btns button:disabled { opacity: 0.3; cursor: default; }
+.swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(232, 236, 242, 0.2); cursor: pointer; padding: 0; }
+.swatch[aria-pressed="true"] { border-color: var(--glacier); box-shadow: 0 0 0 2px #111a29 inset; }
+.choice.colour input[type="color"] { width: 26px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pos-grid { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pos-grid .choice-label { grid-column: 1 / -1; }
+.offset-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.field select { background: var(--navy); border: 1px solid rgba(232, 236, 242, 0.14); border-radius: 6px; padding: 6px 8px; color: var(--text); font: inherit; }
+.hotkey-row { display: flex; gap: 6px; }
+.hotkey-row input { flex: 1; min-width: 0; }
+
 /* ---------- widget (own window) ---------- */
 html:has(.lwidget), html:has(.lwidget) body, html:has(.loverlay), html:has(.loverlay) body { background: transparent !important; overflow: hidden; }
 .lwidget { --scale: 1; position: relative; display: inline-flex; flex-direction: column; gap: calc(6px * var(--scale)); padding: calc(10px * var(--scale)) calc(12px * var(--scale)); width: calc(216px * var(--scale)); border-radius: 12px; border: 1px solid rgba(232, 236, 242, 0.1); font-size: calc(12px * var(--scale)); color: var(--text); user-select: none; cursor: default; }
@@ -164,15 +183,30 @@ html:has(.lwidget), html:has(.lwidget) body, html:has(.loverlay), html:has(.love
 .wrow.warn-down .wvalue, .wrow.warn-hot .wvalue { color: #ff8a80; }
 .wrow.warn-degraded .wvalue { color: #f0c36a; }
 
-/* ---------- gaming overlay (own window, click-through) ---------- */
-.loverlay { --scale: 1; display: inline-flex; flex-direction: column; gap: calc(2px * var(--scale)); padding: calc(6px * var(--scale)) calc(9px * var(--scale)); border-radius: 8px; font-size: calc(13px * var(--scale)); color: #f4f6fa; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 1px #000; user-select: none; pointer-events: none; }
-.loverlay.row { flex-direction: row; gap: calc(14px * var(--scale)); }
-.orow { display: flex; justify-content: space-between; gap: calc(10px * var(--scale)); white-space: nowrap; }
-.olabel { color: #c9d2de; font-size: 0.85em; }
-.ovalue { font-weight: 600; }
-.ovalue small { font-size: 0.75em; color: #c9d2de; margin-left: 2px; font-weight: 500; }
-.orow.warn-down .ovalue, .orow.warn-hot .ovalue { color: #ff8a80; }
-.orow.warn-degraded .ovalue { color: #f0c36a; }
+/* ---------- gaming overlay (own window, click-through) ----------
+   Bare text by default: no panel, a thin dark outline so it reads on any game. Values reserve
+   fixed widths (inline min-width in ch) so nothing shifts as numbers change. */
+.loverlay { --ofs: 13px; --ov: #f4f6fa; --ol: #8cc4d4; display: inline-flex; align-items: baseline; padding: 3px 6px; font-size: var(--ofs); line-height: 1.25; color: var(--ov); user-select: none; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: 0.01em; }
+.loverlay.panel { border-radius: 6px; padding: 4px 9px; }
+.loverlay.shadow { text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 1px 1px 0 #000, -1px -1px 0 #000, 0 0 3px rgba(0, 0, 0, 0.8); }
+.loverlay.shadow .otrace path { filter: drop-shadow(0 0 1px #000); }
+.oseg { display: inline-flex; align-items: baseline; gap: 0.45em; }
+.olabel { color: var(--ol); font-size: 0.78em; font-weight: 700; letter-spacing: 0.06em; }
+.ovals { display: inline-flex; align-items: baseline; gap: 0.5em; }
+.opart { text-align: right; }
+.opart small { font-size: 0.72em; font-weight: 500; opacity: 0.8; margin-left: 0.15em; }
+.opart b { font-size: 0.8em; margin-left: 0.1em; }
+.opart.s-warn { color: #f0c36a; }
+.opart.s-hot, .opart.s-down { color: #ff8a80; }
+/* one line: readings separated by a quiet dot */
+.loverlay.l-line { flex-direction: row; gap: 0; }
+.loverlay.l-line .oseg + .oseg::before { content: "·"; color: var(--ol); opacity: 0.55; margin: 0 0.55em; }
+/* stack and graph: a column, labels aligned */
+.loverlay.l-stack, .loverlay.l-graph { display: inline-grid; grid-template-columns: auto auto; column-gap: 0.6em; row-gap: 1px; }
+.loverlay.l-stack .oseg, .loverlay.l-graph .oseg { display: contents; }
+.loverlay.l-graph { grid-template-columns: auto auto auto; }
+.loverlay.l-stack .ovals, .loverlay.l-graph .ovals { justify-content: flex-start; }
+.otrace { display: inline-block; width: 4.6em; height: 1em; align-self: center; overflow: hidden; }
 
 @media (forced-colors: active) {
   .lchart path { forced-color-adjust: auto; }

@@ -388,7 +388,9 @@ fn main() {
             glance::glance_dismiss,
             glance::glance_fit,
             glance::live_set_overlay,
-            glance::live_overlay_corner,
+            glance::live_overlay_place,
+            glance::live_overlay_options,
+            glance::live_monitors,
             glance::live_fit,
             // --- end Platform ---
             cmd_acct::acct_report,

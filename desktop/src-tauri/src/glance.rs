@@ -43,8 +43,9 @@ const OVERLAY_SIZE: (f64, f64) = (180.0, 80.0);
 #[cfg(feature = "ai")]
 const LIVE_WIDGET_SIZE: (f64, f64) = (232.0, 200.0);
 /// Bounds for content-fitted live windows (logical pixels)
-const LIVE_FIT: ((f64, f64), (f64, f64)) = ((96.0, 40.0), (640.0, 900.0));
-const CORNERS: &[&str] = &["top-left", "top-right", "bottom-left", "bottom-right"];
+/// Content size bounds (logical px): a single-line overlay with every reading can be wide
+const LIVE_FIT: ((f64, f64), (f64, f64)) = ((24.0, 16.0), (1600.0, 900.0));
+const CORNERS: &[&str] = &["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
 /// Bounds for content-fitted heights (logical pixels).
 const FIT_HEIGHT: (f64, f64) = (120.0, 640.0);
 /// Sections the main window understands (see `Section` in `nav.ts`).
@@ -78,6 +79,8 @@ struct Glance {
     settings_error: Mutex<Option<String>>,
     dirty: AtomicBool,
     hotkey: Mutex<Hotkey>,
+    /// Shows or hides the gaming overlay (AI builds)
+    overlay_hotkey: Mutex<Hotkey>,
     tray: Mutex<Option<TrayIcon<Wry>>>,
     menu: Mutex<Option<MenuHandles>>,
     /// Where a tray icon is actually visible (closing the main window keeps the app running)
@@ -127,6 +130,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         settings_error: Mutex::new(settings_error),
         dirty: AtomicBool::new(false),
         hotkey: Mutex::new(Hotkey::default()),
+        overlay_hotkey: Mutex::new(Hotkey::default()),
         tray: Mutex::new(None),
         menu: Mutex::new(None),
         tray_available: AtomicBool::new(false),
@@ -145,8 +149,16 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     handle.plugin(
         tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, _shortcut, event| {
-                if event.state == ShortcutState::Pressed {
+            .with_handler(|app, shortcut, event| {
+                if event.state != ShortcutState::Pressed {
+                    return;
+                }
+                let overlay = lock(&app.state::<Glance>().overlay_hotkey).active.is_some_and(|s| s.id() == shortcut.id());
+                if overlay {
+                    off_main(app, |app| {
+                        let _ = set_floating(app, "overlay", !is_open(app, "overlay"));
+                    });
+                } else {
                     off_main(app, |app| toggle_flyout(app, None));
                 }
             })
@@ -157,6 +169,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(debug_assertions)]
         eprintln!("glance: hotkey: {e}");
         lock(&app.state::<Glance>().hotkey).error = Some(e);
+    }
+    if cfg!(feature = "ai") {
+        let initial = loaded.overlay_hotkey.clone();
+        if let Err(e) = apply_shortcut(&handle, &initial, true) {
+            lock(&app.state::<Glance>().overlay_hotkey).error = Some(e);
+        }
     }
 
     if let Some(main) = app.get_webview_window("main") {
@@ -587,6 +605,9 @@ fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), St
     let existing = app.get_webview_window(label);
     if !on {
         g.update(|s| set_open(s, false));
+        if existing.is_some() {
+            trinetra_core::backend::diag::event(&format!("glance: {label} closed by Trinetra (menu, shortcut or its button)"));
+        }
         if let Some(w) = existing {
             w.destroy().map_err(|e| e.to_string())?;
         }
@@ -630,7 +651,7 @@ fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), St
     let position = remembered.filter(|&p| place::still_visible(p, width, &monitor_areas(app))).or_else(|| {
         let work = app.primary_monitor().ok().flatten().map(|m| work_area(&m))?;
         Some(if label == "overlay" {
-            overlay_position(app, width, height, work)
+            overlay_monitor(app).map_or((work.x + MARGIN, work.y + MARGIN), |m| overlay_position(app, width, height, &m))
         } else if label == "hud" {
             (work.x + (work.width - width) / 2, work.y + MARGIN)
         } else {
@@ -649,7 +670,13 @@ fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), St
                 "widget" => s.widget.position = Some((p.x, p.y)),
                 _ => {}
             }),
+            // why a floating window went away, for the diagnostics log: a close request from the
+            // system (Alt+F4, the taskbar, sign-out) or the window simply being destroyed
+            WindowEvent::CloseRequested { .. } => {
+                trinetra_core::backend::diag::event(&format!("glance: {label}: the system asked it to close (Alt+F4, taskbar or session end)"));
+            }
             WindowEvent::Destroyed if !g.quitting.load(Ordering::Relaxed) => {
+                trinetra_core::backend::diag::event(&format!("glance: {label} window destroyed"));
                 g.update(|s| set_open(s, false));
                 sync_checks(&handle);
             }
@@ -683,21 +710,53 @@ fn sync_checks(app: &AppHandle) {
     }
 }
 
-/// Where the overlay goes: the chosen corner of the primary display's work area.
-fn overlay_position(app: &AppHandle, width: i32, height: i32, work: place::Area) -> (i32, i32) {
-    let corner = lock(&app.state::<Glance>().settings).overlay_corner.clone();
-    let m = MARGIN * 2;
-    let x = if corner.ends_with("right") { work.x + work.width - width - m } else { work.x + m };
-    let y = if corner.starts_with("bottom") { work.y + work.height - height - m } else { work.y + m };
-    (x, y)
+/// The display the overlay belongs on: the chosen one if it is connected, else the primary.
+fn overlay_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
+    let want = lock(&app.state::<Glance>().settings).overlay_monitor.clone();
+    want.and_then(|name| app.available_monitors().ok()?.into_iter().find(|m| m.name().is_some_and(|n| *n == name)))
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+/// Where the overlay goes: its anchor on the whole display (a borderless game covers the taskbar
+/// too), moved by the offset (logical pixels, towards the middle of the display).
+fn overlay_position(app: &AppHandle, width: i32, height: i32, m: &tauri::Monitor) -> (i32, i32) {
+    let g = app.state::<Glance>();
+    let (corner, (dx, dy)) = {
+        let s = lock(&g.settings);
+        (s.overlay_corner.clone(), s.overlay_offset)
+    };
+    let scale = m.scale_factor();
+    #[allow(clippy::cast_possible_truncation)]
+    let px = |v: i32| (f64::from(v) * scale).round() as i32;
+    let (x0, y0) = (m.position().x, m.position().y);
+    let (w, h) = (i32::try_from(m.size().width).unwrap_or(1920), i32::try_from(m.size().height).unwrap_or(1080));
+    let edge = px(MARGIN);
+    let x = if corner.ends_with("right") {
+        x0 + w - width - edge - px(dx)
+    } else if corner.ends_with("center") {
+        x0 + (w - width) / 2 + px(dx)
+    } else {
+        x0 + edge + px(dx)
+    };
+    let y = if corner.starts_with("bottom") { y0 + h - height - edge - px(dy) } else { y0 + edge + px(dy) };
+    (x.clamp(x0, (x0 + w - width).max(x0)), y.clamp(y0, (y0 + h - height).max(y0)))
 }
 
 fn place_overlay(app: &AppHandle) {
-    if let (Some(w), Some(work)) = (app.get_webview_window("overlay"), app.primary_monitor().ok().flatten().map(|m| work_area(&m))) {
+    if let (Some(w), Some(m)) = (app.get_webview_window("overlay"), overlay_monitor(app)) {
         let size = w.outer_size().unwrap_or_default();
-        let (x, y) = overlay_position(app, i32::try_from(size.width).unwrap_or(0), i32::try_from(size.height).unwrap_or(0), work);
+        let (x, y) = overlay_position(app, i32::try_from(size.width).unwrap_or(0), i32::try_from(size.height).unwrap_or(0), &m);
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
+}
+
+/// The overlay steps aside while Trinetra's main window is in front (if the user wants that).
+fn overlay_follow_main(app: &AppHandle, main_in_front: bool) {
+    let Some(o) = app.get_webview_window("overlay") else { return };
+    if !lock(&app.state::<Glance>().settings).overlay_hide_over_trinetra && main_in_front {
+        return;
+    }
+    let _ = if main_in_front { o.hide() } else { o.show() };
 }
 
 /// Closing the main window destroys its webview; monitoring continues in the backend while a
@@ -708,6 +767,20 @@ fn watch_main(w: &WebviewWindow) {
     // WebView2 keeps reporting "visible" while minimised, so tell the page, and it stops drawing
     let minimized = std::sync::Arc::new(AtomicBool::new(false));
     w.on_window_event(move |e| {
+        match e {
+            WindowEvent::Focused(true) => overlay_follow_main(&app, true),
+            // a brief blur is reported while focus moves into the webview: act only if it lasts
+            WindowEvent::Focused(false) => {
+                let (app, win) = (app.clone(), win.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if !win.is_focused().unwrap_or(false) {
+                        overlay_follow_main(&app, false);
+                    }
+                });
+            }
+            _ => {}
+        }
         if let WindowEvent::Resized(_) = e {
             let now = win.is_minimized().unwrap_or(false);
             if minimized.swap(now, Ordering::Relaxed) != now {
@@ -828,10 +901,22 @@ fn quit(app: &AppHandle) {
 /// Registers `accelerator` (empty: none) in place of the current shortcut. On failure the
 /// previous shortcut stays registered.
 fn apply_hotkey(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    apply_shortcut(app, accelerator, false)
+}
+
+/// Registers the flyout's (`overlay` false) or the overlay's shortcut, replacing the previous one.
+fn apply_shortcut(app: &AppHandle, accelerator: &str, overlay: bool) -> Result<(), String> {
     let next = settings::validate_hotkey(accelerator)?;
     let g = app.state::<Glance>();
+    let slot = if overlay { &g.overlay_hotkey } else { &g.hotkey };
+    let other = if overlay { &g.hotkey } else { &g.overlay_hotkey };
+    if let Some(n) = next
+        && lock(other).active.is_some_and(|o| o.id() == n.id())
+    {
+        return Err(format!("\"{}\" is already the {} shortcut.", accelerator.trim(), if overlay { "Glance" } else { "overlay" }));
+    }
     // register outside the lock: the plugin may wait for the main thread
-    let old = lock(&g.hotkey).active.take();
+    let old = lock(slot).active.take();
     let gs = app.global_shortcut();
     if let Some(old) = old {
         let _ = gs.unregister(old);
@@ -842,12 +927,12 @@ fn apply_hotkey(app: &AppHandle, accelerator: &str) -> Result<(), String> {
                 "\"{}\" could not be registered; another application may already use it ({e}).",
                 accelerator.trim()
             );
-            lock(&g.hotkey).error = Some(msg.clone());
+            lock(slot).error = Some(msg.clone());
             return Err(msg);
         }
-        lock(&g.hotkey).active = Some(shortcut);
+        lock(slot).active = Some(shortcut);
     }
-    lock(&g.hotkey).error = None;
+    lock(slot).error = None;
     Ok(())
 }
 
@@ -871,6 +956,13 @@ pub struct GlanceSettings {
     pub hud: bool,
     pub overlay: bool,
     pub overlay_corner: String,
+    pub overlay_monitor: Option<String>,
+    pub overlay_offset: (i32, i32),
+    pub overlay_hotkey: String,
+    pub overlay_hotkey_active: bool,
+    pub overlay_hotkey_error: Option<String>,
+    pub default_overlay_hotkey: &'static str,
+    pub overlay_hide_over_trinetra: bool,
     /// This build has the live widget and the gaming overlay
     pub live_windows: bool,
 }
@@ -892,6 +984,13 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
         hud: is_open(&app, "hud"),
         overlay: is_open(&app, "overlay"),
         overlay_corner: s.overlay_corner,
+        overlay_monitor: s.overlay_monitor,
+        overlay_offset: s.overlay_offset,
+        overlay_hotkey: s.overlay_hotkey,
+        overlay_hotkey_active: lock(&g.overlay_hotkey).active.is_some(),
+        overlay_hotkey_error: lock(&g.overlay_hotkey).error.clone(),
+        default_overlay_hotkey: settings::DEFAULT_OVERLAY_HOTKEY,
+        overlay_hide_over_trinetra: s.overlay_hide_over_trinetra,
         live_windows: cfg!(feature = "ai"),
     }
 }
@@ -991,17 +1090,68 @@ pub async fn live_set_overlay(app: AppHandle, visible: bool) -> Result<(), Strin
     set_floating(&app, "overlay", visible)
 }
 
-/// Moves the gaming overlay to a corner of the primary display (it is click-through, so it can't be dragged).
+/// Places the gaming overlay: anchor, display (by name; `None` = primary) and offset in logical
+/// pixels. It is click-through, so it can't be dragged.
 #[tauri::command]
-pub async fn live_overlay_corner(app: AppHandle, corner: String) -> Result<(), String> {
+pub async fn live_overlay_place(app: AppHandle, corner: String, monitor: Option<String>, offset_x: i32, offset_y: i32) -> Result<(), String> {
     if !CORNERS.contains(&corner.as_str()) {
-        return Err(format!("unknown corner \"{corner}\""));
+        return Err(format!("unknown position \"{corner}\""));
+    }
+    if monitor.as_ref().is_some_and(|m| m.len() > 256) {
+        return Err("display name too long".into());
     }
     let g = app.state::<Glance>();
-    g.update(|s| s.overlay_corner.clone_from(&corner));
+    g.update(|s| {
+        s.overlay_corner.clone_from(&corner);
+        s.overlay_monitor.clone_from(&monitor);
+        s.overlay_offset = (offset_x.clamp(-4000, 4000), offset_y.clamp(-4000, 4000));
+    });
     g.flush();
     place_overlay(&app);
     Ok(())
+}
+
+/// The overlay's shortcut (`""` disables it) and whether it hides while Trinetra is in front.
+#[tauri::command]
+pub async fn live_overlay_options(app: AppHandle, hotkey: Option<String>, hide_over_trinetra: Option<bool>) -> Result<(), String> {
+    if !cfg!(feature = "ai") {
+        return Err("This build of Trinetra doesn't include the gaming overlay".into());
+    }
+    let g = app.state::<Glance>();
+    if let Some(h) = hotkey {
+        apply_shortcut(&app, &h, true)?;
+        g.update(|s| s.overlay_hotkey = h.trim().to_string());
+    }
+    if let Some(v) = hide_over_trinetra {
+        g.update(|s| s.overlay_hide_over_trinetra = v);
+    }
+    g.flush();
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    pub name: String,
+    pub primary: bool,
+    /// Logical size
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Connected displays, for choosing where the overlay goes.
+#[tauri::command(async)]
+pub fn live_monitors(app: AppHandle) -> Vec<MonitorInfo> {
+    let primary = app.primary_monitor().ok().flatten().and_then(|m| m.name().cloned());
+    app.available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| {
+            let name = m.name()?.clone();
+            let l = m.size().to_logical::<u32>(m.scale_factor());
+            Some(MonitorInfo { primary: primary.as_ref() == Some(&name), name, width: l.width, height: l.height })
+        })
+        .collect()
 }
 
 /// The live widget and the overlay report their content size; the window follows it (logical

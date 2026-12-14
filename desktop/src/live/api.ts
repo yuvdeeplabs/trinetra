@@ -127,7 +127,18 @@ export interface Live {
 export const fetchLive = (sinceMs: number, spanMs: number) => invoke<Live>("live_snapshot", { sinceMs, spanMs });
 export const healthConfig = (config?: HealthConfig) => invoke<Health>("net_health_config", { config: config ?? null });
 export const setOverlay = (visible: boolean) => invoke<void>("live_set_overlay", { visible });
-export const setOverlayCorner = (corner: string) => invoke<void>("live_overlay_corner", { corner });
+/** Anchor, display (by name; null = primary) and offset in logical pixels */
+export const placeOverlay = (corner: string, monitor: string | null, offsetX: number, offsetY: number) =>
+  invoke<void>("live_overlay_place", { corner, monitor, offsetX, offsetY });
+/** Overlay shortcut ("" disables it) and auto-hide while Trinetra is in front */
+export const overlayOptions = (o: { hotkey?: string; hideOverTrinetra?: boolean }) => invoke<void>("live_overlay_options", { hotkey: o.hotkey ?? null, hideOverTrinetra: o.hideOverTrinetra ?? null });
+export interface MonitorInfo {
+  name: string;
+  primary: boolean;
+  width: number;
+  height: number;
+}
+export const listMonitors = () => invoke<MonitorInfo[]>("live_monitors");
 export const fitLiveWindow = (width: number, height: number) => invoke<void>("live_fit", { width, height }).catch(() => {});
 
 export interface GlanceWindows {
@@ -135,6 +146,13 @@ export interface GlanceWindows {
   hud: boolean;
   overlay: boolean;
   overlayCorner: string;
+  overlayMonitor: string | null;
+  overlayOffset: [number, number];
+  overlayHotkey: string;
+  overlayHotkeyActive: boolean;
+  overlayHotkeyError: string | null;
+  defaultOverlayHotkey: string;
+  overlayHideOverTrinetra: boolean;
   liveWindows: boolean;
 }
 export const glanceWindows = () => invoke<GlanceWindows>("glance_settings");

@@ -1,7 +1,9 @@
 // Settings of the live surfaces: landing screen, desktop widget, gaming overlay.
 import { useEffect, useState } from "react";
 import { setWidget } from "../glance/platform";
-import { glanceWindows, setOverlay, setOverlayCorner, type GlanceWindows } from "./api";
+import { glanceWindows, type GlanceWindows } from "./api";
+import OverlaySettings from "./OverlaySettings";
+import type { LiveState } from "./useLive";
 import { spanLabel } from "./Chart";
 import { METRICS, usePrefs, type Landing, type Metric, type SurfacePrefs } from "./prefs";
 
@@ -51,7 +53,7 @@ function SurfaceControls({ p, set, history }: { p: SurfacePrefs; set: (patch: Pa
   );
 }
 
-export default function Customize({ onClose }: { onClose: () => void }) {
+export default function Customize({ onClose, live }: { onClose: () => void; live?: LiveState }) {
   const [prefs, update] = usePrefs();
   const [win, setWin] = useState<GlanceWindows | null>(null);
   const refresh = () => glanceWindows().then(setWin).catch(() => {});
@@ -79,32 +81,10 @@ export default function Customize({ onClose }: { onClose: () => void }) {
             Show
           </label>
         </header>
-        <p className="subtle">A small always-on-top panel. Drag it anywhere; it remembers where.</p>
+        <p className="subtle">A richer always-on-top panel with small charts, for the desktop. Drag it anywhere; it remembers where.</p>
         <SurfaceControls p={prefs.widget} set={(patch) => update((p) => ({ ...p, widget: { ...p.widget, ...patch } }))} history />
       </section>
-      {win?.liveWindows && (
-        <section>
-          <header className="sec-head">
-            <h3>Gaming overlay</h3>
-            <label className="check toggle">
-              <input type="checkbox" checked={!!win?.overlay} onChange={(e) => setOverlay(e.target.checked).then(refresh, refresh)} />
-              Show
-            </label>
-          </header>
-          <p className="subtle">
-            Transparent and click-through: the mouse goes to the game underneath. It is a separate window; nothing is injected into
-            games. Games in exclusive full screen draw over it: use borderless or windowed mode.
-          </p>
-          <Choice
-            label="Corner"
-            value={win.overlayCorner}
-            options={[["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"]]}
-            onChange={(c) => setOverlayCorner(c).then(refresh)}
-          />
-          <Choice label="Layout" value={prefs.overlay.horizontal ? "row" : "column"} options={[["column", "Column"], ["row", "Row"]]} onChange={(v) => update((p) => ({ ...p, overlay: { ...p.overlay, horizontal: v === "row" } }))} />
-          <SurfaceControls p={prefs.overlay} set={(patch) => update((p) => ({ ...p, overlay: { ...p.overlay, ...patch } }))} history={false} />
-        </section>
-      )}
+      {win?.liveWindows && <OverlaySettings win={win} refresh={refresh} live={live} />}
       <p className="subtle small">History shown is up to {spanLabel(15 * 60_000)} of in-memory samples; Pulse keeps 14 days per minute.</p>
     </aside>
   );

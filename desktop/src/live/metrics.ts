@@ -1,6 +1,6 @@
 // The compact metric readings shared by the widget and the gaming overlay.
 import type { Metric } from "./prefs";
-import { C, gb, ms, pct, rateParts, shortGpu, temp, watts } from "./format";
+import { C, gb, gpuParts, ms, pct, rateParts, temp, watts } from "./format";
 import type { LiveState } from "./useLive";
 
 export interface Reading {
@@ -35,22 +35,34 @@ export function readings(s: LiveState, metrics: Metric[]): Reading[] {
         break;
       case "gpu":
         for (const { g, i } of gpus)
-          out.push({ key: `gpu${i}`, label: shortGpu(g.name).replace(/ Laptop$/, ""), value: pct(g.latest?.util_pct), unit: "%", color: C.compute, series: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), max: 100 });
+          out.push({
+            key: `gpu${i}`,
+            label: gpuParts(g.name).model,
+            value: pct(g.latest?.util_pct),
+            unit: "%",
+            // one row per device: its temperature rides along when that metric is on
+            extra: metrics.includes("gpuTemp") && g.latest?.temp_c != null ? `${temp(g.latest.temp_c)}C` : undefined,
+            color: C.compute,
+            series: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]),
+            max: 100,
+            warn: metrics.includes("gpuTemp") && (g.latest?.temp_c ?? 0) >= 90 ? "hot" : undefined,
+          });
         break;
       case "gpuTemp":
+        if (metrics.includes("gpu")) break; // shown on each GPU's row
         for (const { g, i } of gpus)
           if (g.latest?.temp_c != null)
-            out.push({ key: `gpuT${i}`, label: `${shortGpu(g.name).replace(/ Laptop$/, "")}`, value: temp(g.latest.temp_c), unit: "C", color: C.up, series: (s.gpu[i] ?? []).map((p) => [p[0], p[3]]), max: 100, warn: g.latest.temp_c >= 90 ? "hot" : undefined });
+            out.push({ key: `gpuT${i}`, label: `${gpuParts(g.name).model}`, value: temp(g.latest.temp_c), unit: "C", color: C.up, series: (s.gpu[i] ?? []).map((p) => [p[0], p[3]]), max: 100, warn: g.latest.temp_c >= 90 ? "hot" : undefined });
         break;
       case "vram":
         for (const { g, i } of gpus)
           if (g.latest?.mem_used_mb != null && g.vramTotalMb != null)
-            out.push({ key: `vram${i}`, label: `${shortGpu(g.name).replace(/ Laptop$/, "")} VRAM`, value: gb(g.latest.mem_used_mb), unit: "GB", extra: `/ ${gb(g.vramTotalMb, 0)}`, color: C.mem, series: (s.gpu[i] ?? []).map((p) => [p[0], p[4]]), max: g.vramTotalMb });
+            out.push({ key: `vram${i}`, label: `${gpuParts(g.name).model} VRAM`, value: gb(g.latest.mem_used_mb), unit: "GB", extra: `/ ${gb(g.vramTotalMb, 0)}`, color: C.mem, series: (s.gpu[i] ?? []).map((p) => [p[0], p[4]]), max: g.vramTotalMb });
         break;
       case "gpuPower":
         for (const { g, i } of gpus)
           if (g.latest?.power_w != null)
-            out.push({ key: `pw${i}`, label: `${shortGpu(g.name).replace(/ Laptop$/, "")}`, value: watts(g.latest.power_w), unit: "W", color: C.up, series: (s.gpu[i] ?? []).map((p) => [p[0], p[2]]), max: g.latest.power_limit_w ?? undefined });
+            out.push({ key: `pw${i}`, label: `${gpuParts(g.name).model}`, value: watts(g.latest.power_w), unit: "W", color: C.up, series: (s.gpu[i] ?? []).map((p) => [p[0], p[2]]), max: g.latest.power_limit_w ?? undefined });
         break;
       case "net": {
         const [a, au] = rateParts(s.rateIn);

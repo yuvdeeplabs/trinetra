@@ -10,6 +10,8 @@ use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 /// Ctrl+Alt+Shift+T (Cmd+Option+Shift+T on macOS): three modifiers make a clash with
 /// applications and system shortcuts unlikely.
 pub const DEFAULT_HOTKEY: &str = "CommandOrControl+Alt+Shift+T";
+/// Shows or hides the gaming overlay (AI builds); same three-modifier rule
+pub const DEFAULT_OVERLAY_HOTKEY: &str = "CommandOrControl+Alt+Shift+O";
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ACCELERATOR_LEN: usize = 64;
 pub const FILE_NAME: &str = "glance.json";
@@ -34,8 +36,16 @@ pub struct Settings {
     pub hud: WindowPrefs,
     /// Gaming overlay (AI builds): click-through, so placed by corner rather than dragged
     pub overlay: WindowPrefs,
-    /// "top-left", "top-right", "bottom-left" or "bottom-right" of the primary display
+    /// Anchor: "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"
     pub overlay_corner: String,
+    /// Display the overlay is on, by name; `None` or a name no longer connected: the primary one
+    pub overlay_monitor: Option<String>,
+    /// Offset from the anchor in logical pixels (towards the centre of the display)
+    pub overlay_offset: (i32, i32),
+    /// Global shortcut that shows or hides the overlay; empty disables it
+    pub overlay_hotkey: String,
+    /// Hide the overlay while Trinetra's main window is in front
+    pub overlay_hide_over_trinetra: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +57,10 @@ impl Default for Settings {
             hud: WindowPrefs::default(),
             overlay: WindowPrefs::default(),
             overlay_corner: "top-left".to_string(),
+            overlay_monitor: None,
+            overlay_offset: (0, 0),
+            overlay_hotkey: DEFAULT_OVERLAY_HOTKEY.to_string(),
+            overlay_hide_over_trinetra: true,
         }
     }
 }
@@ -72,6 +86,13 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
             // a hand-edited invalid shortcut is reported at registration, but keep it bounded
             if s.hotkey.len() > MAX_ACCELERATOR_LEN {
                 s.hotkey = DEFAULT_HOTKEY.to_string();
+            }
+            if s.overlay_hotkey.len() > MAX_ACCELERATOR_LEN {
+                s.overlay_hotkey = DEFAULT_OVERLAY_HOTKEY.to_string();
+            }
+            s.overlay_offset = (s.overlay_offset.0.clamp(-4000, 4000), s.overlay_offset.1.clamp(-4000, 4000));
+            if s.overlay_monitor.as_ref().is_some_and(|m| m.len() > 256) {
+                s.overlay_monitor = None;
             }
             (s, None)
         }
@@ -135,6 +156,9 @@ mod tests {
             close_notice_shown: true,
             widget: WindowPrefs { open: true, position: Some((-1200, 40)) },
             hud: WindowPrefs { open: false, position: None },
+            overlay_corner: "bottom-center".into(),
+            overlay_offset: (12, -40),
+            ..Settings::default()
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s, None));
