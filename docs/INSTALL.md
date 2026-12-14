@@ -20,6 +20,8 @@ processor, memory, GPUs and network), Pulse up to 14 days as heat strips with a 
 desktop widget's lamps, and AI observability, which is included but stays off until you turn it on
 (AI page). Resource and network monitoring start immediately.
 
+- **Installer** (from `361b2e4`): `Trinetra_0.5.0-rc.1_x64-setup.exe`, SHA-256
+  `2a9cf99ef13ff56a736fd8a8b835ddd180f170fcbe9b789af5748f70663886ce`.
 - **Install:** install Npcap first (below), then run `Trinetra_0.5.0-rc.1_x64-setup.exe`. Same
   per-user install as v0.4, no administrator rights.
 - **Upgrade from v0.4.0-rc.1:** run the installer over it. It replaces the app in place; history,

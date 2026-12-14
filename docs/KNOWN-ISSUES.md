@@ -1,3 +1,20 @@
+# Known issues and limitations (v0.5.0-rc.1, not published)
+
+Built locally from `experimental/ai-observability` (`361b2e4`); not released. Everything in the v0.4
+list below still applies. Additional for v0.5.0-rc.1:
+
+| Area | Status |
+|---|---|
+| **Platforms** | Windows: **tested** on one laptop (RTX 4080 Laptop + Radeon 780M). Linux, macOS (Apple Silicon): **supported**, CI builds, lints and runs the unit tests; never run on a real desktop. macOS Intel: compile check only. |
+| **Unfocused window** | Animations drop to 8 fps when the window is visible but not in front (River 22.7 → 12.6 % of one core, measured by simulating loss of focus in the page). Data refresh continues every 2 s, so Bindu costs about the same (≈ 15 %) focused or not. Minimized or covered: nothing is drawn. |
+| **Per-process GPU memory** | Windows' per-process counter can report impossible values (766,617 MB on a 12 GB card was seen). Readings above the device's capacity are shown as unknown. |
+| **Mosaic** | Programs come from the process scan every 15 s (60 s with no live view); processor share is averaged between scans and shows "Measuring…" until the second scan. Names are executable names unless the network view knows the app. Memory not held by the listed programs is shown hatched as "Not attributed". |
+| **Long Pulse ranges** | Resource history is per minute for 14 days; network history keeps its own retention (hatched beyond it). AI model calls only for the last 24 h. |
+| **CPU temperature** | Unavailable on Windows without administrator rights (shown as unknown, CPU TEMP lamp hatched). |
+| **Gaming overhead, true idle, shutdown and log-off** | Not measured for this build (validation kit in `experiments/validation/`). |
+| **Installer** | Install, same-version reinstall, upgrade from v0.4.0-rc.1 and uninstall validated with an isolated variant (separate name, identifier and binary) on copied history. Upgrading an existing v0.4 installation in place has not been run. Not code-signed. |
+| **AI observability** | Included, off until turned on in the AI page. Lifecycle diagnostics only in this (`ai`) build. |
+
 # Known issues and limitations (v0.4.0-rc.1)
 
 The public beta (release candidate) [v0.4.0-rc.1](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.4.0-rc.1)
