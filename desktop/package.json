@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "fixtures": "vite --port 5179 --strictPort --host 127.0.0.1 --open /harness/index.html?view=now",
     "build": "tsc && vite build",
     "tauri": "tauri"
   },

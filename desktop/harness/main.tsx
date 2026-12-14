@@ -1,0 +1,144 @@
+// UI fixtures: Trinetra views in a plain browser with a mocked Tauri bridge, for fast iteration
+// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse
+// (&load=quiet|busy, &bg=game, &ovl=line|stack|graph). Data: live.json from live.rs `capture_live`
+// (TRINETRA_CAPTURE=<file>), agents.json from report.rs `capture_agents` (on a COPY of a database),
+// pulse.json an agent capture; the moving history around the live capture is SYNTHETIC (layout only).
+// Commit no personal data: names, paths and private addresses are removed from fixtures.
+import { createRoot } from "react-dom/client";
+import { useState, type ReactNode } from "react";
+import "../src/styles.css";
+import { NavContext, type Nav } from "../src/nav";
+import { FocusContext, EMPTY_FOCUS, type Focus } from "../src/focus";
+const q = new URLSearchParams(location.search);
+const view = q.get("view") ?? "now";
+const busy = q.get("load") === "busy";
+const cap = await (await fetch("/harness/live.json")).json();
+const T0 = Date.now();
+const agents = await (await fetch("/harness/agents.json")).json();
+const pcap = await (await fetch("/harness/pulse.json")).json();
+// the agent capture replayed as if it ended a few minutes ago
+const pshift = Date.now() - 6 * 60_000 - Math.max(...pcap.pulse.steps.map((x: any) => x.end_ms));
+function pulseNow() {
+  const p = structuredClone(pcap.pulse);
+  p.steps.forEach((x: any) => ((x.start_ms += pshift), (x.end_ms += pshift)));
+  p.tasks.forEach((t: any) => ((t.start_unix_ms += pshift), t.end_unix_ms != null && (t.end_unix_ms += pshift)));
+  p.gpu.forEach((g: any) => (g.t_ms += pshift));
+  p.sys.forEach((g: any) => (g.t_ms += pshift));
+  p.from_ms += pshift;
+  p.to_ms += pshift;
+  return p;
+}
+const PERIOD = 2000;
+const wave = (t: number, k: number) => Math.sin(t / 9000 + k) * 0.5 + Math.sin(t / 2300 + k * 3) * 0.3;
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+function sysAt(t: number) {
+  const cpu = busy ? 62 + 14 * wave(t, 1) : cap.cpuPct + 4 * wave(t, 1);
+  return [t, clamp(cpu, 0, 100), cap.memUsedMb + 300 * wave(t, 2) + (busy ? 2500 : 0), null];
+}
+function gpuAt(g: any, i: number, t: number) {
+  const l = g.latest;
+  const u = busy && i === 0 ? 91 + 6 * wave(t, 4) : l.util_pct + 6 * wave(t, 4 + i);
+  const temp = l.temp_c == null ? null : l.temp_c + (busy && i === 0 ? 26 : 0) + wave(t, 5);
+  const pw = l.power_w == null ? null : busy && i === 0 ? 52 + 3 * wave(t, 6) : l.power_w + wave(t, 6);
+  return [t, clamp(u, 0, 100), pw, temp, l.mem_used_mb == null ? null : l.mem_used_mb + (busy && i === 0 ? 7000 : 0)];
+}
+function snapshot(since: number) {
+  const now = Date.now();
+  const s = structuredClone(cap);
+  const times: number[] = [];
+  for (let t = Math.max(since + 1, now - 15 * 60_000, T0 - 15 * 60_000); t <= now; t += PERIOD) times.push(t - ((t - T0) % PERIOD));
+  const uniq = [...new Set(times)].filter((t) => t > since && t <= now);
+  s.nowMs = now;
+  s.periodMs = PERIOD;
+  s.sysPoints = uniq.map(sysAt);
+  const last = sysAt(now);
+  s.cpuPct = last[1];
+  s.memUsedMb = last[2];
+  s.gpus = cap.gpus.map((g: any, i: number) => {
+    const p = gpuAt(g, i, now);
+    return { ...g, points: uniq.map((t) => gpuAt(g, i, t)), latest: { ...g.latest, util_pct: p[1], power_w: p[2], temp_c: p[3], mem_used_mb: p[4] } };
+  });
+  const pr = s.health.probes[0];
+  pr.recent = Array.from({ length: 30 }, (_, k) => [now - (29 - k) * 2000, pr.rttMs + 1.5 * wave(now - (29 - k) * 2000, 7)]);
+  return s;
+}
+const apps = [["cs2", 2_400_000, 90_000], ["Claude Code", 41_000, 12_000], ["Steam Client WebHelper", 5_200, 900], ["OpenSSH for Windows", 1500, 1500]];
+const mock: Record<string, (a: any) => any> = {
+  live_snapshot: (a) => snapshot(a.sinceMs ?? 0),
+  glance_summary: () => {
+    const f = busy ? 1 : 0.02;
+    const top = apps.map(([n, i, o], k) => ({ id: String(n), name: n, kind: "app", iconKey: null, rateIn: (i as number) * f * (1 + wave(Date.now(), k) * 0.3), rateOut: (o as number) * f }));
+    return { state: "running", message: null, paused: false, interface: "Wi-Fi", rateIn: top.reduce((s, a) => s + a.rateIn, 0), rateOut: top.reduce((s, a) => s + a.rateOut, 0), timeline: [], topApps: top, todayIn: 0, todayOut: 0 };
+  },
+  glance_settings: () => ({ hotkey: "CommandOrControl+Alt+Shift+T", widget: false, hud: false, overlay: true, overlayCorner: "top-center", overlayMonitor: null, overlayOffset: [0, 0], overlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHotkeyActive: true, overlayHotkeyError: null, defaultOverlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHideOverTrinetra: true, liveWindows: true }),
+  live_monitors: () => [{ name: "\\\\.\\DISPLAY1", primary: true, width: 2560, height: 1600 }, { name: "\\\\.\\DISPLAY2", primary: false, width: 1920, height: 1080 }],
+  net_health_config: () => cap.health,
+  live_fit: () => null,
+  ai_pulse: () => pulseNow(),
+  ai_status: () => ({ built: true, enabled: true, running: true, restartNeeded: false, cloudAnswers: false }),
+  ai_overview: () => ({
+    generated_unix: Math.floor(Date.now() / 1000),
+    window_secs: 86400,
+    activity: [],
+    answers: [],
+    agents,
+    agents_error: null,
+    hardware: { devices: cap.gpus.map((g: any) => ({ name: g.name, collector: g.collector })), available: ["NVML", "WDDM counters"], unavailable: [], sampling: true, latest: cap.gpus.map((g: any) => g.latest), ai_processes: cap.aiProcesses },
+    health: { endpoint: "http://127.0.0.1:4318", cloud_answers: false, receiver: { listening: "127.0.0.1:4318", error: null, requests: 40, records: 356, rejected: 0, busy: 0, duplicates: 0 }, engine: { frames: 0, queue_dropped: 0, conns_tracked: 0, conns_refused: 0, answers: 0, store_error: null, loopback: "harness", cost: { worker_ms: 0, labelling_ms: 0, socket_table_ms: 0 } } },
+    notes: [],
+  }),
+  app_icon: () => null,
+};
+(window as any).__TAURI_INTERNALS__ = {
+  invoke: async (cmd: string, a: any) => {
+    if (mock[cmd]) return mock[cmd](a ?? {});
+    if (cmd.startsWith("plugin:event|")) return 0;
+    (window as any).__unmocked = [...((window as any).__unmocked ?? []), cmd];
+    throw new Error("not in harness: " + cmd);
+  },
+  transformCallback: () => 0,
+  metadata: { currentWindow: { label: view }, currentWebview: { label: view } },
+};
+(window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+const nop = () => {};
+const nav: Nav = { push: nop, go: nop, back: nop, openApp: nop, openService: nop, investigate: nop, filterRiver: nop, inspectPackets: nop } as unknown as Nav;
+function Shell({ children }: { children: ReactNode }) {
+  const [focus, setF] = useState<Focus>(EMPTY_FOCUS);
+  return (
+    <NavContext.Provider value={nav}>
+      <FocusContext.Provider value={{ focus, set: (p) => setF((f) => ({ ...f, ...p })), clear: () => setF(EMPTY_FOCUS) }}>
+        <div className="shell" style={{ display: "block", height: "100vh" }}>
+          <main className="content" style={{ height: "100vh" }}>
+            <div className="page">{children}</div>
+          </main>
+        </div>
+      </FocusContext.Provider>
+    </NavContext.Provider>
+  );
+}
+// overlay look from the query: ovl=line|stack|graph, font, panel, shadow=0
+if (q.get("ovl") || q.get("font") || q.get("panel")) {
+  const cur = JSON.parse(localStorage.getItem("trinetra.live.v1") ?? "{}");
+  cur.overlay = { ...(cur.overlay ?? {}), layout: q.get("ovl") ?? "line", fontPx: Number(q.get("font") ?? 13), panel: Number(q.get("panel") ?? 0), shadow: q.get("shadow") !== "0" };
+  if (q.get("all")) cur.overlay.items = ["cpu", "gpu", "vram", "gpuPower", "mem", "net", "ping", "ai"].map((id) => ({ id, on: true }));
+  localStorage.setItem("trinetra.live.v1", JSON.stringify(cur));
+} else localStorage.removeItem("trinetra.live.v1");
+const root = createRoot(document.getElementById("root")!);
+if (view === "now") {
+  const { default: Now } = await import("../src/live/Now");
+  root.render(<Shell><Now appName={(id) => id} /></Shell>);
+} else if (view === "ai") {
+  const { default: AI } = await import("../src/ai/AI");
+  root.render(<Shell><AI /></Shell>);
+} else if (view === "waterfall") {
+  const { default: Traces } = await import("../src/pulse/Traces");
+  root.render(<Shell><Traces appName={(id) => id} /></Shell>);
+} else if (view === "widget" || view === "overlay") {
+  const { default: C } = await import(view === "widget" ? "../src/live/Widget" : "../src/live/Overlay");
+  if (q.get("bg") === "game") {
+    const st = document.createElement("style");
+    st.textContent = "html:has(.loverlay),html:has(.loverlay) body,html:has(.lwidget),html:has(.lwidget) body{background:linear-gradient(115deg,#dfe8ef 0%,#f6efd9 22%,#7c9a6a 38%,#2c3b2a 52%,#b7c9d8 70%,#4d6274 86%,#f3f4f1 100%) !important}";
+    document.head.appendChild(st);
+  }
+  root.render(<C />);
+}

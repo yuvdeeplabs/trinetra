@@ -59,10 +59,25 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
   for the Pulse-first navigation). Keep the evidence distinctions (observed, reported, inferred,
   estimated, unknown) visible everywhere; unknown is drawn as a gap, never as zero.
 
-## Development policy: local inference first (owner, permanent)
-- Use the local Ollama on the owner's Windows laptop (RTX 4080), `http://127.0.0.1:11434`, model
-  `qwen-local:latest`, wherever practical: code analysis, boilerplate, test generation, repetitive
-  work and synthetic AI workloads. Use deterministic scripts and conventional tooling where AI is not needed.
+## Engineering principles (owner, December 14, 2026)
+- Innovation goes into visualization, correlation, AI observability, investigation and UX, not into
+  collecting CPU/GPU/RAM/temperature/throughput/latency. Library-first: mature libraries and documented
+  OS APIs (sysinfo, PDH, NVML, ...) over custom code; don't replace a working collector without a
+  measured benefit. Unsupported metrics stay unavailable; no chasing obscure sensors.
+- **Telemetry foundation frozen** (at `95966d6`): one shared interface (`live_snapshot`, read by Now,
+  widget and overlay). Cheap counters (CPU, memory, GPU) every 2 s at a fixed period; process scans and
+  temperatures on their own slower schedules; a slow GPU source slows only itself (`hw::source_every`).
+  Measure a collector's cost (`hw.rs sample_cost_breakdown`) before touching the scheduler.
+  No collector rewrites, new architecture or speculative abstractions without the owner.
+- UI work: iterate with `cd desktop && npm run fixtures` (Vite + captured fixtures, `desktop/harness`);
+  no release build for frontend changes. Build the app only at integration checkpoints.
+- Windows is the validation platform; keep interfaces portable and cross-platform CI green.
+- Keep the record short: no long reports or proposals.
+
+## Development policy: local inference (owner)
+- Use the local Ollama (`http://127.0.0.1:11434`, `qwen-local:latest`) only where it gives a measurable
+  productivity benefit, never to show it was used (Dec 14: most of its recent output was rejected).
+  Deterministic work goes to scripts and existing tooling.
 - Reserve cloud models for complex architecture, difficult debugging and critical code review.
 - Verify all locally generated work independently (compile, test, review); treat it as untrusted.
 - Check free RAM and VRAM before loading a model; don't disrupt other applications or run competing
@@ -136,7 +151,7 @@ root `Cargo.toml` changes go in your final report for the lead to merge, with li
 `python <local-llm-worker>/worker.py task.json --root <repo> --out <dir>` (path given in your
 task brief) — see its `RUNBOOK.md`. One task at a time (shared GPU). Give it excerpts, a scope, an output format and a
 timeout. Treat its output as untrusted; never delegate security, concurrency or privileged code.
-Log each task (id, tokens, seconds, accepted/reworked) in your final report.
+Note a task in the report only when it was used.
 
 ## Commits
 `git commit`, message
