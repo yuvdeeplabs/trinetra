@@ -13,3 +13,24 @@
 .ai-unknown { color: var(--text-2); }
 .ai-actions { display: flex; gap: 8px; }
 .ai-row-on td { background: rgba(238, 194, 126, 0.1); }
+
+/* ---------- period summary (December 14 refinement) ---------- */
+.ai-summary { background: var(--navy-raised); border: 1px solid var(--divider); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 4px; }
+.ai-summary h2 { font-family: var(--display); font-size: 20px; font-weight: 600; line-height: 1.3; }
+.ai-pending { margin: 0; padding: 6px 10px; border-left: 3px solid var(--glacier); background: rgba(140, 196, 212, 0.07); border-radius: 0 6px 6px 0; font-size: 13px; }
+.ai-figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 20px; }
+.ai-figs div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ai-figs span { font-size: 11.5px; color: var(--text-2); }
+.ai-figs b { font-size: 17px; font-weight: 600; }
+.ai-figs small { font-size: 11px; color: var(--text-2); }
+.data-table tr.ai-row-pending td:first-child { box-shadow: inset 3px 0 0 var(--glacier); }
+.ai-gpus { margin-top: 6px; }
+.ai-gpus summary { cursor: pointer; color: var(--text-2); font-size: 12.5px; }
+.ai-figs b.ai-cost { font-size: 13.5px; font-weight: 500; line-height: 1.35; }
+.ai-task-col { min-width: 220px; }
+.nowrap { white-space: nowrap; }
+.ai-verdict { max-width: 420px; }
+.verdict-word { display: inline-block; font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; margin-right: 6px; }
+.verdict-word.s-good { color: #7fd8a4; }
+.verdict-word.s-down { color: #ff8a80; }
+.verdict-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; color: var(--text-2); margin-top: 3px; }

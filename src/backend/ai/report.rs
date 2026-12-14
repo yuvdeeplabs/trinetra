@@ -311,6 +311,17 @@ pub(crate) fn tasks(store: &telemetry::Store, at: &attrib::Attribution, since_ns
 
 #[cfg(test)]
 mod tests {
+    /// Captures the agent summary from a copy of a data directory's database, for UI review.
+    /// `TRINETRA_AGENTS_DB=<ai.sqlite> TRINETRA_CAPTURE=<file> cargo test ... capture_agents -- --ignored`
+    #[test]
+    #[ignore = "reads a database copy given in the environment"]
+    fn capture_agents() {
+        let (Ok(db), Ok(out)) = (std::env::var("TRINETRA_AGENTS_DB"), std::env::var("TRINETRA_CAPTURE")) else { return };
+        let since = jiff::Timestamp::now().as_second() - 7 * 86_400;
+        let a = super::agents(std::path::Path::new(&db), since).expect("readable");
+        std::fs::write(out, serde_json::to_string(&a).expect("serialisable")).expect("writable");
+    }
+
     use super::*;
 
     #[test]
