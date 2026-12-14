@@ -182,6 +182,7 @@ export default function OverlaySettings({ win, refresh, live }: { win: GlanceWin
         <input type="checkbox" checked={win.overlayHideOverTrinetra} onChange={(e) => overlayOptions({ hideOverTrinetra: e.target.checked }).finally(refresh)} />
         Hide while Trinetra’s window is in front
       </label>
+      {win.overlayHideOverTrinetra && win.overlay && <p className="subtle">So it is hidden while you change these settings; the preview above shows the result.</p>}
       {(err ?? win.overlayHotkeyError) && (
         <p className="error" role="alert">
           {err ?? win.overlayHotkeyError}

@@ -596,7 +596,8 @@ function FocusChips({ appName, tasks, selected }: { appName: (id: string) => str
   );
 }
 
-export function StepDetail({ s, task, onZoom, onRelations, onTraffic }: { s: Step; task: Task | undefined; onZoom: () => void; onRelations: () => void; onTraffic: () => void }) {
+export function StepDetail({ s, task, execMs, onZoom, onRelations, onTraffic }: { s: Step; task: Task | undefined; execMs?: number; onZoom: () => void; onRelations: () => void; onTraffic: () => void }) {
+  const dur = s.end_ms - s.start_ms;
   const how = s.evidence === "inferred" ? "inferred from packet timing on this computer" : s.evidence === "reported" ? "reported by the agent’s own telemetry" : s.evidence;
   return (
     <div className="pulse-detail">
@@ -605,7 +606,8 @@ export function StepDetail({ s, task, onZoom, onRelations, onTraffic }: { s: Ste
       <dl>
         <dt>When</dt>
         <dd className="mono">
-          {new Date(s.start_ms).toLocaleTimeString()} · {formatDuration(s.end_ms - s.start_ms)}
+          {new Date(s.start_ms).toLocaleTimeString()} · {formatDuration(dur)}
+          {execMs ? <span className="subtle"> · {Math.round((dur / execMs) * 100)} % of the execution</span> : null}
         </dd>
         {s.ok !== null && (
           <>
@@ -619,12 +621,20 @@ export function StepDetail({ s, task, onZoom, onRelations, onTraffic }: { s: Ste
             <dd className="mono">
               {s.tokens_in.toLocaleString()} in · {(s.tokens_out ?? 0).toLocaleString()} out
             </dd>
+            {s.tokens_out ? (
+              <>
+                <dt>Output rate</dt>
+                <dd className="mono" title="Derived: output tokens over the call's whole duration, including time to first token">
+                  {(s.tokens_out / Math.max(0.001, dur / 1000)).toFixed(1)} tok/s <span className="subtle">derived</span>
+                </dd>
+              </>
+            ) : null}
           </>
         )}
         {s.cost_basis && (
           <>
             <dt>Cost</dt>
-            <dd>{s.cost_usd !== null ? `$${s.cost_usd.toFixed(4)} · ` : ""}{s.cost_basis}</dd>
+            <dd>{s.cost_usd !== null ? `${s.cost_usd === 0 ? "$0" : `$${s.cost_usd.toFixed(4)}`} · ` : ""}{s.cost_basis}</dd>
           </>
         )}
         {s.nodes.length > 0 && (

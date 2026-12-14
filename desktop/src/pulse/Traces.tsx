@@ -2,7 +2,7 @@
 // under it) and Trinetra tasks on the left; the selected one as a full-width waterfall on its own
 // time axis. Selection is the shared focus, so Pulse, Bindu and the AI page open on the same step.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { aiPulse, type Step } from "../ai/aiApi";
+import { aiPulse, type Step, type Task } from "../ai/aiApi";
 import { useFocus } from "../focus";
 import { useLivePoll } from "../glance/live";
 import { useNav } from "../nav";
@@ -12,7 +12,7 @@ import Waterfall from "./Waterfall";
 import "./pulse.css";
 
 const DAY = 24 * 3_600_000;
-const LABEL_W = 220;
+const LABEL_W = 200;
 
 interface Trace {
   id: string;
@@ -60,6 +60,115 @@ export function groupTraces(steps: Step[]): Trace[] {
   return [...traces.values()].sort((a, b) => b.start - a.start);
 }
 
+/** Where an execution's time went. Kinds overlap (a tool contains its permission wait), so each is
+ * the union of its own intervals; "agent" is the time no reported step covers (the agent's own
+ * work between calls, as far as its telemetry shows). Tokens and cost sum what was reported. */
+export function summarise(t: Trace) {
+  const union = (list: Step[]) => {
+    const iv = list.map((s) => [Math.max(t.start, s.start_ms), Math.min(t.end, s.end_ms)] as [number, number]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+    let total = 0;
+    let cur: [number, number] | null = null;
+    for (const [a, b] of iv) {
+      if (cur && a <= cur[1]) cur[1] = Math.max(cur[1], b);
+      else {
+        if (cur) total += cur[1] - cur[0];
+        cur = [a, b];
+      }
+    }
+    return total + (cur ? cur[1] - cur[0] : 0);
+  };
+  const of = (k: Step["kind"]) => t.steps.filter((s) => s.kind === k);
+  const work = t.steps.filter((s) => s.kind === "model_call" || s.kind === "tool" || s.kind === "waiting");
+  const dur = Math.max(1, t.end - t.start);
+  const calls = of("model_call");
+  const priced = calls.filter((s) => s.cost_usd !== null);
+  return {
+    dur,
+    model: union(calls),
+    tool: union(of("tool").filter((s) => !of("waiting").some((w) => w.parent === s.id && w.start_ms <= s.start_ms + 1 && w.end_ms >= s.end_ms - 1))),
+    waiting: union(of("waiting")),
+    agent: Math.max(0, dur - union(work)),
+    calls: calls.length,
+    tools: of("tool").length,
+    waits: of("waiting").length,
+    tokensIn: calls.reduce((n, s) => n + (s.tokens_in ?? 0), 0),
+    tokensOut: calls.reduce((n, s) => n + (s.tokens_out ?? 0), 0),
+    tokensKnown: calls.some((s) => s.tokens_in !== null),
+    cost: priced.length ? priced.reduce((n, s) => n + (s.cost_usd ?? 0), 0) : null,
+    costPartial: priced.length > 0 && priced.length < calls.length,
+    bases: [...new Set(calls.map((s) => s.cost_basis).filter(Boolean))] as string[],
+    answers: of("answer").length,
+  };
+}
+
+const money = (v: number) => (v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
+
+function ExecSummary({ t, task }: { t: Trace; task: Task | undefined }) {
+  const m = useMemo(() => summarise(t), [t]);
+  const parts: [string, number, string][] = [
+    ["Model", m.model, "ks-model"],
+    ["Tools", m.tool, "ks-tool"],
+    ["Permission waits", m.waiting, "ks-wait"],
+    ["Agent, between steps", m.agent, "ks-agent"],
+  ];
+  const verdict = task?.verdict.value ?? null;
+  const word = verdict?.split(":")[0]?.trim() ?? null;
+  const state = !task ? null : word ? (/^VERIFIED|PASS/i.test(word) ? "good" : /FAIL|REGRESS/i.test(word) ? "down" : "unknown") : task.exit_code != null ? (task.exit_code === 0 ? "ended" : "down") : "unknown";
+  return (
+    <section className="exec-sum" aria-label="Execution summary">
+      <div className="exec-top">
+        <div className="exec-title">
+          <h2>{task?.name ?? t.root.label}</h2>
+          <p className="subtle">
+            {[task?.agent ?? null, new Date(t.start).toLocaleString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), formatDuration(m.dur), task?.exit_code != null ? `exit ${task.exit_code}` : null].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        {task && (
+          <div className={`exec-outcome s-${state}`} title={verdict ?? undefined}>
+            <b>{word ?? (task.exit_code != null ? (task.exit_code === 0 ? "Finished" : "Failed") : "Outcome unknown")}</b>
+            <span>{word ? `${task.verdict.evidence}${task.verdict.basis ? ` · ${task.verdict.basis}` : ""}` : "no independent check ran"}</span>
+            {task.accepted !== null && <span>{task.accepted ? "accepted by you" : "rejected by you"}</span>}
+          </div>
+        )}
+      </div>
+      <div className="exec-split" role="img" aria-label={`Time: ${parts.map(([l, v]) => `${l} ${formatDuration(v)}`).join(", ")}`}>
+        {parts.map(([l, v, c]) => (v > 0 ? <span key={l} className={c} style={{ flexGrow: v }} title={`${l}: ${formatDuration(v)}`} /> : null))}
+      </div>
+      <dl className="exec-facts">
+        {parts.map(([l, v, c]) => (
+          <div key={l}>
+            <dt>
+              <i className={c} aria-hidden="true" />
+              {l}
+            </dt>
+            <dd className="num">
+              {formatDuration(v)} <small>{Math.round((v / m.dur) * 100)} %</small>
+            </dd>
+          </div>
+        ))}
+        <div>
+          <dt>Calls</dt>
+          <dd className="num">
+            {m.calls} model · {m.tools} tools{m.waits ? ` · ${m.waits} waits` : ""}
+            {t.failed ? <b className="bad"> · {t.failed} failed</b> : null}
+          </dd>
+        </div>
+        <div>
+          <dt>Tokens (reported)</dt>
+          <dd className="num">{m.tokensKnown ? `${m.tokensIn.toLocaleString()} in · ${m.tokensOut.toLocaleString()} out` : "not reported"}</dd>
+        </div>
+        <div>
+          <dt>Cost</dt>
+          <dd className="num" title={m.bases.join("; ") || undefined}>
+            {m.cost === null ? "not reported" : `${money(m.cost)}${m.costPartial ? " (some calls unpriced)" : ""}`}
+            {m.bases.length > 0 && <small> {m.bases.join("; ")}</small>}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 export default function Traces({ appName: _appName }: { appName: (id: string) => string }) {
   const nav = useNav();
   const { focus, set } = useFocus();
@@ -78,7 +187,9 @@ export default function Traces({ appName: _appName }: { appName: (id: string) =>
   const trace = traces.find((t) => t.id === sel);
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
-  const W = Math.max(120, width - LABEL_W - 24);
+  // the inspector sits beside the tree when there is room for both
+  const side = width >= 1000;
+  const W = Math.max(120, width - LABEL_W - 24 - (side ? 316 : 0));
   const [zoom, setZoom] = useState<{ from: number; to: number } | null>(null);
   useEffect(() => setZoom(null), [sel]);
   const span = trace ? { from: trace.start - (trace.end - trace.start) * 0.03 - 200, to: trace.end + (trace.end - trace.start) * 0.08 + 200 } : { from: 0, to: 1 };
@@ -125,49 +236,59 @@ export default function Traces({ appName: _appName }: { appName: (id: string) =>
         <div className="traces-main" ref={box}>
           {trace && (
             <>
-              <div className="traces-axis">
-                <span className="traces-tools">
-                  {zoom && (
-                    <button type="button" onClick={() => setZoom(null)}>
-                      Whole execution
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      set({ range: { from: trace.start - 2_000, to: Math.min(Date.now(), trace.end + 2_000) } });
-                      nav.push({ section: "pulse" });
-                    }}
-                  >
-                    Open in Pulse
-                  </button>
-                </span>
-              </div>
-              <svg width={W} height={20} style={{ marginLeft: LABEL_W + 1, overflow: "visible" }} aria-hidden="true">
-                {ticks.map((t) => (
-                  <text key={t} x={x(t)} y={13} textAnchor="middle" className="tick-label">
-                    {tickLabel(t, tstep)}
-                  </text>
-                ))}
-              </svg>
-              <Waterfall steps={trace.steps} title={taskName(trace.task) ? `Execution of “${taskName(trace.task)}”` : `${trace.root.label} · ${new Date(trace.start).toLocaleString()}`} x={x} W={W} labelW={LABEL_W} selected={focus.step} onPick={pick} onHover={() => {}} />
-              {selected && (
-                <div className="traces-detail">
-                  <StepDetail
-                    s={selected}
-                    task={tasks.find((t) => t.id === selected.task)}
-                    onZoom={() => {
-                      const d = Math.max(200, selected.end_ms - selected.start_ms);
-                      setZoom({ from: selected.start_ms - d * 0.25, to: selected.end_ms + d * 0.25 });
-                    }}
-                    onRelations={() => {
-                      sessionStorage.setItem("trinetra.bindu.mode", "ai");
-                      nav.push({ section: "bindu" });
-                    }}
-                    onTraffic={() => nav.filterRiver({ app: focus.app, from: Math.floor(selected.start_ms / 1000) - 1, to: Math.ceil(selected.end_ms / 1000) + 1 })}
-                  />
+              <ExecSummary t={trace} task={tasks.find((x) => x.id === trace.task)} />
+              <div className={`traces-work${side ? " side" : ""}`}>
+                <div className="traces-tree">
+                  <div className="traces-bar">
+                    <span className="traces-tools">
+                      {zoom && (
+                        <button type="button" onClick={() => setZoom(null)}>
+                          Whole execution
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          set({ range: { from: trace.start - 2_000, to: Math.min(Date.now(), trace.end + 2_000) } });
+                          nav.push({ section: "pulse" });
+                        }}
+                      >
+                        Open in Pulse
+                      </button>
+                    </span>
+                  </div>
+                  <div className="traces-axis">
+                    <svg width={W} height={20} style={{ marginLeft: LABEL_W + 1, overflow: "visible" }} aria-hidden="true">
+                      {ticks.map((t) => (
+                        <text key={t} x={x(t)} y={13} textAnchor="middle" className="tick-label">
+                          {tickLabel(t, tstep)}
+                        </text>
+                      ))}
+                    </svg>
+                  </div>
+                  <Waterfall steps={trace.steps} title="Steps" x={x} W={W} labelW={LABEL_W} selected={focus.step} onPick={pick} onHover={() => {}} />
                 </div>
-              )}
+                <div className="traces-detail">
+                  {selected ? (
+                    <StepDetail
+                      s={selected}
+                      task={tasks.find((t) => t.id === selected.task)}
+                      execMs={trace.end - trace.start}
+                      onZoom={() => {
+                        const d = Math.max(200, selected.end_ms - selected.start_ms);
+                        setZoom({ from: selected.start_ms - d * 0.25, to: selected.end_ms + d * 0.25 });
+                      }}
+                      onRelations={() => {
+                        sessionStorage.setItem("trinetra.bindu.mode", "ai");
+                        nav.push({ section: "bindu" });
+                      }}
+                      onTraffic={() => nav.filterRiver({ app: focus.app, from: Math.floor(selected.start_ms / 1000) - 1, to: Math.ceil(selected.end_ms / 1000) + 1 })}
+                    />
+                  ) : (
+                    <p className="subtle">Select a step to inspect it: timing, tokens, cost, what it involved and how Trinetra knows.</p>
+                  )}
+                </div>
+              </div>
             </>
           )}
         </div>
