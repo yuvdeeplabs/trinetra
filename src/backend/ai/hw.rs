@@ -5,10 +5,11 @@
 //!   `IOAccelerator` statistics, nvidia-smi on any OS), composed here without platform code.
 //! * AI processes (engines and agents): CPU and resident memory from the OS process table.
 //!
-//! Always on, adaptive: every [`PERIOD`] while someone watches (Pulse open) or AI activity was seen
-//! in the last [`ACTIVE_WINDOW`]; every [`BACKGROUND_PERIOD`] otherwise; and slower still while a
-//! sample costs more than its CPU budget ([`BUDGET`] of one core), so a busy computer (a game) is
-//! left alone. Ring of [`MAX_SAMPLES`] samples in memory; per-minute rows in `ai.sqlite`
+//! Always on: every [`PERIOD`] while someone watches (Now, Pulse, widget, overlay) or AI activity
+//! was seen in the last [`ACTIVE_WINDOW`]; every [`BACKGROUND_PERIOD`] otherwise. The period is fixed:
+//! a GPU source whose reads cost more than [`SLOW_SOURCE_MS`] (a counter set under a heavy game) is
+//! read on fewer ticks by itself ([`source_every`]), so one slow sensor never slows the CPU, memory
+//! or other GPU readings. Process scans run on their own schedules. Ring of [`MAX_SAMPLES`] samples in memory; per-minute rows in `ai.sqlite`
 //! (`hw_minute` per GPU, `sys_minute` for CPU and memory), kept [`HISTORY_DAYS`] days. GPU power is
 //! the whole board: energy attributed to AI from it is an estimate that includes any other GPU work.
 
@@ -24,10 +25,11 @@ use std::time::Duration;
 pub const PERIOD: Duration = Duration::from_secs(2);
 /// Period when nobody watches and no AI activity was seen
 pub const BACKGROUND_PERIOD: Duration = Duration::from_secs(10);
-/// Longest period after backing off
-const MAX_PERIOD: Duration = Duration::from_secs(60);
-/// CPU budget of the sampler: this share of one core (0.5 %)
-pub const BUDGET: f64 = 0.005;
+/// A GPU source whose mean read costs more than this is read on fewer ticks (measured on a laptop
+/// with two GPUs: Windows GPU counters 3 to 7 ms, NVML 1 to 2 ms, CPU and memory totals 0.14 ms)
+pub const SLOW_SOURCE_MS: f64 = 15.0;
+/// A slow source is still read at least every this many ticks
+const MAX_SKIP: u32 = 8;
 /// Per-minute history kept this long
 pub const HISTORY_DAYS: i64 = 14;
 /// A watcher (Pulse) keeps fast sampling this long after its last request
@@ -270,25 +272,18 @@ pub fn is_watched() -> bool {
     now_ns() - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS
 }
 
-/// The next sampling period: the base for the situation times the back-off, which doubles while
-/// the mean sample cost is over budget for that period and halves when well under it. Pure.
+/// Every how many ticks a GPU source is read, from its mean read cost: doubles while over
+/// [`SLOW_SOURCE_MS`], halves when well under it. Pure.
 #[must_use]
-pub fn next_period(watched: bool, ai_active: bool, cost_ms: f64, backoff: u32) -> (Duration, u32, &'static str) {
-    let base = if watched || ai_active { PERIOD } else { BACKGROUND_PERIOD };
-    let budget_ms = |b: u32| base.as_secs_f64() * f64::from(b) * 1e3 * BUDGET;
-    let mut b = backoff.max(1);
-    let max_b = u32::try_from(MAX_PERIOD.as_millis() / base.as_millis()).unwrap_or(1).max(1);
-    if cost_ms > budget_ms(b) {
-        b = (b * 2).min(max_b);
-    } else if b > 1 && cost_ms < budget_ms(b / 2) / 2.0 {
-        b /= 2;
+pub fn source_every(cost_ms: f64, every: u32) -> u32 {
+    let e = every.max(1);
+    if cost_ms > SLOW_SOURCE_MS {
+        (e * 2).min(MAX_SKIP)
+    } else if e > 1 && cost_ms < SLOW_SOURCE_MS / 2.0 {
+        e / 2
+    } else {
+        e
     }
-    let why = match (watched, ai_active) {
-        (true, _) => "watched",
-        (false, true) => "AI active",
-        _ => "background",
-    };
-    (base * b, b, why)
 }
 
 #[must_use]
@@ -479,7 +474,11 @@ fn collect(db: Option<PathBuf>) {
             Some("this operating system exposes no processor temperature sensor to standard programs".into());
     }
     let mut sys_acc: Option<(i64, SysMinute)> = None;
-    let (mut period, mut backoff, mut cost_ewma) = (BACKGROUND_PERIOD, 1_u32, 0.0_f64);
+    let mut period = BACKGROUND_PERIOD;
+    // per GPU source: mean read cost (ms; None until its second read: the first sets counters up),
+    // every how many ticks it is read, ticks since its last read
+    let mut pace: Vec<(Option<f64>, u32, u32)> = vec![(None, 1, 0); sources.len()];
+    let mut first_read = vec![true; sources.len()];
     let mut last_prune = i64::MIN;
     loop {
         let slept = std::time::Instant::now();
@@ -488,7 +487,7 @@ fn collect(db: Option<PathBuf>) {
             std::thread::sleep(Duration::from_millis(250));
             let n = now_ns();
             let urgent = n - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS || n - LAST_ACTIVITY.load(Ordering::Relaxed) < ACTIVE_NS;
-            if urgent && period > PERIOD * backoff && slept.elapsed() >= PERIOD {
+            if urgent && period > PERIOD && slept.elapsed() >= PERIOD {
                 break;
             }
         }
@@ -505,8 +504,23 @@ fn collect(db: Option<PathBuf>) {
         let mut proc_gpu: HashMap<u32, Vec<ProcGpu>> = HashMap::new();
         let mut per_process = false;
         let mut holders: Option<Vec<u32>> = None;
-        for (src, map) in &mut sources {
+        for (i, (src, map)) in sources.iter_mut().enumerate() {
+            let (cost, every, since) = &mut pace[i];
+            *since += 1;
+            if *since < *every {
+                continue; // a slow source: its devices have no reading this tick (a gap, not a repeat)
+            }
+            *since = 0;
+            let t = std::time::Instant::now();
             let r = src.read(ts, per_process);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            if std::mem::take(&mut first_read[i]) {
+                // the first read sets the counters up and is not representative
+            } else {
+                let c = cost.map_or(ms, |c| c * 0.8 + ms * 0.2);
+                *cost = Some(c);
+                *every = source_every(c, *every);
+            }
             for g in r.gpus {
                 let Some(Some(device)) = map.get(g.device).copied() else { continue };
                 if let Some(e) = gs.iter_mut().find(|x| x.device == device) {
@@ -538,10 +552,6 @@ fn collect(db: Option<PathBuf>) {
         }
         let mut procs = vec![];
         let mut sys_sample = None;
-        // the process scan and the AI-process refresh run on their own fixed schedules: they are
-        // left out of the per-sample cost that sets the period (else a slower period makes every
-        // sample include a scan, and the sampler stays backed off)
-        let mut periodic_ms = 0.0;
         if let Some(sys) = system.as_mut() {
             use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
             let first = sys.cpus().is_empty();
@@ -574,9 +584,7 @@ fn collect(db: Option<PathBuf>) {
             let scan_every = if active { SCAN_PERIOD } else { SCAN_PERIOD * 4 };
             if last_scan.is_none_or(|t: std::time::Instant| t.elapsed() >= scan_every) {
                 last_scan = Some(std::time::Instant::now());
-                let t = std::time::Instant::now();
                 sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
-                periodic_ms += t.elapsed().as_secs_f64() * 1e3;
                 ai_pids = sys
                     .processes()
                     .iter()
@@ -587,7 +595,6 @@ fn collect(db: Option<PathBuf>) {
             } else if !ai_pids.is_empty() && last_proc.elapsed() >= PROC_PERIOD {
                 last_proc = std::time::Instant::now();
                 sys.refresh_processes_specifics(ProcessesToUpdate::Some(&ai_pids), true, kind);
-                periodic_ms += last_proc.elapsed().as_secs_f64() * 1e3;
             }
             for (pid, p) in ai_pids.iter().filter_map(|pid| sys.process(*pid).map(|p| (pid, p))) {
                 let name = p.name().to_string_lossy().to_ascii_lowercase();
@@ -657,13 +664,17 @@ fn collect(db: Option<PathBuf>) {
             s.status.ai_processes = procs;
             let cost = t0.elapsed().as_secs_f64() * 1e3;
             s.sample_ms_total += cost;
-            let paced = (cost - periodic_ms).max(0.0);
-            cost_ewma = if cost_ewma == 0.0 { paced } else { cost_ewma * 0.8 + paced * 0.2 };
-            let (p, b, why) = next_period(watched, active, cost_ewma, backoff);
-            (period, backoff) = (p, b);
+            period = if watched || active { PERIOD } else { BACKGROUND_PERIOD };
+            let why = if watched { "watched" } else if active { "AI active" } else { "background" };
+            let slow: Vec<String> = sources
+                .iter()
+                .zip(&pace)
+                .filter(|(_, (_, e, _))| *e > 1)
+                .map(|((src, _), (c, e, _))| format!("{} every {} ticks (read {:.0} ms)", src.describe(), e, c.unwrap_or(0.0)))
+                .collect();
             s.status.sampling = true;
-            s.status.mode = if b > 1 { format!("{why}, backed off (sampling cost {cost_ewma:.1} ms)") } else { why.to_owned() };
-            s.status.period_ms = u64::try_from(p.as_millis()).unwrap_or(u64::MAX);
+            s.status.mode = if slow.is_empty() { why.to_owned() } else { format!("{why}; slow: {}", slow.join(", ")) };
+            s.status.period_ms = u64::try_from(period.as_millis()).unwrap_or(u64::MAX);
             names = s.status.devices.iter().map(|d| (d.hwid.clone(), d.name.clone())).collect();
         }
         let m = ts / 60_000_000_000;
@@ -723,21 +734,16 @@ mod tests {
     }
 
     #[test]
-    fn sampling_period_adapts_to_watchers_ai_and_cost() {
-        // cheap samples: 2 s when watched or AI is active, 10 s in the background
-        assert_eq!(next_period(true, false, 1.0, 1).0, PERIOD);
-        assert_eq!(next_period(false, true, 1.0, 1).0, PERIOD);
-        assert_eq!(next_period(false, false, 1.0, 1), (BACKGROUND_PERIOD, 1, "background"));
-        // over budget (0.5 % of 2 s = 10 ms): back off, doubling, up to 60 s
-        let (p, b, _) = next_period(true, false, 25.0, 1);
-        assert_eq!((p, b), (PERIOD * 2, 2));
-        let mut b = 1;
-        for _ in 0..20 {
-            b = next_period(true, false, 1_000.0, b).1;
+    fn a_slow_source_is_read_less_often_by_itself() {
+        assert_eq!(source_every(3.0, 1), 1);
+        assert_eq!(source_every(20.0, 1), 2);
+        let mut e = 1;
+        for _ in 0..10 {
+            e = source_every(100.0, e);
         }
-        assert_eq!(next_period(true, false, 1_000.0, b).0, MAX_PERIOD);
-        // cheap again: halves back towards the base
-        assert_eq!(next_period(true, false, 0.5, 4).1, 2);
+        assert_eq!(e, MAX_SKIP);
+        assert_eq!(source_every(10.0, 4), 4, "between the thresholds: unchanged");
+        assert_eq!(source_every(5.0, 4), 2);
     }
 
     #[test]
