@@ -377,6 +377,7 @@ fn main() {
             cmd_ai::ai_set_task_acceptance,
             cmd_ai::ai_graph,
             cmd_ai::ai_replay,
+            cmd_ai::ai_pulse,
             // --- end AI observability ---
         ])
         .build(tauri::generate_context!())

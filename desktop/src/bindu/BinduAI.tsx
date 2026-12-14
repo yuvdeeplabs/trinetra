@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { formatBytes } from "../api";
 import { useNav } from "../nav";
+import { useFocus } from "../focus";
 import { useLivePoll } from "../glance/live";
 import { aiGraph, aiReplay, type CostKind, type Evidence, type GEdge, type GNode, type GNodeKind, type Graph, type Replay, type Step } from "../ai/aiApi";
 import { budgetWatch, canvasDpr, paced, useLighterDrawing, useMotion } from "../cosmos/perf";
@@ -522,7 +523,13 @@ function pathsOf(id: string | null, edges: GEdge[]): Set<string> | null {
 
 export default function BinduAI({ appName, switcher }: { appName: (id: string) => string; switcher: ReactNode }) {
   const nav = useNav();
-  const [windowSecs, setWindowSecs] = useState(3600);
+  const shared = useFocus();
+  // the shared focus decides the starting window: the smallest that covers its range
+  const [windowSecs, setWindowSecs] = useState(() => {
+    const from = shared.focus.range?.from ?? Date.now() - shared.focus.liveSpan;
+    const need = (Date.now() - from) / 1000;
+    return (WINDOWS.find((x) => x.secs >= need) ?? WINDOWS[WINDOWS.length - 1]).secs;
+  });
   const [focusId, setFocusId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [table, setTable] = useState(false);
@@ -648,6 +655,21 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
     } catch (e) {
       setReplayError(String(e));
     }
+  };
+  const autoReplayed = useRef(false);
+  useEffect(() => {
+    if (autoReplayed.current || !shared.focus.task) return;
+    autoReplayed.current = true;
+    void startReplay(shared.focus.task);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const openPulse = () => {
+    // keep the moment: the replayed task, or the focused app
+    if (replay) {
+      const pad = Math.max(2_000, (replay.end_ms - replay.start_ms) * 0.06);
+      shared.set({ task: replay.task.id, app: replay.task.program ?? undefined, step: current?.id, range: { from: replay.start_ms - pad, to: Math.min(Date.now(), replay.end_ms + pad) } });
+    } else if (focusNode?.kind === "app") shared.set({ app: focusNode.id.slice(4) });
+    nav.push({ section: "pulse" });
   };
   const leaveReplay = () => {
     angles.current = new Map();
@@ -829,6 +851,9 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
               <button type="button" className="link" onClick={leaveReplay}>
                 Leave replay <kbd>Esc</kbd>
               </button>
+              <button type="button" className="link" onClick={openPulse}>
+                Open in Pulse
+              </button>
               <button type="button" className="link" onClick={() => nav.go("ai")}>
                 Open the AI details
               </button>
@@ -887,6 +912,9 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
                   </button>
                   <button type="button" className="link" onClick={() => nav.filterRiver({ app: focusNode.id.slice(4) })}>
                     Show in River
+                  </button>
+                  <button type="button" className="link" onClick={openPulse}>
+                    Show in Pulse
                   </button>
                 </>
               )}

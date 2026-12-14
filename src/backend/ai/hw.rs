@@ -52,6 +52,21 @@ pub struct GpuSample {
     pub power_w: Option<f64>,
 }
 
+/// Whole-system CPU and memory, and the share of the AI processes (observed, per process), taken
+/// with the GPU samples.
+#[derive(Clone, Debug, Serialize)]
+pub struct SysSample {
+    pub ts_ns: i64,
+    /// All CPUs, 0..100; None on the first sample (CPU use needs two readings)
+    pub cpu_pct: Option<f64>,
+    pub mem_used_mb: Option<f64>,
+    pub mem_total_mb: Option<f64>,
+    /// AI processes' CPU as a share of all CPUs, 0..100; None on the first sample
+    pub ai_cpu_pct: Option<f64>,
+    pub ai_rss_mb: f64,
+    pub ai_processes: usize,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ProcSample {
     pub ts_ns: i64,
@@ -112,6 +127,7 @@ const MAX_RESIDENCY: usize = 64;
 struct Shared {
     status: Status,
     ring: VecDeque<GpuSample>,
+    sys_ring: VecDeque<SysSample>,
     sample_ms_total: f64,
     residency: Vec<Residency>,
 }
@@ -129,6 +145,12 @@ pub fn residency() -> Vec<Residency> {
 #[must_use]
 pub fn samples_between(t0_ns: i64, t1_ns: i64) -> Vec<GpuSample> {
     shared().ring.iter().filter(|g| g.ts_ns >= t0_ns && g.ts_ns <= t1_ns).cloned().collect()
+}
+
+/// System samples between two times (in memory only; about an hour while AI is active).
+#[must_use]
+pub fn sys_between(t0_ns: i64, t1_ns: i64) -> Vec<SysSample> {
+    shared().sys_ring.iter().filter(|g| g.ts_ns >= t0_ns && g.ts_ns <= t1_ns).cloned().collect()
 }
 
 fn note_residency(list: &mut Vec<Residency>, p: &ProcSample) {
@@ -355,8 +377,22 @@ fn collect(db: Option<PathBuf>) {
             }
         }
         let mut procs = vec![];
+        let mut sys_sample = None;
         if let Some(sys) = system.as_mut() {
             use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+            let first = sys.cpus().is_empty();
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+            let mb = |b: u64| b as f64 / 1_048_576.0;
+            sys_sample = Some(SysSample {
+                ts_ns: ts,
+                cpu_pct: (!first).then(|| f64::from(sys.global_cpu_usage())),
+                mem_used_mb: (sys.total_memory() > 0).then(|| mb(sys.used_memory())),
+                mem_total_mb: (sys.total_memory() > 0).then(|| mb(sys.total_memory())),
+                ai_cpu_pct: None,
+                ai_rss_mb: 0.0,
+                ai_processes: 0,
+            });
             let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
             // the whole process table only every SCAN_PERIOD (finds new AI processes); in between,
             // only the AI processes already found
@@ -403,6 +439,17 @@ fn collect(db: Option<PathBuf>) {
                 s.ring.push_back(g.clone());
             }
             s.status.latest.clone_from(&gs);
+            if let Some(mut x) = sys_sample {
+                let ncpu = system.as_ref().map_or(0, |y| y.cpus().len()).max(1);
+                x.ai_processes = procs.len();
+                x.ai_rss_mb = procs.iter().map(|p| p.rss_mb).sum();
+                // a process's CPU is per core (up to 100 per core): divide by the cores for a share of all CPUs
+                x.ai_cpu_pct = x.cpu_pct.map(|_| procs.iter().map(|p| p.cpu_pct).sum::<f64>() / ncpu as f64);
+                if s.sys_ring.len() >= MAX_SAMPLES / 2 {
+                    s.sys_ring.pop_front();
+                }
+                s.sys_ring.push_back(x);
+            }
             for p in &procs {
                 note_residency(&mut s.residency, p);
             }

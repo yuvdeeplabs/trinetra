@@ -224,6 +224,8 @@ export interface Step {
   cost_usd: number | null;
   cost_basis: string | null;
   evidence: Evidence;
+  /** The Trinetra task it ran under, if any */
+  task: string | null;
 }
 export interface GpuPoint {
   t_ms: number;
@@ -244,3 +246,25 @@ export interface Replay {
 }
 export const aiGraph = (windowSecs: number) => invoke<Graph>("ai_graph", { windowSecs });
 export const aiReplay = (taskId: string) => invoke<Replay>("ai_replay", { taskId });
+
+export interface SysPoint {
+  t_ms: number;
+  cpu_pct: number | null;
+  mem_used_mb: number | null;
+  mem_total_mb: number | null;
+  ai_cpu_pct: number | null;
+  ai_rss_mb: number;
+}
+export interface Pulse {
+  from_ms: number;
+  to_ms: number;
+  steps: Step[];
+  tasks: Task[];
+  gpu: GpuPoint[];
+  gpu_basis: string;
+  devices: string[];
+  sys: SysPoint[];
+  sys_basis: string;
+  unavailable: string[];
+}
+export const aiPulse = (fromMs: number, toMs: number) => invoke<Pulse>("ai_pulse", { fromMs, toMs });

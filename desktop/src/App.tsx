@@ -19,6 +19,8 @@ import River from "./river/River";
 import Atlas from "./atlas/Atlas";
 import Lab from "./lab/Lab";
 import AI from "./ai/AI";
+import Pulse from "./pulse/Pulse";
+import { FocusContext, loadFocus, saveFocus, type Focus, type FocusApi } from "./focus";
 import { aiStatus } from "./ai/aiApi";
 import { ContextMenuHost } from "./ui/ContextMenu";
 import { SearchHost } from "./ui/Search";
@@ -37,7 +39,20 @@ const SECTIONS: { id: Section; label: string; glyph: string }[] = [
 ];
 const ABOUT = { id: "about" as const, label: "About", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5" };
 const AI_SECTION: { id: Section; label: string; glyph: string } = { id: "ai", label: "AI", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" };
-const NAV = [...SECTIONS, AI_SECTION, ABOUT];
+const PULSE_SECTION: { id: Section; label: string; glyph: string } = { id: "pulse", label: "Pulse", glyph: "M2 12h4l2-5 4 10 3-7 2 2h5" };
+const NAV = [PULSE_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
+
+/** The sidebar in groups: watch (the computer now), investigate (dig into one thing), inventory
+ * (what exists) and records (what happened). Pulse and AI only in builds with AI observability. */
+function navGroups(ai: boolean): { label: string; items: (typeof NAV)[number][] }[] {
+  const by = (id: Section) => NAV.find((s) => s.id === id)!;
+  return [
+    { label: "Watch", items: [...(ai ? [by("pulse")] : []), by("metro"), by("bindu")] },
+    { label: "Investigate", items: [by("river"), by("atlas"), by("lab")] },
+    { label: "Inventory", items: [by("apps"), by("services"), by("networks"), ...(ai ? [by("ai")] : [])] },
+    { label: "Records", items: [by("history")] },
+  ];
+}
 
 function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string, string>; onOpenApp: (id: string) => void }) {
   const apps = useStableRanking(s.apps.filter((a) => totalOf(a) > 0), totalOf);
@@ -85,9 +100,29 @@ export default function App() {
   const [aiBuilt, setAiBuilt] = useState(false);
   useEffect(() => {
     aiStatus()
-      .then((s) => setAiBuilt(s.built))
+      .then((s) => {
+        setAiBuilt(s.built);
+        // AI builds open on Pulse (unless the user has already moved)
+        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "pulse" }] : st));
+      })
       .catch(() => setAiBuilt(false));
   }, []);
+  const [focus, setFocusState] = useState<Focus>(loadFocus);
+  const focusApi: FocusApi = {
+    focus,
+    set: (patch) =>
+      setFocusState((f) => {
+        const n = { ...f, ...patch };
+        saveFocus(n);
+        return n;
+      }),
+    clear: () =>
+      setFocusState((f) => {
+        const n = { range: null, liveSpan: f.liveSpan };
+        saveFocus(n);
+        return n;
+      }),
+  };
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("trinetra.onboarded") === "1");
   const requested = useRef(new Set<string>());
   const content = useRef<HTMLElement>(null);
@@ -198,7 +233,7 @@ export default function App() {
         onDone={() => {
           localStorage.setItem("trinetra.onboarded", "1");
           setOnboarded(true);
-          setStack([{ section: "metro" }]);
+          setStack([{ section: aiBuilt ? "pulse" : "metro" }]);
         }}
       />
     );
@@ -250,12 +285,15 @@ export default function App() {
     page = <History appName={appName} />;
   } else if (top.section === "ai") {
     page = <AI />;
+  } else if (top.section === "pulse" && aiBuilt) {
+    page = <Pulse appName={appName} />;
   } else {
     page = <Metro snapshot={snapshot} icons={icons} />;
   }
 
   return (
     <NavContext.Provider value={nav}>
+    <FocusContext.Provider value={focusApi}>
     <div className="shell">
       <nav className="sidebar" aria-label="Sections">
         <div className="brand">
@@ -263,7 +301,12 @@ export default function App() {
           Trinetra
         </div>
         <ul role="list">
-          {[...SECTIONS, ...(aiBuilt ? [AI_SECTION] : []), ABOUT].map((s) => (
+          {[...navGroups(aiBuilt).flatMap((g) => [{ group: g.label }, ...g.items]), ABOUT].map((s) =>
+            "group" in s ? (
+              <li key={`g-${s.group}`} className="nav-group" aria-hidden="true">
+                {s.group}
+              </li>
+            ) : (
             <li key={s.id} className={s.id === "about" ? "nav-end" : undefined}>
               <button
                 type="button"
@@ -278,7 +321,8 @@ export default function App() {
                 {s.label}
               </button>
             </li>
-          ))}
+            ),
+          )}
         </ul>
         {snapshot && snapshot.state !== "failed" && (
           <div className="status">
@@ -313,6 +357,7 @@ export default function App() {
       <ContextMenuHost />
       <SearchHost />
     </div>
+    </FocusContext.Provider>
     </NavContext.Provider>
   );
 }

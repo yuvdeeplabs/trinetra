@@ -1,4 +1,36 @@
-# AI as a first-class part of Trinetra: product direction (proposal)
+# Trinetra product direction
+
+## Revision, December 13, 2026: a universal system observatory
+
+The owner corrected the framing: Trinetra is neither network-first nor AI-first. Networking, AI,
+system resources and, later, security are equal capabilities that appear together where that is
+meaningful. The earlier AI-first proposal below is kept for its surface-by-surface analysis.
+
+Three whole-product concepts were compared (each was critiqued independently by the local model as
+well; both reviews favoured the same one):
+
+| Concept | Organising idea | Strength | Weakness |
+|---|---|---|---|
+| **Sky** (space-first) | Bindu is home: one constellation of apps, services, agents, models, engines and devices; other screens are lenses opened from a node | Strongest identity; relationships at a glance | Weak at *when*; dense skies become unreadable; causality is invisible |
+| **Pulse** (time-first) | One clock for everything: tasks, agent steps, network per app, CPU, memory, GPUs, security later; a shared focus (app, task, step, range) travels to every other view | Correlation across capabilities; the honest place for "what happened, in what order"; every lens keeps the selection | Dense; needs good defaults; resources are only sampled while AI is active today, so gaps are visible |
+| **Subjects** (entity-first) | Home is a live list of subjects (apps, agents, devices); everything is a profile with tabs | Answers "what is X doing"; natural home for future rules and security | Becomes a generic admin console; loses cross-subject correlation; sidelines Bindu and Metro |
+
+**Recommendation: Pulse,** borrowing one mechanism from Subjects (the shared focus) and keeping
+Bindu as the relationship lens and Metro as the ambient network view. Patterns adopted (not visuals):
+Perfetto's tracks on one axis, W/A/S/D and range selection; Langfuse's trace tree with per-step
+cost and tokens; Grafana's shared time range and crosshair across panels; Little Snitch's per-process
+focus that every view honours.
+
+Built as a prototype (experimental branch): Pulse as the home of AI builds, the execution waterfall,
+the shared focus (Pulse and Bindu read and write it; River opens with its app and range), a grouped sidebar (Watch, Investigate,
+Inventory, Records). Not built: security collectors, Buildroom, AI inside Metro or River.
+
+Open decisions for the owner: Pulse as home screen; whether resources should be sampled always
+(today only while AI is active, to stay idle-cheap); the sidebar grouping.
+
+---
+
+## Earlier proposal: AI as a first-class part of Trinetra
 
 Status: **proposal for the owner's decision.** Nothing here is designed or built. No surface
 changes until the direction is agreed. Branch: `experimental/ai-observability`, feature `ai`.

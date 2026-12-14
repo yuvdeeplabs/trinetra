@@ -1,8 +1,10 @@
 # Trinetra — engineering notes for agents
 
-Trinetra is a local-first **network** observability and packet investigation app (Rust engine
-from Sniffnet + Tauri 2 + React). CPU/GPU/RAM/AI monitoring is out of scope for shipped builds; AI
-observability is developed only on `experimental/ai-observability` behind the `ai` feature (see Branches).
+Trinetra is a local-first **universal system observatory** (Rust engine from Sniffnet + Tauri 2 +
+React): networking, AI activity and system resources (CPU, GPU, memory) are first-class capabilities,
+and security will join them; none is the product's centre and they coexist throughout the app.
+Shipped builds (v0.2.0, v0.4 beta) cover networking only; AI and resource observability are developed
+on `experimental/ai-observability` behind the `ai` feature (see Branches).
 v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Latest. Never move or delete release tags.
 
 ## Branches
@@ -31,15 +33,22 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
 - Always state capability status as **tested** (run on real hardware or a CI machine), **supported**
   (implemented and unit-tested, not yet run on that platform) or **unavailable** (with the reason).
 
-## Product direction: AI is first-class (owner, December 13, 2026)
-- AI observability is a first-class capability of Trinetra and a potential major enterprise selling
-  point, not a feature confined to its own sidebar tab. The current AI page is an interim surface
-  for review.
-- Direction: integrate AI into Bindu, Metro, River, Atlas, Glance and Buildroom, and consider a
-  dedicated AI visualization mode in Bindu connecting agents, models, tools and infrastructure.
-  Proposal awaiting the owner's decision: `docs/ai/PRODUCT-DIRECTION.md`.
-- Not yet designed: no redesign of those surfaces until the owner approves a design. Existing
-  surfaces keep their design language; keep the evidence distinctions visible wherever AI appears.
+## Product direction: universal system observatory (owner, December 13, 2026)
+- Trinetra is neither network-first nor AI-first. Networking, AI, system resources and (later)
+  security are equal, first-class capabilities that appear together wherever that is meaningful.
+  AI is not forced into a surface whose visual grammar cannot carry it (e.g. Metro, River).
+- Windows is the development starting point; every architectural decision stays OS, hardware and
+  provider agnostic.
+- Prototype on the experimental branch (December 13): **Pulse**, one clock for everything (agent
+  tasks and steps, network per app with inferred AI answers, CPU, memory, each GPU, a reserved
+  security track) with an interactive execution waterfall; a **shared focus** (`desktop/src/focus.ts`:
+  app, task, step, time range) that Pulse and Bindu read and write and River receives, so the user
+  moves between relationships, timelines, traces and infrastructure without losing the selection. Bindu keeps its visual identity; its
+  AI mode is the relationship lens. The AI page stays the detailed inspection surface. Buildroom is
+  deferred until its purpose is defined. No security collectors yet.
+- Concepts considered and the decision record: `docs/ai/PRODUCT-DIRECTION.md` (owner review pending
+  for the Pulse-first navigation). Keep the evidence distinctions (observed, reported, inferred,
+  estimated, unknown) visible everywhere; unknown is drawn as a gap, never as zero.
 
 ## Development policy: local inference first (owner, permanent)
 - Use the local Ollama on the owner's Windows laptop (RTX 4080), `http://127.0.0.1:11434`, model

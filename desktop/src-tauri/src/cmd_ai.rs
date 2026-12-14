@@ -40,6 +40,9 @@ mod imp {
         serde_json::to_value(g).map_err(|e| e.to_string())
     }
 
+    pub fn pulse(from_ms: i64, to_ms: i64) -> Result<serde_json::Value, String> {
+        serde_json::to_value(ai::pulse::pulse(from_ms, to_ms)?).map_err(|e| e.to_string())
+    }
     pub fn replay(task_id: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(ai::graph::replay(task_id)?).map_err(|e| e.to_string())
     }
@@ -70,6 +73,9 @@ mod imp {
         Err(NOT_BUILT.into())
     }
 
+    pub fn pulse(_: i64, _: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
     pub fn replay(_: &str) -> Result<serde_json::Value, String> {
         Err(NOT_BUILT.into())
     }
@@ -115,6 +121,12 @@ pub fn ai_set_task_acceptance(task_id: String, accepted: bool) -> Result<bool, S
 #[tauri::command(async)]
 pub fn ai_graph(window_secs: i64) -> Result<serde_json::Value, String> {
     imp::graph(window_secs)
+}
+
+/// Everything AI and resource-related over one time range, on one axis (Pulse).
+#[tauri::command(async)]
+pub fn ai_pulse(from_ms: i64, to_ms: i64) -> Result<serde_json::Value, String> {
+    imp::pulse(from_ms, to_ms)
 }
 
 /// One task's replay: ordered steps, GPU readings and the task's own graph.

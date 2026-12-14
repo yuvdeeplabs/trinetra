@@ -527,9 +527,9 @@ pub fn build(i: &Inputs, generated_unix: i64, window_secs: i64) -> Graph {
 }
 
 /// Records read for one graph (bounds the work).
-const MAX_RECORDS: i64 = 20_000;
+pub(crate) const MAX_RECORDS: i64 = 20_000;
 
-fn read(since_ns: i64, task: Option<&str>) -> Result<(attrib::Attribution, Vec<report::Task>), String> {
+pub(crate) fn read(since_ns: i64, task: Option<&str>) -> Result<(attrib::Attribution, Vec<report::Task>), String> {
     let db = super::db_path().ok_or("no data directory (telemetry kept in memory only)")?;
     let store = telemetry::Store::open(&db).map_err(|e| e.to_string())?;
     let recs = store.records(since_ns, task, MAX_RECORDS).map_err(|e| e.to_string())?;
@@ -589,6 +589,8 @@ pub struct Step {
     pub cost_usd: Option<f64>,
     pub cost_basis: Option<String>,
     pub evidence: Evidence,
+    /// The Trinetra task it belongs to, when it ran under one
+    pub task: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -622,6 +624,45 @@ const MAX_STEPS: usize = 2_000;
 #[allow(clippy::too_many_lines)]
 pub fn steps(task: &report::Task, recs: &[telemetry::Record], at: &attrib::Attribution, answers: &[AnswerRecord]) -> Vec<Step> {
     let end = task.end_unix_ms.unwrap_or(task.start_unix_ms);
+    let mut out = trace_steps(recs, at);
+    for (k, a) in answers.iter().enumerate() {
+        if task.program.as_deref() != Some(a.app.as_str()) {
+            continue;
+        }
+        if let Some(mut st) = answer_step(k, a)
+            && st.end_ms >= task.start_unix_ms
+            && st.start_ms <= end
+        {
+            st.task = Some(task.id.clone());
+            out.push(st);
+        }
+    }
+    if let Some(v) = &task.verdict.value {
+        out.push(Step {
+            id: "outcome".into(),
+            parent: None,
+            kind: StepKind::Outcome,
+            label: v.clone(),
+            start_ms: end,
+            end_ms: end,
+            ok: Some(v.starts_with("VERIFIED")),
+            nodes: vec![],
+            tokens_in: None,
+            tokens_out: None,
+            cost_usd: None,
+            cost_basis: None,
+            evidence: task.verdict.evidence,
+            task: Some(task.id.clone()),
+        });
+    }
+    out.sort_by_key(|s| (s.start_ms, s.end_ms));
+    out.truncate(MAX_STEPS);
+    out
+}
+
+/// Steps reported by agent telemetry: turns, permission waits, model calls and tool calls. Pure.
+#[must_use]
+pub fn trace_steps(recs: &[telemetry::Record], at: &attrib::Attribution) -> Vec<Step> {
     let mut out: Vec<Step> = vec![];
     let mut turn = 0;
     let mut sorted: Vec<&telemetry::Record> = recs.iter().filter(|r| r.kind == "span").collect();
@@ -650,6 +691,7 @@ pub fn steps(task: &report::Task, recs: &[telemetry::Record], at: &attrib::Attri
             cost_usd: None,
             cost_basis: None,
             evidence: Evidence::Reported,
+            task: r.task_id.clone(),
         });
     }
     for (k, c) in at.calls.iter().enumerate() {
@@ -667,6 +709,7 @@ pub fn steps(task: &report::Task, recs: &[telemetry::Record], at: &attrib::Attri
             cost_usd: c.cost,
             cost_basis: Some(c.how.clone()),
             evidence: Evidence::Reported,
+            task: c.task.clone(),
         });
     }
     for (k, t) in at.tools.iter().enumerate() {
@@ -691,16 +734,20 @@ pub fn steps(task: &report::Task, recs: &[telemetry::Record], at: &attrib::Attri
             cost_usd: None,
             cost_basis: None,
             evidence: Evidence::Reported,
+            task: t.task.clone(),
         });
     }
-    for (k, a) in answers.iter().enumerate() {
+    out
+}
+
+/// A network answer (packet timing) as a step: inferred.
+#[must_use]
+pub fn answer_step(k: usize, a: &AnswerRecord) -> Option<Step> {
+    {
         let start = a.answer.start_us / 1000;
         #[allow(clippy::cast_possible_truncation)]
         let dur = a.answer.duration_ms as i64;
-        if task.program.as_deref() != Some(a.app.as_str()) || start + dur < task.start_unix_ms || start > end {
-            continue;
-        }
-        out.push(Step {
+        Some(Step {
             id: format!("answer{k}"),
             parent: None,
             kind: StepKind::Answer,
@@ -714,32 +761,13 @@ pub fn steps(task: &report::Task, recs: &[telemetry::Record], at: &attrib::Attri
             cost_usd: None,
             cost_basis: None,
             evidence: Evidence::Inferred,
-        });
+            task: None,
+        })
     }
-    if let Some(v) = &task.verdict.value {
-        out.push(Step {
-            id: "outcome".into(),
-            parent: None,
-            kind: StepKind::Outcome,
-            label: v.clone(),
-            start_ms: end,
-            end_ms: end,
-            ok: Some(v.starts_with("VERIFIED")),
-            nodes: vec![],
-            tokens_in: None,
-            tokens_out: None,
-            cost_usd: None,
-            cost_basis: None,
-            evidence: task.verdict.evidence,
-        });
-    }
-    out.sort_by_key(|s| (s.start_ms, s.end_ms));
-    out.truncate(MAX_STEPS);
-    out
 }
 
 /// GPU readings across a task: 2-second samples from memory, else per-minute averages from storage.
-fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoint>, String) {
+pub(crate) fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoint>, String) {
     let node_of = |name: &str| hw.devices.iter().position(|d| d.name == name).map(|k| format!("gpu:{k}"));
     let ring = hw::samples_between((t0_ms - 5_000) * 1_000_000, (t1_ms + 5_000) * 1_000_000);
     if !ring.is_empty() {
@@ -781,11 +809,11 @@ fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoint>, String
 
 /// Network answers of `app` stored between two times (ms). Timing only: whether native telemetry
 /// corroborated them is not stored.
-fn stored_answers(db: &std::path::Path, app: &str, t0_ms: i64, t1_ms: i64) -> Vec<AnswerRecord> {
+pub(crate) fn stored_answers(db: &std::path::Path, app: Option<&str>, t0_ms: i64, t1_ms: i64) -> Vec<AnswerRecord> {
     let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
     let Ok(mut st) = c.prepare(
-        "select start_us, service, provider, location, ttfb_ms, duration_ms, request_bytes, down_bytes, bursts from answer
-         where app = ?1 and start_us >= ?2 and start_us <= ?3 order by start_us limit 2000",
+        "select start_us, service, provider, location, ttfb_ms, duration_ms, request_bytes, down_bytes, bursts, app from answer
+         where (?1 is null or app = ?1) and start_us >= ?2 and start_us <= ?3 order by start_us limit 2000",
     ) else {
         return vec![];
     };
@@ -796,7 +824,7 @@ fn stored_answers(db: &std::path::Path, app: &str, t0_ms: i64, t1_ms: i64) -> Ve
             _ => Location::Cloud,
         };
         Ok(AnswerRecord {
-            app: app.to_owned(),
+            app: r.get(9)?,
             service: catalog::AiService {
                 service: r.get(1)?,
                 provider: r.get(2)?,
@@ -848,7 +876,7 @@ pub fn replay(task_id: &str) -> Result<Replay, String> {
         && let Some(p) = task.program.as_deref()
     {
         // no longer in memory (the app restarted): the stored answers have the same timing
-        answers = stored_answers(&db, p, start - 2_000, end + 2_000);
+        answers = stored_answers(&db, Some(p), start - 2_000, end + 2_000);
     }
     let usage: Vec<Usage> = snap
         .usage
