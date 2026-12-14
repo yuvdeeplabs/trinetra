@@ -1,5 +1,5 @@
 // UI fixtures: Trinetra views in a plain browser with a mocked Tauri bridge, for fast iteration
-// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse|explore
+// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse|mosaic
 // (&load=quiet|busy, &bg=game, &ovl=line|stack|graph). Data: live.json from live.rs `capture_live`
 // (TRINETRA_CAPTURE=<file>), agents.json from report.rs `capture_agents` (on a COPY of a database),
 // pulse.json an agent capture; the moving history around the live capture is SYNTHETIC (layout only).
@@ -9,6 +9,8 @@ import { useState, type ReactNode } from "react";
 import "../src/styles.css";
 import { NavContext, type Nav } from "../src/nav";
 import { FocusContext, EMPTY_FOCUS, type Focus } from "../src/focus";
+import { synthNetHistory, synthOverview } from "./synthHistory";
+import { topProcesses } from "./topProcesses";
 const q = new URLSearchParams(location.search);
 const view = q.get("view") ?? "now";
 const busy = q.get("load") === "busy";
@@ -49,6 +51,9 @@ function snapshot(since: number) {
   for (let t = Math.max(since + 1, now - 15 * 60_000, T0 - 15 * 60_000); t <= now; t += PERIOD) times.push(t - ((t - T0) % PERIOD));
   const uniq = [...new Set(times)].filter((t) => t > since && t <= now);
   s.nowMs = now;
+  s.topProcesses = topProcesses(now, busy);
+  s.topAtMs = now - 6000;
+  s.topWindowMs = 15000;
   s.periodMs = PERIOD;
   s.sysPoints = uniq.map(sysAt);
   const last = sysAt(now);
@@ -88,6 +93,9 @@ const mock: Record<string, (a: any) => any> = {
     notes: [],
   }),
   app_icon: () => null,
+  // SYNTHETIC long-range history (harness/synthHistory.ts): load=busy has incidents, otherwise calm
+  pulse_overview: (a) => synthOverview(a.hours ?? 24, a.bins ?? 288, !busy),
+  history: () => synthNetHistory(!busy),
 };
 (window as any).__TAURI_INTERNALS__ = {
   invoke: async (cmd: string, a: any) => {
@@ -127,12 +135,12 @@ const root = createRoot(document.getElementById("root")!);
 if (view === "now") {
   const { default: Now } = await import("../src/live/Now");
   root.render(<Shell><Now appName={(id) => id} /></Shell>);
-} else if (view === "explore") {
-  const { default: Explore } = await import("../src/explore/Explore");
-  root.render(<Shell><Explore /></Shell>);
-} else if (view === "ai") {
-  const { default: AI } = await import("../src/ai/AI");
-  root.render(<Shell><AI /></Shell>);
+} else if (view === "mosaic") {
+  const { default: Mosaic } = await import("../src/mosaic/Mosaic");
+  root.render(<Shell><Mosaic appName={(id) => id} /></Shell>);
+} else if (view === "pulse") {
+  const { default: Pulse } = await import("../src/pulse/Pulse");
+  root.render(<Shell><Pulse appName={(id) => id} /></Shell>);
 } else if (view === "waterfall") {
   const { default: Traces } = await import("../src/pulse/Traces");
   root.render(<Shell><Traces appName={(id) => id} /></Shell>);

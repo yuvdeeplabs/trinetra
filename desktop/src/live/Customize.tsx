@@ -42,6 +42,10 @@ function SurfaceControls({ p, set, history }: { p: SurfacePrefs; set: (patch: Pa
   return (
     <>
       <MetricPicker value={p.metrics} onChange={(metrics) => set({ metrics })} />
+      <label className="check">
+        <input type="checkbox" checked={p.lamps !== false} onChange={(e) => set({ lamps: e.target.checked })} />
+        Warning lamps (what needs attention: heat, full memory, packet loss…)
+      </label>
       <Choice label="Refresh" value={p.refreshMs} options={[[1000, "1 s"], [2000, "2 s"], [5000, "5 s"]]} onChange={(refreshMs) => set({ refreshMs })} />
       {history && <Choice label="History" value={p.historyMs} options={[[30_000, "30 s"], [60_000, "1 min"], [300_000, "5 min"]]} onChange={(historyMs) => set({ historyMs })} />}
       <Choice label="Size" value={p.scale} options={[[0.85, "Small"], [1, "Medium"], [1.25, "Large"]]} onChange={(scale) => set({ scale })} />
@@ -70,7 +74,7 @@ export default function Customize({ onClose, live }: { onClose: () => void; live
       </header>
       <section>
         <h3>Start Trinetra on</h3>
-        <Choice<Landing> label="Start on" value={prefs.landing} options={[["now", "Now"], ["pulse", "Pulse"], ["metro", "Metro"]]} onChange={(landing) => update((p) => ({ ...p, landing }))} />
+        <Choice<Landing> label="Start on" value={prefs.landing} options={[["now", "Now"], ["mosaic", "Mosaic"], ["pulse", "Pulse"], ["metro", "Metro"]]} onChange={(landing) => update((p) => ({ ...p, landing }))} />
         <Choice label="This page’s history" value={prefs.now.historyMs} options={[[60_000, "1 min"], [120_000, "2 min"], [300_000, "5 min"], [900_000, "15 min"]]} onChange={(historyMs) => update((p) => ({ ...p, now: { ...p.now, historyMs } }))} />
       </section>
       <section>

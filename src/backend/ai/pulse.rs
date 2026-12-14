@@ -180,12 +180,13 @@ pub struct Overview {
     pub bins: Vec<OverviewBin>,
 }
 
-/// The last `hours` (at most 7 days) in `bins` equal bins, from the per-minute history.
+/// The last `hours` (at most 14 days) in `bins` equal bins, from the per-minute history.
 #[must_use]
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 pub fn overview(hours: i64, bins: usize) -> Overview {
     let bins = bins.clamp(24, 2_000);
-    let span = hours.clamp(1, 24 * 7) * 3_600_000;
+    // up to the 14 days the per-minute history keeps
+    let span = hours.clamp(1, 24 * 14) * 3_600_000;
     let to = hw::now_ns() / 1_000_000;
     let from = to - span;
     let bin_ms = (span / bins as i64).max(60_000);

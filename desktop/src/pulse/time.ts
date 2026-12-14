@@ -38,7 +38,7 @@ export function packRows<T extends { start: number; end: number }>(items: T[], g
   });
 }
 
-/** "850 ms", "1.5 s", "4 min 12 s", "2 h 5 min". */
+/** "850 ms", "1.5 s", "4 min 12 s", "2 h 5 min", "14 h", "3 days". */
 export function formatDuration(ms: number): string {
   const v = Math.max(0, ms);
   if (v < 1_000) return `${Math.round(v)} ms`;
@@ -48,6 +48,8 @@ export function formatDuration(ms: number): string {
       s = Math.round((v % 60_000) / 1_000);
     return s ? `${m} min ${s} s` : `${m} min`;
   }
+  if (v >= 47.5 * 3_600_000) return `${+(v / 86_400_000).toFixed(v % 86_400_000 < 1_800_000 || v % 86_400_000 > 84_600_000 ? 0 : 1)} days`;
   const h = Math.floor(v / 3_600_000);
-  return `${h} h ${Math.round((v % 3_600_000) / 60_000)} min`;
+  const m = Math.round((v % 3_600_000) / 60_000);
+  return m && h < 10 ? `${h} h ${m} min` : `${Math.round(v / 3_600_000)} h`;
 }

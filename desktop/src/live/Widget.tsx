@@ -8,6 +8,7 @@ import { fitLiveWindow } from "./api";
 import { readings } from "./metrics";
 import { usePrefs } from "./prefs";
 import { useLive } from "./useLive";
+import { isLit, useConditions } from "./Instruments";
 import "./live.css";
 
 function Spark({ points, now, span, color, max }: { points: [number, number | null][]; now: number; span: number; color: string; max?: number }) {
@@ -30,6 +31,8 @@ export default function Widget() {
   const p = prefs.widget;
   const s = useLive(p.refreshMs, p.historyMs);
   const rows = readings(s, p.metrics);
+  const conditions = useConditions(s);
+  const lit = conditions.filter(isLit);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const r = root.current?.getBoundingClientRect();
@@ -52,6 +55,19 @@ export default function Widget() {
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
+      {s.live && p.lamps !== false && (
+        <div className="wlamps" role="status" data-tauri-drag-region>
+          {lit.length === 0 ? (
+            <span className="wlamp normal" data-tauri-drag-region>● normal</span>
+          ) : (
+            lit.map((c) => (
+              <span key={c.id} className={`wlamp ${c.state}`} title={c.why} data-tauri-drag-region>
+                <b>{c.word}</b> <span>{c.why}</span>
+              </span>
+            ))
+          )}
+        </div>
+      )}
       {!s.live && <p className="lwidget-wait">{s.error ? "Not updating" : "Reading…"}</p>}
       {rows.map((r) => (
         <div key={r.key} className={`wrow${r.warn ? ` warn-${r.warn}` : ""}`} data-tauri-drag-region>

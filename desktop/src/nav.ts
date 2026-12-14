@@ -7,6 +7,7 @@ export type Section =
   | "traces" // Waterfall: agent execution traces (AI builds)
   | "now" // Now: the live system (AI builds; their default home screen)
   | "pulse" // Pulse: everything on one clock, for investigating history (AI builds)
+  | "mosaic" // Mosaic: which programs hold the processor, memory, GPUs and network (AI builds)
   | "metro" // Network Metro, the home screen of network-only builds
   | "bindu" // the observatory
   | "river" // Packet River

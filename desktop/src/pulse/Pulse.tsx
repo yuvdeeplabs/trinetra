@@ -6,6 +6,9 @@
 // Interaction (Perfetto-like): wheel or W/S zoom at the pointer, drag or A/D pan, Shift+drag
 // selects a range, double-click or L returns to live, Esc clears the selection. A crosshair runs
 // through every track; the readout gives each track's value at that moment.
+//
+// Beyond 6 hours line tracks stop being readable: longer ranges (up to 14 days) switch to heat
+// strips and Rhythm (LongRange.tsx) in the same page, on the same shared range.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { aiPulse, pulseOverview, type OverviewBin, type PulseOverview, type Pulse as PulseData, type Step, type Task } from "../ai/aiApi";
 import { formatBytes } from "../api";
@@ -16,6 +19,7 @@ import { fetchActivityWindow, type ActivityWindow } from "../river/api";
 import { appHue } from "../bindu/Bindu";
 import { formatDuration, niceTicks, packRows, tickLabel } from "./time";
 import Waterfall, { KIND_LABEL } from "./Waterfall";
+import LongRange, { DETAIL_MAX, spanText } from "./LongRange";
 import "./pulse.css";
 
 const LABEL_W = 168;
@@ -23,6 +27,13 @@ const MIN_SPAN = 2_000;
 const MAX_SPAN = 24 * 3_600_000;
 const MAX_AGENT_ROWS = 5;
 const NET_LANES = 6;
+/** Long ranges (hours, label): heat strips */
+const LONG_SPANS: [number, string][] = [
+  [24, "24 h"],
+  [72, "3 d"],
+  [168, "7 d"],
+  [336, "14 d"],
+];
 
 type View = { from: number; to: number };
 
@@ -40,7 +51,8 @@ const agentLabel = (id: string) => {
   return sub ? `${base} · ${sub}` : base;
 };
 
-export function useWidth(ref: React.RefObject<HTMLElement | null>) {
+/** `remount`: pass a value that changes when the measured element is replaced */
+export function useWidth(ref: React.RefObject<HTMLElement | null>, remount?: unknown) {
   const [w, setW] = useState(0);
   useEffect(() => {
     const el = ref.current;
@@ -49,7 +61,7 @@ export function useWidth(ref: React.RefObject<HTMLElement | null>) {
     ro.observe(el);
     setW(el.clientWidth);
     return () => ro.disconnect();
-  }, [ref]);
+  }, [ref, remount]);
   return w;
 }
 
@@ -66,6 +78,8 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
     return { from: r.from, to: r.to };
   }, [focus, now]);
   const view = draft ?? settled;
+  // long ranges render as heat strips (decided on the settled range, so a zoom draft never flips it)
+  const long = !live && settled.to - settled.from > DETAIL_MAX + 60_000;
   // live: the window follows the clock (every 2 s; stops while hidden with the poll)
   const pulse = useLivePoll(
     async () => {
@@ -76,19 +90,21 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
     },
     [live, live ? focus.liveSpan : settled.from, live ? 0 : settled.to],
     live ? 2_000 : 60_000,
+    !long,
   );
   const net = useLivePoll(
     () => (live ? fetchActivityWindow(Math.floor((Date.now() - focus.liveSpan) / 1000), Math.ceil(Date.now() / 1000)) : fetchActivityWindow(Math.floor(settled.from / 1000), Math.ceil(settled.to / 1000))),
     [live, live ? focus.liveSpan : settled.from, live ? 0 : settled.to],
     live ? 2_000 : 60_000,
+    !long,
   );
   const data = pulse.value;
   // the 24-hour overview changes once a minute at most
-  const ov = useLivePoll(() => pulseOverview(24, 288), [], 60_000);
+  const ov = useLivePoll(() => pulseOverview(24, 288), [], 60_000, !long);
   const [expanded, setExpanded] = useState<Record<string, boolean | undefined>>({});
   const toggle = (id: string, open: boolean) => setExpanded((e) => ({ ...e, [id]: open }));
   const tracksRef = useRef<HTMLDivElement>(null);
-  const width = useWidth(tracksRef);
+  const width = useWidth(tracksRef, long);
   const W = Math.max(100, width - LABEL_W);
   const x = useCallback((t: number) => ((t - view.from) / (view.to - view.from)) * W, [view, W]);
   const tAt = useCallback((px: number) => view.from + (px / W) * (view.to - view.from), [view, W]);
@@ -154,7 +170,7 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
     const on = (e: WheelEvent) => wheel.current(e);
     el.addEventListener("wheel", on, { passive: false });
     return () => el.removeEventListener("wheel", on);
-  }, []);
+  }, [long]);
   const onDown = (e: React.PointerEvent) => {
     const px = localX(e);
     if (px < 0 || e.button !== 0) return;
@@ -267,11 +283,23 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
             </button>
           ))}
           <span className={`pulse-when mono ${live ? "live" : ""}`}>
-            {live ? "live" : `${new Date(view.from).toLocaleTimeString()} – ${new Date(view.to).toLocaleTimeString()} · ${formatDuration(span)}`}
+            {live ? "live" : long ? spanText(span) : `${new Date(view.from).toLocaleTimeString()} – ${new Date(view.to).toLocaleTimeString()} · ${formatDuration(span)}`}
           </span>
-          {[6, 24].map((h) => (
-            <button key={h} className={!live && Math.abs(span - h * 3_600_000) < 60_000 ? "on" : ""} onClick={() => setView({ from: Date.now() - h * 3_600_000, to: Date.now() }, true)}>
-              {h} h
+          <button className={!live && Math.abs(span - 6 * 3_600_000) < 60_000 ? "on" : ""} onClick={() => setView({ from: Date.now() - 6 * 3_600_000, to: Date.now() }, true)}>
+            6 h
+          </button>
+          {LONG_SPANS.map(([h, text]) => (
+            <button
+              key={h}
+              className={!live && Math.abs(settled.to - settled.from - h * 3_600_000) < 60_000 ? "on" : ""}
+              title="Heat strips: one per signal, brighter is more"
+              onClick={() => {
+                clearTimeout(commit.current);
+                setDraft(null);
+                set({ range: { from: Date.now() - h * 3_600_000, to: Date.now() } });
+              }}
+            >
+              {text}
             </button>
           ))}
           {!live && (
@@ -295,6 +323,17 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
         </div>
       </header>
 
+      {long ? (
+        <LongRange
+          win={settled}
+          onRange={(r) => {
+            clearTimeout(commit.current);
+            setDraft(null);
+            set({ range: r });
+          }}
+        />
+      ) : (
+      <>
       <OverviewStrip ov={ov.value} view={view} onPick={(v) => setView(v, true)} />
 
       <div className="pulse-body">
@@ -469,6 +508,8 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
         onPick={pick}
         onHover={(t) => setHover(t)}
       />
+      </>
+      )}
     </div>
   );
 }

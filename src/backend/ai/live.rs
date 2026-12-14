@@ -82,6 +82,11 @@ pub struct Live {
     pub gpu_unavailable: Vec<String>,
     /// AI processes the sampler follows (observed)
     pub ai_processes: Vec<hw::ProcSample>,
+    /// Programs holding the most CPU, memory or GPU at the last full process scan (observed)
+    pub top_processes: Vec<hw::TopProc>,
+    /// When that scan ran (ms) and the period its CPU figures average over (ms; 0 = first scan)
+    pub top_at_ms: Option<i64>,
+    pub top_window_ms: u64,
     pub ai: LiveAi,
     pub health: nethealth::Health,
 }
@@ -130,6 +135,9 @@ pub fn snapshot(since_ms: i64, span_ms: i64) -> Live {
         gpus,
         gpu_unavailable: st.unavailable.clone(),
         ai_processes: st.ai_processes.clone(),
+        top_processes: st.top.clone(),
+        top_at_ms: (st.top_ts_ns > 0).then_some(st.top_ts_ns / 1_000_000),
+        top_window_ms: st.top_window_ms,
         ai: ai_now(now),
         health: nethealth::status(),
     }

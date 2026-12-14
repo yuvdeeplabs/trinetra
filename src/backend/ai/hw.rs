@@ -127,6 +127,72 @@ pub struct ProcSample {
     pub gpu: Vec<ProcGpu>,
 }
 
+/// A program from the full process scan, for "who holds this machine" (Mosaic): its processes
+/// grouped by executable (a browser's twenty processes are one program). Observed; CPU is the
+/// average since the previous full scan.
+#[derive(Clone, Debug, Serialize)]
+pub struct TopProc {
+    pub name: String,
+    /// Executable path when the OS gives it (the network view's app id is the same path)
+    pub exe: Option<String>,
+    pub processes: usize,
+    /// Share of all CPUs, 0..100; None after the first scan (CPU use needs two readings)
+    pub cpu_pct: Option<f64>,
+    pub rss_mb: f64,
+    /// Per GPU, summed over the program's processes (where the OS reports per-process use)
+    pub gpu: Vec<ProcGpu>,
+}
+
+/// Programs kept per scan: the busiest by CPU, the largest by memory, the largest GPU users
+const TOP_EACH: usize = 12;
+const TOP_MAX: usize = 24;
+
+fn top_programs(sys: &sysinfo::System, proc_gpu: &HashMap<u32, Vec<ProcGpu>>, ncpu: usize, cpu_known: bool) -> Vec<TopProc> {
+    let mut by: HashMap<String, TopProc> = HashMap::new();
+    for (pid, p) in sys.processes() {
+        if pid.as_u32() == 0 {
+            continue; // the idle process is not a program
+        }
+        let exe = p.exe().map(|e| e.to_string_lossy().into_owned()).filter(|e| !e.is_empty());
+        let name = p.name().to_string_lossy();
+        let stem = name.strip_suffix(".exe").or_else(|| name.strip_suffix(".EXE")).unwrap_or(&name).to_owned();
+        let key = exe.as_ref().map_or_else(|| stem.to_ascii_lowercase(), |e| e.to_ascii_lowercase());
+        let e = by.entry(key).or_insert_with(|| TopProc { name: stem, exe, processes: 0, cpu_pct: cpu_known.then_some(0.0), rss_mb: 0.0, gpu: vec![] });
+        e.processes += 1;
+        if let Some(c) = e.cpu_pct.as_mut() {
+            *c += f64::from(p.cpu_usage()) / ncpu.max(1) as f64;
+        }
+        e.rss_mb += p.memory() as f64 / 1_048_576.0;
+        for g in proc_gpu.get(&pid.as_u32()).into_iter().flatten() {
+            if let Some(x) = e.gpu.iter_mut().find(|x| x.device == g.device) {
+                x.util_pct += g.util_pct;
+                x.dedicated_mb = match (x.dedicated_mb, g.dedicated_mb) {
+                    (Some(a), Some(b)) => Some(a + b),
+                    (a, b) => a.or(b),
+                };
+            } else {
+                e.gpu.push(g.clone());
+            }
+        }
+    }
+    let all: Vec<TopProc> = by.into_values().collect();
+    let pick = |key: &dyn Fn(&TopProc) -> f64| {
+        let mut i: Vec<usize> = (0..all.len()).filter(|&i| key(&all[i]) > 0.0).collect();
+        i.sort_by(|a, b| key(&all[*b]).total_cmp(&key(&all[*a])));
+        i.truncate(TOP_EACH);
+        i
+    };
+    let mut keep = pick(&|t| t.cpu_pct.unwrap_or(0.0));
+    keep.extend(pick(&|t| t.rss_mb));
+    keep.extend(pick(&|t| t.gpu.iter().map(|g| g.dedicated_mb.unwrap_or(0.0) + g.util_pct * 100.0).sum()));
+    keep.sort_unstable();
+    keep.dedup();
+    let mut out: Vec<TopProc> = keep.into_iter().map(|i| all[i].clone()).collect();
+    out.sort_by(|a, b| b.rss_mb.total_cmp(&a.rss_mb));
+    out.truncate(TOP_MAX);
+    out
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ProcGpu {
     /// Index into `Status::devices`
@@ -148,6 +214,11 @@ pub struct Status {
     pub sample_ms_mean: Option<f64>,
     pub latest: Vec<GpuSample>,
     pub ai_processes: Vec<ProcSample>,
+    /// Programs holding the most CPU, memory or GPU at the last full scan (bounded, see `TOP_MAX`)
+    pub top: Vec<TopProc>,
+    /// When that scan ran (Unix ns) and the time its CPU figures average over (ms)
+    pub top_ts_ns: i64,
+    pub top_window_ms: u64,
     /// Why the processor temperature is unknown, when it is
     pub cpu_temp_note: Option<String>,
 }
@@ -581,10 +652,19 @@ fn collect(db: Option<PathBuf>) {
             // the whole process table only every SCAN_PERIOD (finds new AI processes); in between,
             // only the AI processes already found
             // (without AI activity the full scan runs only every 4 SCAN_PERIODs)
-            let scan_every = if active { SCAN_PERIOD } else { SCAN_PERIOD * 4 };
+            // (also every SCAN_PERIOD while a live view is open: its owner view reads the scan)
+            let scan_every = if active || watched { SCAN_PERIOD } else { SCAN_PERIOD * 4 };
             if last_scan.is_none_or(|t: std::time::Instant| t.elapsed() >= scan_every) {
+                let window = last_scan.map(|t| t.elapsed());
                 last_scan = Some(std::time::Instant::now());
-                sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+                sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind.with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
+                let ncpu = sys.cpus().len();
+                let list = top_programs(sys, &proc_gpu, ncpu, window.is_some());
+                let mut s = shared();
+                s.status.top = list;
+                s.status.top_ts_ns = ts;
+                s.status.top_window_ms = window.map_or(0, |w| u64::try_from(w.as_millis()).unwrap_or(u64::MAX));
+                drop(s);
                 ai_pids = sys
                     .processes()
                     .iter()
@@ -759,6 +839,23 @@ mod tests {
         prune_minutes(&c, 100 + HISTORY_DAYS * 1_440 + 1);
         let n: i64 = c.query_row("select count(*) from sys_minute", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn top_programs_are_grouped_and_bounded() {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        let mut sys = sysinfo::System::new().expect("process table");
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_memory().with_exe(UpdateKind::OnlyIfNotSet));
+        let t = top_programs(&sys, &HashMap::new(), 4, false);
+        assert!(!t.is_empty() && t.len() <= TOP_MAX);
+        // CPU is unknown after one reading, never 0
+        assert!(t.iter().all(|p| p.cpu_pct.is_none() && p.processes >= 1));
+        let mut exes: Vec<_> = t.iter().filter_map(|p| p.exe.as_ref().map(|e| e.to_ascii_lowercase())).collect();
+        let n = exes.len();
+        exes.dedup();
+        exes.sort();
+        exes.dedup();
+        assert_eq!(exes.len(), n, "one entry per executable");
     }
 
     #[test]

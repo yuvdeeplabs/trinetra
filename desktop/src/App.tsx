@@ -23,6 +23,7 @@ import Pulse from "./pulse/Pulse";
 import Now from "./live/Now";
 import { loadPrefs } from "./live/prefs";
 import Traces from "./pulse/Traces";
+import Mosaic from "./mosaic/Mosaic";
 import FocusBar from "./ui/FocusBar";
 import { FocusContext, loadFocus, saveFocus, type Focus, type FocusApi } from "./focus";
 import { aiStatus } from "./ai/aiApi";
@@ -45,15 +46,16 @@ const ABOUT = { id: "about" as const, label: "About", glyph: "M12 3a9 9 0 1 0 0 
 const AI_SECTION: { id: Section; label: string; glyph: string } = { id: "ai", label: "AI", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" };
 const PULSE_SECTION: { id: Section; label: string; glyph: string } = { id: "pulse", label: "Pulse", glyph: "M2 12h4l2-5 4 10 3-7 2 2h5" };
 const NOW_SECTION: { id: Section; label: string; glyph: string } = { id: "now", label: "Now", glyph: "M4 13a8 8 0 0 1 16 0M12 13l4-4M3 17h18" };
+const MOSAIC_SECTION: { id: Section; label: string; glyph: string } = { id: "mosaic", label: "Mosaic", glyph: "M3 3h10v11H3zM15 3h6v6h-6zM15 11h6v10h-6zM3 16h10v5H3z" };
 const TRACES_SECTION: { id: Section; label: string; glyph: string } = { id: "traces", label: "Waterfall", glyph: "M4 5h9M7 9h10M10 13h6M8 17h12M4 5v14" };
-const NAV = [NOW_SECTION, PULSE_SECTION, TRACES_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
+const NAV = [NOW_SECTION, PULSE_SECTION, MOSAIC_SECTION, TRACES_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
 
 /** The sidebar in groups: watch (the computer now), investigate (dig into one thing), inventory
  * (what exists) and records (what happened). Pulse and AI only in builds with AI observability. */
 function navGroups(ai: boolean): { label: string; items: (typeof NAV)[number][] }[] {
   const by = (id: Section) => NAV.find((s) => s.id === id)!;
   return [
-    { label: "Watch", items: [...(ai ? [by("now"), by("pulse")] : []), by("metro"), by("bindu")] },
+    { label: "Watch", items: [...(ai ? [by("now"), by("mosaic"), by("pulse")] : []), by("metro"), by("bindu")] },
     { label: "Investigate", items: [...(ai ? [by("traces")] : []), by("river"), by("atlas"), by("lab")] },
     { label: "Inventory", items: [by("apps"), by("services"), by("networks"), ...(ai ? [by("ai")] : [])] },
     { label: "Records", items: [by("history")] },
@@ -311,6 +313,8 @@ export default function App() {
     page = <Now appName={appName} />;
   } else if (top.section === "pulse" && aiBuilt) {
     page = <Pulse appName={appName} />;
+  } else if (top.section === "mosaic" && aiBuilt) {
+    page = <Mosaic appName={appName} />;
   } else if (top.section === "traces" && aiBuilt) {
     page = <Traces appName={appName} />;
   } else {
@@ -386,7 +390,7 @@ export default function App() {
                 {label(stack[stack.length - 2])}
               </button>
             )}
-            {onboarded && snapshot && top.section !== "pulse" && top.section !== "now" && <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} />}
+            {onboarded && snapshot && top.section !== "pulse" && top.section !== "now" && top.section !== "mosaic" && <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} />}
             {page}
           </div>
         )}

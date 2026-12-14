@@ -137,11 +137,15 @@ root `Cargo.toml` changes go in your final report for the lead to merge, with li
 - Prefer native OS or driver APIs to spawning programs repeatedly. Every non-interactive child
   process on Windows gets `CREATE_NO_WINDOW` (the app is a GUI process; a console program would
   flash a window): see `ai::telemetry::tasks::background`.
-- Rust: `unsafe` is forbidden in the main crate; clippy clean (`cargo clippy --all-targets`).
+- Rust: `unsafe` is forbidden in the main crate; clippy clean for `cargo clippy -p sniffnet --lib --features ai` and
+  `cargo clippy -p trinetra --features ai` (`--all-targets` also lints the upstream Sniffnet GUI tests:
+  about 460 pre-existing lints, out of scope).
   TS: `npx tsc --noEmit` clean. Respect reduced motion; stop animations when hidden.
 
 ## Build and test
-- Windows, from Git Bash: `export PATH="$PATH:/c/Windows/System32"` (append, never prepend).
+- Windows, from Git Bash: `export PATH="$PATH:/c/Windows/System32"` (append, never prepend). Linking and
+  running tests also needs the Npcap SDK and DLLs: `LIB=<repo>/../npcap-sdk/Lib/x64`, and
+  `/c/Windows/System32/Npcap` appended to PATH.
 - `cargo check -p sniffnet --lib`, `cargo test -p sniffnet --lib <filter>`,
   `cargo check -p trinetra`; frontend `cd desktop && npx tsc --noEmit`.
 - Test only what you changed; deterministic fixtures for parsers; one consolidated

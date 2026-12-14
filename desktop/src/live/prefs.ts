@@ -19,7 +19,8 @@ export const METRICS: { id: Metric; label: string }[] = [
   { id: "ai", label: "AI activity" },
 ];
 
-export type Landing = "now" | "pulse" | "metro";
+export type Landing = "now" | "mosaic" | "pulse" | "metro";
+export type NowLayout = "cards" | "cockpit";
 
 /**
  * Gaming overlay readings, in the user's order. Each device is one reading: a GPU shows its load and
@@ -66,19 +67,22 @@ export interface SurfacePrefs {
   scale: number;
   /** Background opacity 0..1 */
   opacity: number;
+  /** Warning lamps: lit conditions on top (widget) */
+  lamps?: boolean;
 }
 
 export interface LivePrefs {
   landing: Landing;
-  now: { historyMs: number; refreshMs: number };
+  /** Now: cards (one per device) or the instrument board */
+  now: { historyMs: number; refreshMs: number; layout: NowLayout };
   widget: SurfacePrefs;
   overlay: OverlayPrefs;
 }
 
 export const DEFAULT_PREFS: LivePrefs = {
   landing: "now",
-  now: { historyMs: 120_000, refreshMs: 1000 },
-  widget: { metrics: ["cpu", "mem", "gpu", "net", "ping"], refreshMs: 2000, historyMs: 60_000, scale: 1, opacity: 0.88 },
+  now: { historyMs: 120_000, refreshMs: 2000, layout: "cards" },
+  widget: { metrics: ["cpu", "mem", "gpu", "net", "ping"], refreshMs: 2000, historyMs: 60_000, scale: 1, opacity: 0.88, lamps: true },
   overlay: {
     items: [
       { id: "cpu", on: true },
@@ -141,8 +145,8 @@ export function loadPrefs(): LivePrefs {
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<LivePrefs>;
     return {
-      landing: p.landing ?? DEFAULT_PREFS.landing,
-      now: { ...DEFAULT_PREFS.now, ...p.now },
+      landing: (["now", "mosaic", "pulse", "metro"] as Landing[]).includes(p.landing as Landing) ? (p.landing as Landing) : DEFAULT_PREFS.landing,
+      now: { ...DEFAULT_PREFS.now, ...p.now, layout: p.now?.layout === "cockpit" ? "cockpit" : "cards" },
       widget: { ...DEFAULT_PREFS.widget, ...p.widget },
       overlay: overlayPrefs(p.overlay),
     };

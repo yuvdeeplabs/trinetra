@@ -11,6 +11,7 @@ import { useFocus } from "../focus";
 import { useNav, type TrafficFilter } from "../nav";
 import { useLivePoll, useReducedMotion, useVisible } from "../glance/live";
 import { fetchMetroGraph, type MetroEdge, type MetroGraph, type MetroNode, type NodeKind } from "./api";
+import { paced } from "../cosmos/perf";
 
 const W = 1000;
 const ROW = 58;
@@ -215,13 +216,8 @@ function Diagram({ graph, icons, onToggleGroup }: { graph: MetroGraph; icons: Re
       }
       if (ok) tables.set(edgeId(e), t);
     }
-    let raf = 0;
-    let last = 0;
     const start = performance.now();
     const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      if (now - last < 1000 / 30) return;
-      last = now;
       const t = (now - start) / 1000;
       for (const e of graph.edges) {
         const table = tables.get(edgeId(e));
@@ -245,8 +241,7 @@ function Diagram({ graph, icons, onToggleGroup }: { graph: MetroGraph; icons: Re
         }
       }
     };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return paced(1000 / 30, frame);
   }, [animate, graph]);
 
   const activate = (n: MetroNode) => {

@@ -10,6 +10,7 @@ import Chart, { spanLabel } from "./Chart";
 import Customize from "./Customize";
 import { C, gb, gpuParts, heat, memText, pct, rateParts, temp, watts } from "./format";
 import { HealthCard, StateChip } from "./Health";
+import { CockpitBoard, Lamps, useConditions } from "./Instruments";
 import { usePrefs } from "./prefs";
 import { recentMean, useLive, type LiveState } from "./useLive";
 import "./live.css";
@@ -105,11 +106,13 @@ function GpuCard({ g, i, s, now, span, hot }: { g: LiveGpu; i: number; s: LiveSt
 }
 
 export default function Now({ appName }: { appName: (id: string) => string }) {
-  const [prefs] = usePrefs();
+  const [prefs, update] = usePrefs();
+  const layout = prefs.now.layout;
   const span = prefs.now.historyMs;
   const s = useLive(prefs.now.refreshMs, span, true);
   const [customizing, setCustomizing] = useState(false);
   const isHot = useHot();
+  const conditions = useConditions(s);
   const nav = useNav();
   const focus = useFocus();
   const l = s.live;
@@ -170,6 +173,13 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
           {sub && <p className="now-sub">{sub}</p>}
         </div>
         <div className="now-actions">
+          <div className="now-layout" role="radiogroup" aria-label="Layout">
+            {(["cards", "cockpit"] as const).map((v) => (
+              <button key={v} type="button" role="radio" aria-checked={layout === v} className="seg" onClick={() => update((p) => ({ ...p, now: { ...p.now, layout: v } }))}>
+                {v === "cards" ? "Cards" : "Instruments"}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className="lbutton ghost"
@@ -180,6 +190,9 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
           >
             Investigate in Pulse
           </button>
+          <button type="button" className="lbutton ghost" onClick={() => nav.go("mosaic")} title="Which programs hold the processor, memory, GPUs and network">
+            Who is using it
+          </button>
           <button type="button" className="lbutton ghost" aria-expanded={customizing} onClick={() => setCustomizing(!customizing)}>
             Customize
           </button>
@@ -189,7 +202,15 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
 
       <div className="now-body">
         <div className="now-main">
-          <div className="res-grid">
+          {l && layout === "cards" && (
+            <div className="now-lamps">
+              <Lamps list={conditions} compact />
+            </div>
+          )}
+          {l && layout === "cockpit" && <CockpitBoard s={s} list={conditions} appName={appName} onApp={(id) => nav.openApp(id)} />}
+          <div className={`res-grid${layout === "cockpit" ? " cockpit" : ""}`}>
+            {layout === "cards" && (
+              <>
             <section className={`lcard res${cpuHot ? " hot" : ""}`} aria-label="Processor">
               <Head title="Processor" sub="all cores" />
               <div className="hero">
@@ -273,6 +294,8 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
             </section>
 
             {l && <HealthCard h={l.health} now={now} spanMs={span} />}
+              </>
+            )}
             <section className={`lcard ai-now${aiProcs.length || aiTask ? " active" : ""}`} aria-labelledby="ai-h">
               <header className="lcard-head">
                 <h2 id="ai-h">AI now</h2>

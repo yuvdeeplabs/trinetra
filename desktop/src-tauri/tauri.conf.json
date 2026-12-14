@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Trinetra",
-  "version": "0.4.0-rc.1",
+  "version": "0.5.0-rc.1",
   "identifier": "app.trinetra.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -37,8 +37,8 @@
     ],
     "publisher": "Trinetra",
     "copyright": "Copyright (c) 2026 Trinetra contributors. Based on Sniffnet, copyright (c) Giuliano Bellini and contributors. MIT License.",
-    "shortDescription": "Local-first network observatory",
-    "longDescription": "A local-first network observatory with application-level traffic monitoring, service attribution, ASN intelligence and technical connection exploration.",
+    "shortDescription": "Local-first system observatory",
+    "longDescription": "A local-first system observatory: live processor, memory, GPU and network monitoring, resource ownership by program, correlated history, application-level traffic, service and ASN intelligence, and optional AI activity observability.",
     "homepage": "https://github.com/yuvdeeplabs/trinetra"
   }
 }

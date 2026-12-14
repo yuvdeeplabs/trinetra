@@ -12,6 +12,7 @@ import { CopyValue } from "../ui/CopyValue";
 import { ContextTarget } from "../ui/ContextMenu";
 import { useLivePoll, useReducedMotion, useVisible } from "../glance/live";
 import { fetchActivityWindow, fetchIntervalDetail, RING_SECS, type ActivityWindow, type IntervalDetail, type Share } from "./api";
+import { paced } from "../cosmos/perf";
 
 const WINDOWS = [
   { secs: 10, label: "10 s" },
@@ -487,13 +488,7 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
     const liveEnd = () => (reduced || history ? Math.floor(nowSec()) : nowSec() - 1);
     draw(c, stRef.current, colors, liveEnd());
     if (!follow || !visible || reduced || history) return;
-    let raf = 0;
-    const frame = () => {
-      draw(c, stRef.current, colors, liveEnd());
-      raf = requestAnimationFrame(frame);
-    };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return paced(1000 / 30, () => draw(c, stRef.current, colors, liveEnd()));
   }, [size, follow, visible, reduced, history, colors, data, selection, cursor, dragging, viewEnd, windowSecs, lanes.join("|")]);
 
   // time / lane under the pointer

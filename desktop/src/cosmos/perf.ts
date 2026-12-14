@@ -44,8 +44,12 @@ export function budgetWatch(budgetMs: number, strikes = 3) {
 /** Device pixel ratio for canvases, capped (2× is plenty for glowing light). */
 export const canvasDpr = () => Math.min(2, window.devicePixelRatio || 1);
 
+/** While the window is visible but not in front, animations run at most this often (ms). */
+export const UNFOCUSED_FRAME_MS = 125;
+
 /**
- * Calls `step` about every `frameMs`, aligned to display frames, until it returns false or the
+ * Calls `step` about every `frameMs` (at most every UNFOCUSED_FRAME_MS while another window has
+ * the focus: a visible but background window keeps moving, slowly), aligned to display frames, until it returns false or the
  * returned cancel is called. Sleeps between frames instead of waking on every display refresh
  * (a 30 fps or 10 fps animation on a 75–144 Hz display would otherwise wake 2–14× too often).
  */
@@ -54,7 +58,8 @@ export function paced(frameMs: number, step: (now: number) => boolean | void): (
   const run = (now: number) => {
     if (stopped || step(now) === false) return;
     // wake a little early; requestAnimationFrame then lands on the next display frame
-    timer = window.setTimeout(() => (raf = requestAnimationFrame(run)), Math.max(0, frameMs - 8));
+    const ms = document.hasFocus() ? frameMs : Math.max(frameMs, UNFOCUSED_FRAME_MS);
+    timer = window.setTimeout(() => (raf = requestAnimationFrame(run)), Math.max(0, ms - 8));
   };
   raf = requestAnimationFrame(run);
   return () => {

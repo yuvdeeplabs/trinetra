@@ -44,6 +44,17 @@ export interface ProcSample {
   gpu: ProcGpu[];
 }
 
+/** A program from the full process scan (grouped by executable); observed */
+export interface TopProc {
+  name: string;
+  exe: string | null;
+  processes: number;
+  /** share of all CPUs, averaged since the previous scan; null after the first scan */
+  cpu_pct: number | null;
+  rss_mb: number;
+  gpu: ProcGpu[];
+}
+
 export interface LiveTask {
   id: string;
   name: string | null;
@@ -120,6 +131,11 @@ export interface Live {
   gpus: LiveGpu[];
   gpuUnavailable: string[];
   aiProcesses: ProcSample[];
+  /** Programs holding the most CPU, memory or GPU at the last full process scan (bounded) */
+  topProcesses: TopProc[];
+  topAtMs: number | null;
+  /** CPU of topProcesses averages over this (ms); 0 after the first scan */
+  topWindowMs: number;
   ai: { observing: boolean; tasks: LiveTask[]; steps: LiveStep[] };
   health: Health;
 }
