@@ -37,6 +37,10 @@ pub const MAX_SAMPLES: usize = 1_800;
 const PERIOD_NS: i64 = 2_000_000_000;
 /// Full process-table scan for new AI processes
 const SCAN_PERIOD: Duration = Duration::from_secs(15);
+/// Known AI processes are refreshed at most this often: on Windows even a refresh of a few
+/// processes walks the whole process table (about 15 ms, measured by `sample_cost_breakdown`).
+/// In between, the last measured values stand (CPU is an average since the previous refresh).
+const PROC_PERIOD: Duration = Duration::from_secs(10);
 const ACTIVE_NS: i64 = 120_000_000_000;
 /// Process names treated as AI engines or agents (lower case, no extension).
 const AI_PROCESSES: &[&str] = &[
@@ -425,6 +429,7 @@ fn collect(db: Option<PathBuf>) {
     let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32)> = HashMap::new();
     let mut names: Vec<(Option<String>, String)> = vec![];
     let (mut last_scan, mut ai_pids): (Option<std::time::Instant>, Vec<sysinfo::Pid>) = (None, vec![]);
+    let mut last_proc = std::time::Instant::now();
     let mut sys_acc: Option<(i64, SysMinute)> = None;
     let (mut period, mut backoff, mut cost_ewma) = (BACKGROUND_PERIOD, 1_u32, 0.0_f64);
     let mut last_prune = i64::MIN;
@@ -481,6 +486,10 @@ fn collect(db: Option<PathBuf>) {
         }
         let mut procs = vec![];
         let mut sys_sample = None;
+        // the process scan and the AI-process refresh run on their own fixed schedules: they are
+        // left out of the per-sample cost that sets the period (else a slower period makes every
+        // sample include a scan, and the sampler stays backed off)
+        let mut periodic_ms = 0.0;
         if let Some(sys) = system.as_mut() {
             use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
             let first = sys.cpus().is_empty();
@@ -503,15 +512,20 @@ fn collect(db: Option<PathBuf>) {
             let scan_every = if active { SCAN_PERIOD } else { SCAN_PERIOD * 4 };
             if last_scan.is_none_or(|t: std::time::Instant| t.elapsed() >= scan_every) {
                 last_scan = Some(std::time::Instant::now());
+                let t = std::time::Instant::now();
                 sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+                periodic_ms += t.elapsed().as_secs_f64() * 1e3;
                 ai_pids = sys
                     .processes()
                     .iter()
                     .filter(|(_, p)| AI_PROCESSES.contains(&p.name().to_string_lossy().to_ascii_lowercase().trim_end_matches(".exe")))
                     .map(|(pid, _)| *pid)
                     .collect();
-            } else {
+                last_proc = std::time::Instant::now();
+            } else if !ai_pids.is_empty() && last_proc.elapsed() >= PROC_PERIOD {
+                last_proc = std::time::Instant::now();
                 sys.refresh_processes_specifics(ProcessesToUpdate::Some(&ai_pids), true, kind);
+                periodic_ms += last_proc.elapsed().as_secs_f64() * 1e3;
             }
             for (pid, p) in ai_pids.iter().filter_map(|pid| sys.process(*pid).map(|p| (pid, p))) {
                 let name = p.name().to_string_lossy().to_ascii_lowercase();
@@ -578,7 +592,8 @@ fn collect(db: Option<PathBuf>) {
             s.status.ai_processes = procs;
             let cost = t0.elapsed().as_secs_f64() * 1e3;
             s.sample_ms_total += cost;
-            cost_ewma = if cost_ewma == 0.0 { cost } else { cost_ewma * 0.8 + cost * 0.2 };
+            let paced = (cost - periodic_ms).max(0.0);
+            cost_ewma = if cost_ewma == 0.0 { paced } else { cost_ewma * 0.8 + paced * 0.2 };
             let (p, b, why) = next_period(watched, active, cost_ewma, backoff);
             (period, backoff) = (p, b);
             s.status.sampling = true;
@@ -715,4 +730,56 @@ mod live {
         println!("sample mean {:?} ms", s.sample_ms_mean);
         assert!(!s.devices.is_empty() || !s.unavailable.is_empty());
     }
+
+    /// Where a sample's time goes on this machine (diagnostic, run on demand):
+    /// `cargo test -p sniffnet --lib --features ai sample_cost_breakdown -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real GPUs and process table"]
+    #[allow(clippy::print_stdout)]
+    fn sample_cost_breakdown() {
+        use std::time::Instant;
+        const N: u32 = 20;
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let (mut sources, unavailable) = super::super::gpu::open_all();
+        println!("open GPU sources: {:.1} ms; unavailable: {unavailable:?}", ms(t));
+        // at the spacing the app uses: counters whose instances changed in between cost more
+        for gap_ms in [50_u64, 2_000, 16_000] {
+            let reads = if gap_ms > 2_000 { 4 } else { 8 };
+            for src in &mut sources {
+                let mut worst = 0.0_f64;
+                let mut total = 0.0;
+                for _ in 0..reads {
+                    std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+                    let t = Instant::now();
+                    let _ = src.read(crate::backend::ai::hw::now_ns(), false);
+                    let d = ms(t);
+                    total += d;
+                    worst = worst.max(d);
+                }
+                println!("{} every {gap_ms} ms: {:.2} ms mean, {worst:.2} ms worst", src.describe(), total / f64::from(reads));
+            }
+        }
+        let Ok(mut sys) = sysinfo::System::new() else { return };
+        sys.refresh_cpu_usage();
+        let t = Instant::now();
+        for _ in 0..N {
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+        }
+        println!("CPU and memory totals: {:.2} ms", ms(t) / f64::from(N));
+        let kind = sysinfo::ProcessRefreshKind::nothing().with_cpu().with_memory();
+        let t = Instant::now();
+        for _ in 0..5 {
+            sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, kind);
+        }
+        println!("full process scan ({} processes): {:.2} ms", sys.processes().len(), ms(t) / 5.0);
+        let few: Vec<sysinfo::Pid> = sys.processes().keys().take(3).copied().collect();
+        let t = Instant::now();
+        for _ in 0..N {
+            sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&few), true, kind);
+        }
+        println!("refresh of 3 known processes: {:.2} ms", ms(t) / f64::from(N));
+    }
+
 }
