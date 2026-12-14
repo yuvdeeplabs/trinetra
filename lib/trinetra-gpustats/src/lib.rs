@@ -153,6 +153,41 @@ mod imp {
     const PDH_CSTATUS_VALID_DATA: u32 = 0;
     const PDH_CSTATUS_NEW_DATA: u32 = 1;
 
+    pub fn perf_data(luid: u64) -> Option<super::PerfData> {
+        use windows::Wdk::Graphics::Direct3D::{
+            D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid,
+            D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+        };
+        use windows::Win32::Foundation::LUID;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: LUID { LowPart: luid as u32, HighPart: (luid >> 32) as i32 }, hAdapter: 0 };
+        // SAFETY: `open` is a live, initialised struct of the documented type; on success the kernel
+        // writes an adapter handle into it, which is closed below on every path.
+        if unsafe { D3DKMTOpenAdapterFromLuid(&raw mut open) }.is_err() {
+            return None;
+        }
+        let mut perf = D3DKMT_ADAPTER_PERFDATA::default();
+        let mut q = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_ADAPTERPERFDATA,
+            pPrivateDriverData: (&raw mut perf).cast(),
+            #[allow(clippy::cast_possible_truncation)]
+            PrivateDriverDataSize: std::mem::size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+        };
+        // SAFETY: the handle is open; the output buffer is `perf`, a live struct of exactly the size
+        // passed, which the kernel fills for this query type.
+        let ok = unsafe { D3DKMTQueryAdapterInfo(&raw mut q) }.is_ok();
+        let close = D3DKMT_CLOSEADAPTER { hAdapter: open.hAdapter };
+        // SAFETY: closes the handle opened above, exactly once
+        let _ = unsafe { D3DKMTCloseAdapter(&raw const close) };
+        // the driver leaves fields it does not report at zero: zero is "not reported", not a reading
+        ok.then(|| super::PerfData {
+            temp_c: (perf.Temperature > 0).then(|| f64::from(perf.Temperature) / 10.0),
+            fan_rpm: (perf.FanRPM > 0).then(|| f64::from(perf.FanRPM)),
+            power_pct: (perf.Power > 0).then(|| f64::from(perf.Power) / 10.0),
+        })
+    }
+
     pub fn adapters() -> Vec<Adapter> {
         let Ok(root) = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\DirectX") else { return vec![] };
         let Ok(keys) = root.keys() else { return vec![] };
@@ -278,6 +313,10 @@ mod imp {
 mod imp {
     use super::{Adapter, Sample};
 
+    pub fn perf_data(_: u64) -> Option<super::PerfData> {
+        None
+    }
+
     pub fn adapters() -> Vec<Adapter> {
         vec![]
     }
@@ -298,6 +337,23 @@ mod imp {
 /// Adapters known to DirectX (Windows; empty elsewhere). Entries can be left over from an earlier
 /// boot: only those whose LUID appears in the counters are live.
 #[must_use]
+/// Sensor readings the display driver reports for one adapter (Windows: the same source Task
+/// Manager uses). `None` = the driver does not report it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PerfData {
+    pub temp_c: Option<f64>,
+    pub fan_rpm: Option<f64>,
+    /// Power as a share of the board's limit (%)
+    pub power_pct: Option<f64>,
+}
+
+/// Driver-reported temperature, fan and power share of the adapter `luid`; None when the OS or the
+/// driver does not provide them (always None outside Windows).
+#[must_use]
+pub fn perf_data(luid: u64) -> Option<PerfData> {
+    imp::perf_data(luid)
+}
+
 pub fn adapters() -> Vec<Adapter> {
     imp::adapters()
 }
@@ -373,6 +429,21 @@ mod tests {
             for p in p.iter().take(4) {
                 println!("  pid {} on {:#x}: {:.1}% {:?} MB", p.pid, p.luid, p.util_pct, p.dedicated_used.map(|b| b >> 20));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod perf_live {
+    /// Driver sensor readings of this machine's adapters (run on demand).
+    #[test]
+    #[ignore = "reads this machine's adapters"]
+    fn perf_data_live() {
+        for a in super::adapters() {
+            println!("{} ({:#x}): {:?}", a.name, a.luid, super::perf_data(a.luid));
+        }
+        if let Ok(n) = super::nvml::Nvml::open() {
+            println!("NVML: {:?}", n.sample());
         }
     }
 }

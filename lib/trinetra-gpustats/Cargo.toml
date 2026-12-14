@@ -14,7 +14,7 @@ publish = false
 libloading = "0.8"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_System_Performance"] }
+windows = { version = "0.62", features = ["Win32_System_Performance", "Win32_Foundation", "Wdk_Graphics_Direct3D"] }
 windows-registry = "0.6"
 
 # Not inherited: the workspace forbids unsafe code, which this FFI crate needs (see above).

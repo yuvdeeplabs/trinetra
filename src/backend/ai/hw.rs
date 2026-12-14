@@ -40,6 +40,22 @@ const SCAN_PERIOD: Duration = Duration::from_secs(15);
 /// Known AI processes are refreshed at most this often: on Windows even a refresh of a few
 /// processes walks the whole process table (about 15 ms, measured by `sample_cost_breakdown`).
 /// In between, the last measured values stand (CPU is an average since the previous refresh).
+/// Temperatures change slowly: read the processor sensors this often
+const TEMP_PERIOD: Duration = Duration::from_secs(10);
+
+/// The hottest processor sensor in the OS's list (labels as Linux hwmon and macOS name them).
+fn cpu_temp(c: &sysinfo::Components) -> Option<f64> {
+    c.iter()
+        .filter(|x| {
+            let l = x.label().to_ascii_lowercase();
+            ["cpu", "tctl", "tdie", "package", "k10temp", "coretemp", "soc"].iter().any(|k| l.contains(k))
+        })
+        .filter_map(sysinfo::Component::temperature)
+        .filter(|t| t.is_finite() && *t > 0.0)
+        .map(f64::from)
+        .reduce(f64::max)
+}
+
 const PROC_PERIOD: Duration = Duration::from_secs(10);
 const ACTIVE_NS: i64 = 120_000_000_000;
 /// Process names treated as AI engines or agents (lower case, no extension).
@@ -57,7 +73,7 @@ pub struct Device {
     pub luid: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct GpuSample {
     pub ts_ns: i64,
     pub device: usize,
@@ -66,6 +82,14 @@ pub struct GpuSample {
     pub mem_total_mb: Option<f64>,
     /// Whole-board power (W), None if the collector does not report it
     pub power_w: Option<f64>,
+    /// GPU temperature (°C) as the driver reports it; None = not reported
+    pub temp_c: Option<f64>,
+    /// Graphics clock (MHz)
+    pub clock_mhz: Option<f64>,
+    /// Fan speed, % of maximum
+    pub fan_pct: Option<f64>,
+    /// Enforced board power limit (W)
+    pub power_limit_w: Option<f64>,
 }
 
 /// Whole-system CPU and memory, and the share of the AI processes (observed, per process), taken
@@ -81,6 +105,9 @@ pub struct SysSample {
     pub ai_cpu_pct: Option<f64>,
     pub ai_rss_mb: f64,
     pub ai_processes: usize,
+    /// Hottest processor sensor (°C) the operating system exposes; None = not exposed
+    #[serde(default)]
+    pub cpu_temp_c: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -119,6 +146,8 @@ pub struct Status {
     pub sample_ms_mean: Option<f64>,
     pub latest: Vec<GpuSample>,
     pub ai_processes: Vec<ProcSample>,
+    /// Why the processor temperature is unknown, when it is
+    pub cpu_temp_note: Option<String>,
 }
 
 /// An AI process seen using a GPU, from per-process counters or a vendor's list of GPU processes
@@ -213,7 +242,7 @@ fn shared() -> std::sync::MutexGuard<'static, Shared> {
     SHARED.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn now_ns() -> i64 {
+pub(crate) fn now_ns() -> i64 {
     i64::try_from(jiff::Timestamp::now().as_nanosecond()).unwrap_or(i64::MAX)
 }
 
@@ -233,6 +262,12 @@ static LAST_WATCH: AtomicI64 = AtomicI64::new(0);
 /// Someone is looking at live resources (Pulse): fast sampling for the next 30 s.
 pub fn watching() {
     LAST_WATCH.store(now_ns(), Ordering::Relaxed);
+}
+
+/// Someone looked at live resources within the last 30 s.
+#[must_use]
+pub fn is_watched() -> bool {
+    now_ns() - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS
 }
 
 /// The next sampling period: the base for the situation times the back-off, which doubles while
@@ -314,7 +349,11 @@ pub fn schema(c: &rusqlite::Connection) -> rusqlite::Result<()> {
            util_avg real, mem_max_mb real, power_avg_w real, primary key(minute, name));
          create table if not exists sys_minute(minute integer primary key, samples integer, cpu_avg real, cpu_max real,
            mem_used_avg_mb real, mem_total_mb real, ai_cpu_avg real, ai_rss_avg_mb real);",
-    )
+    )?;
+    // added after the first release of these tables: a no-op error when the column exists
+    let _ = c.execute("alter table hw_minute add column temp_max_c real", []);
+    let _ = c.execute("alter table sys_minute add column cpu_temp_max_c real", []);
+    Ok(())
 }
 
 /// Deletes per-minute rows older than [`HISTORY_DAYS`].
@@ -328,12 +367,12 @@ fn prune_minutes(c: &rusqlite::Connection, now_minute: i64) {
 #[must_use]
 pub fn sys_minutes(db: &std::path::Path, m0: i64, m1: i64) -> Vec<(i64, SysSample)> {
     let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
-    let Ok(mut st) = c.prepare("select minute, cpu_avg, mem_used_avg_mb, mem_total_mb, ai_cpu_avg, ai_rss_avg_mb from sys_minute where minute >= ?1 and minute <= ?2 order by minute limit 3000") else {
+    let Ok(mut st) = c.prepare("select minute, cpu_avg, mem_used_avg_mb, mem_total_mb, ai_cpu_avg, ai_rss_avg_mb, cpu_temp_max_c from sys_minute where minute >= ?1 and minute <= ?2 order by minute limit 3000") else {
         return vec![];
     };
     st.query_map([m0, m1], |r| {
         let m: i64 = r.get(0)?;
-        Ok((m, SysSample { ts_ns: m * 60_000_000_000 + 30_000_000_000, cpu_pct: r.get(1)?, mem_used_mb: r.get(2)?, mem_total_mb: r.get(3)?, ai_cpu_pct: r.get(4)?, ai_rss_mb: r.get::<_, Option<f64>>(5)?.unwrap_or(0.0), ai_processes: 0 }))
+        Ok((m, SysSample { ts_ns: m * 60_000_000_000 + 30_000_000_000, cpu_pct: r.get(1)?, mem_used_mb: r.get(2)?, mem_total_mb: r.get(3)?, ai_cpu_pct: r.get(4)?, ai_rss_mb: r.get::<_, Option<f64>>(5)?.unwrap_or(0.0), ai_processes: 0, cpu_temp_c: r.get(6)? }))
     })
     .map_or_else(|_| vec![], |rows| rows.flatten().collect())
 }
@@ -347,6 +386,7 @@ struct SysMinute {
     total: Option<f64>,
     ai_cpu: (f64, u32),
     ai_rss: f64,
+    temp: Option<f64>,
 }
 
 fn flush_sys(store: Option<&rusqlite::Connection>, acc: &mut Option<(i64, SysMinute)>, before: i64) {
@@ -356,8 +396,8 @@ fn flush_sys(store: Option<&rusqlite::Connection>, acc: &mut Option<(i64, SysMin
     if let (Some((m, a)), Some(c)) = (acc.take(), store) {
         let avg = |(sum, n): (f64, u32)| (n > 0).then(|| sum / f64::from(n));
         let _ = c.execute(
-            "insert or replace into sys_minute values (?1,?2,?3,?4,?5,?6,?7,?8)",
-            rusqlite::params![m, a.n, avg((a.cpu.0, a.cpu.1)), (a.cpu.1 > 0).then_some(a.cpu.2), avg(a.mem), a.total, avg(a.ai_cpu), (a.n > 0).then(|| a.ai_rss / f64::from(a.n))],
+            "insert or replace into sys_minute(minute, samples, cpu_avg, cpu_max, mem_used_avg_mb, mem_total_mb, ai_cpu_avg, ai_rss_avg_mb, cpu_temp_max_c) values (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![m, a.n, avg((a.cpu.0, a.cpu.1)), (a.cpu.1 > 0).then_some(a.cpu.2), avg(a.mem), a.total, avg(a.ai_cpu), (a.n > 0).then(|| a.ai_rss / f64::from(a.n)), a.temp],
         );
     }
 }
@@ -426,10 +466,18 @@ fn collect(db: Option<PathBuf>) {
         let _ = schema(c);
     }
     let mut system = sysinfo::System::new().ok();
-    let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32)> = HashMap::new();
+    let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32, Option<f64>)> = HashMap::new();
     let mut names: Vec<(Option<String>, String)> = vec![];
     let (mut last_scan, mut ai_pids): (Option<std::time::Instant>, Vec<sysinfo::Pid>) = (None, vec![]);
     let mut last_proc = std::time::Instant::now();
+    // processor temperature: the OS's sensor list, read every TEMP_PERIOD; dropped when it is empty
+    // (Windows exposes no sensors to standard programs; Linux hwmon and macOS SMC do)
+    let mut sensors = sysinfo::Components::new_with_refreshed_list().ok().filter(|c| cpu_temp(c).is_some());
+    let mut last_temp: (Option<std::time::Instant>, Option<f64>) = (None, None);
+    if sensors.is_none() {
+        shared().status.cpu_temp_note =
+            Some("this operating system exposes no processor temperature sensor to standard programs".into());
+    }
     let mut sys_acc: Option<(i64, SysMinute)> = None;
     let (mut period, mut backoff, mut cost_ewma) = (BACKGROUND_PERIOD, 1_u32, 0.0_f64);
     let mut last_prune = i64::MIN;
@@ -467,6 +515,10 @@ fn collect(db: Option<PathBuf>) {
                     e.mem_used_mb = e.mem_used_mb.or(g.mem_used_mb);
                     e.mem_total_mb = e.mem_total_mb.or(g.mem_total_mb);
                     e.power_w = e.power_w.or(g.power_w);
+                    e.temp_c = e.temp_c.or(g.temp_c);
+                    e.clock_mhz = e.clock_mhz.or(g.clock_mhz);
+                    e.fan_pct = e.fan_pct.or(g.fan_pct);
+                    e.power_limit_w = e.power_limit_w.or(g.power_limit_w);
                 } else {
                     gs.push(GpuSample { device, ..g });
                 }
@@ -504,7 +556,17 @@ fn collect(db: Option<PathBuf>) {
                 ai_cpu_pct: None,
                 ai_rss_mb: 0.0,
                 ai_processes: 0,
+                cpu_temp_c: None,
             });
+            if let Some(c) = sensors.as_mut()
+                && last_temp.0.is_none_or(|t| t.elapsed() >= TEMP_PERIOD)
+            {
+                c.refresh(false);
+                last_temp = (Some(std::time::Instant::now()), cpu_temp(c));
+            }
+            if let Some(x) = sys_sample.as_mut() {
+                x.cpu_temp_c = last_temp.1;
+            }
             let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
             // the whole process table only every SCAN_PERIOD (finds new AI processes); in between,
             // only the AI processes already found
@@ -584,6 +646,9 @@ fn collect(db: Option<PathBuf>) {
                     a.ai_cpu = (a.ai_cpu.0 + c, a.ai_cpu.1 + 1);
                 }
                 a.ai_rss += x.ai_rss_mb;
+                if let Some(t) = x.cpu_temp_c {
+                    a.temp = Some(a.temp.map_or(t, |y: f64| y.max(t)));
+                }
                 s.sys_ring.push_back(x);
             }
             for p in &procs {
@@ -614,6 +679,9 @@ fn collect(db: Option<PathBuf>) {
                 e.5 += 1;
             }
             e.2 += u32::from(g.util_pct.is_some());
+            if let Some(t) = g.temp_c {
+                e.6 = Some(e.6.map_or(t, |x: f64| x.max(t)));
+            }
         }
         flush_minutes(store.as_ref(), &mut minute, &names, m);
         if let Some(c) = &store
@@ -628,17 +696,17 @@ fn collect(db: Option<PathBuf>) {
 /// Writes the per-minute averages of minutes before `before`; unknown values stay NULL.
 fn flush_minutes(
     store: Option<&rusqlite::Connection>,
-    minute: &mut HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32)>,
+    minute: &mut HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32, Option<f64>)>,
     names: &[(Option<String>, String)],
     before: i64,
 ) {
     let done: Vec<(i64, usize)> = minute.keys().filter(|k| k.0 < before).copied().collect();
     for k in done {
-        if let (Some((n, util, nu, pw, mem, np)), Some(c)) = (minute.remove(&k), store) {
+        if let (Some((n, util, nu, pw, mem, np, temp)), Some(c)) = (minute.remove(&k), store) {
             let (hwid, name) = names.get(k.1).cloned().unwrap_or((None, "?".into()));
             let _ = c.execute(
-                "insert or replace into hw_minute values (?1,?2,?3,?4,?5,?6,?7)",
-                rusqlite::params![k.0, hwid, name, n, (nu > 0).then(|| util / f64::from(nu)), mem, (np > 0).then(|| pw / f64::from(np))],
+                "insert or replace into hw_minute(minute, hwid, name, samples, util_avg, mem_max_mb, power_avg_w, temp_max_c) values (?1,?2,?3,?4,?5,?6,?7,?8)",
+                rusqlite::params![k.0, hwid, name, n, (nu > 0).then(|| util / f64::from(nu)), mem, (np > 0).then(|| pw / f64::from(np)), temp],
             );
         }
     }
@@ -651,7 +719,7 @@ mod tests {
 
     fn at(t_s: f64, w: Option<f64>) -> GpuSample {
         #[allow(clippy::cast_possible_truncation)]
-        GpuSample { ts_ns: (t_s * 1e9) as i64, device: 0, util_pct: None, mem_used_mb: None, mem_total_mb: None, power_w: w }
+        GpuSample { ts_ns: (t_s * 1e9) as i64, power_w: w, ..GpuSample::default() }
     }
 
     #[test]
@@ -676,7 +744,7 @@ mod tests {
     fn minute_history_is_written_and_pruned() {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         schema(&c).unwrap();
-        let mut acc = Some((100, SysMinute { n: 2, cpu: (30.0, 2, 20.0), mem: (8_000.0, 2), total: Some(16_000.0), ai_cpu: (0.0, 0), ai_rss: 0.0 }));
+        let mut acc = Some((100, SysMinute { n: 2, cpu: (30.0, 2, 20.0), mem: (8_000.0, 2), total: Some(16_000.0), ai_cpu: (0.0, 0), ai_rss: 0.0, temp: None }));
         flush_sys(Some(&c), &mut acc, 101);
         assert!(acc.is_none());
         let (avg, max, ai): (f64, f64, Option<f64>) = c.query_row("select cpu_avg, cpu_max, ai_cpu_avg from sys_minute where minute = 100", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
@@ -708,6 +776,22 @@ mod tests {
 
 #[cfg(test)]
 mod live {
+    /// What the portable sensor API reports on this machine, and what it costs.
+    #[test]
+    #[ignore = "reads this machine's sensors"]
+    #[allow(clippy::print_stdout)]
+    fn components_live() {
+        let t = std::time::Instant::now();
+        let Ok(mut c) = sysinfo::Components::new_with_refreshed_list() else { println!("no sensor API"); return };
+        println!("list: {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        c.refresh(false);
+        println!("refresh: {:?}", t.elapsed());
+        for x in &c {
+            println!("{} = {:?} (max {:?}, critical {:?})", x.label(), x.temperature(), x.max(), x.critical());
+        }
+    }
+
     /// The collector on this machine: devices, sources and one sample.
     #[test]
     #[ignore = "reads this machine's GPUs"]

@@ -11,6 +11,8 @@
 
 #![allow(unsafe_code)]
 
+pub mod probe;
+
 /// What kind of link an interface is. Only `Physical` interfaces carry traffic to the outside
 /// world directly; tunnels and virtual adapters carry traffic that also crosses a physical one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

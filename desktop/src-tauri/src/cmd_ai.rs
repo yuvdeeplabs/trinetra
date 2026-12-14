@@ -51,6 +51,18 @@ mod imp {
         let db = ai::db_path().ok_or("AI observability is off")?;
         ai::telemetry::tasks::accept(&db, task_id, accepted, None)
     }
+
+    pub fn live(since_ms: i64, span_ms: i64) -> Result<serde_json::Value, String> {
+        serde_json::to_value(ai::live::snapshot(since_ms, span_ms)).map_err(|e| e.to_string())
+    }
+
+    pub fn health_config(config: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+        if let Some(c) = config {
+            let c: ai::nethealth::Config = serde_json::from_value(c).map_err(|e| e.to_string())?;
+            ai::nethealth::set_config(c)?;
+        }
+        serde_json::to_value(ai::nethealth::status()).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(not(feature = "ai"))]
@@ -81,6 +93,14 @@ mod imp {
     }
 
     pub fn accept(_: &str, _: bool) -> Result<bool, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn live(_: i64, _: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn health_config(_: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
         Err(NOT_BUILT.into())
     }
 }
@@ -142,4 +162,16 @@ pub fn ai_pulse(from_ms: i64, to_ms: i64) -> Result<serde_json::Value, String> {
 #[tauri::command(async)]
 pub fn ai_replay(task_id: String) -> Result<serde_json::Value, String> {
     imp::replay(&task_id)
+}
+
+/// Live resources, network health and AI now (Glance, widget, overlay): samples after `since_ms`.
+#[tauri::command(async)]
+pub fn live_snapshot(since_ms: i64, span_ms: i64) -> Result<serde_json::Value, String> {
+    imp::live(since_ms, span_ms)
+}
+
+/// Network health checks: the current status, after applying `config` when given.
+#[tauri::command(async)]
+pub fn net_health_config(config: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    imp::health_config(config)
 }

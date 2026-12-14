@@ -19,6 +19,8 @@
 pub mod catalog;
 pub mod detect;
 pub mod hw;
+pub mod live;
+pub mod nethealth;
 pub mod graph;
 pub mod pulse;
 mod gpu;
@@ -284,6 +286,7 @@ pub fn init_resources(data_dir: Option<&std::path::Path>) {
         let _ = DB_PATH.set(p.clone());
     }
     hw::start(db_path);
+    nethealth::start(data_dir.map(std::path::Path::to_path_buf));
 }
 
 pub fn init(data_dir: Option<PathBuf>) {
@@ -294,6 +297,7 @@ pub fn init(data_dir: Option<PathBuf>) {
     if let Some(p) = &db_path {
         let _ = DB_PATH.set(p.clone());
     }
+    let data_dir_for_health = data_dir.clone();
     // one schema initialisation (WAL switch and tables) before any writer thread opens the file
     let schema_error = db_path.as_ref().and_then(|p| init_schema(p).err());
     let (tx, rx) = sync_channel(QUEUE_FRAMES);
@@ -314,6 +318,7 @@ pub fn init(data_dir: Option<PathBuf>) {
         spawn("ai", move || worker(&rx, data_dir));
         loopback::start();
         hw::start(db_path.clone());
+        nethealth::start(data_dir_for_health);
         telemetry::otlp::start(db_path, otlp_port());
     }
 }

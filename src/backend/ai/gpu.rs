@@ -139,6 +139,10 @@ impl GpuSource for Nvml {
                 mem_used_mb: s.mem_used.map(|b| b as f64 / 1_048_576.0),
                 mem_total_mb: s.mem_total.map(|b| b as f64 / 1_048_576.0),
                 power_w: s.power_w,
+                temp_c: s.temp_c,
+                clock_mhz: s.clock_mhz,
+                fan_pct: s.fan_pct,
+                power_limit_w: s.power_limit_w,
             })
             .collect();
         if !per_process_known && self.last_pids.is_none_or(|t| t.elapsed() >= SMI_PIDS_PERIOD) {
@@ -151,7 +155,7 @@ impl GpuSource for Nvml {
 
 // ---------- NVIDIA: nvidia-smi (fallback when NVML can't be loaded) ----------
 
-const SMI_GPU: &str = "--query-gpu=index,pci.device_id,name,utilization.gpu,memory.used,memory.total,power.draw";
+const SMI_GPU: &str = "--query-gpu=index,pci.device_id,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu";
 
 struct NvidiaSmi {
     devices: Vec<Device>,
@@ -196,6 +200,8 @@ pub fn parse_smi(out: &str, ts: i64) -> Vec<GpuSample> {
                 mem_used_mb: f.get(4).and_then(|s| num(s)),
                 mem_total_mb: f.get(5).and_then(|s| num(s)),
                 power_w: f.get(6).and_then(|s| num(s)),
+                temp_c: f.get(7).and_then(|s| num(s)),
+                ..GpuSample::default()
             }
         })
         .collect()
@@ -272,7 +278,9 @@ impl GpuSource for Wddm {
                     util_pct: a.util_pct,
                     mem_used_mb: a.dedicated_used.map(|b| b as f64 / 1_048_576.0),
                     mem_total_mb: self.totals[device],
-                    power_w: None,
+                    // the driver's own sensor report (the one Task Manager shows), any vendor
+                    temp_c: trinetra_gpustats::perf_data(a.luid).and_then(|p| p.temp_c),
+                    ..GpuSample::default()
                 })
             })
             .collect();
@@ -327,6 +335,10 @@ impl Drm {
     }
 }
 
+fn hwmon_file(dev: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dev.join("hwmon")).ok()?.flatten().map(|e| e.path().join(name)).find(|p| p.exists())
+}
+
 fn hwmon_power(dev: &std::path::Path) -> Option<std::path::PathBuf> {
     // amdgpu: power1_average (older kernels) or power1_input (newer), microwatts
     std::fs::read_dir(dev.join("hwmon"))
@@ -359,6 +371,8 @@ impl GpuSource for Drm {
                 mem_used_mb: rd(dev, "mem_info_vram_used").map(|b| b / 1_048_576.0),
                 mem_total_mb: rd(dev, "mem_info_vram_total").map(|b| b / 1_048_576.0),
                 power_w: hwmon_power(dev).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| num(&s)).map(|uw| uw / 1e6),
+                temp_c: hwmon_file(dev, "temp1_input").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| num(&s)).map(|mc| mc / 1000.0),
+                ..GpuSample::default()
             })
             .collect();
         Reading { gpus, ..Reading::default() }
@@ -422,7 +436,7 @@ impl GpuSource for AppleIoreg {
                     .into_iter()
                     .take(self.devices.len())
                     .enumerate()
-                    .map(|(device, (_, util, mem))| GpuSample { ts_ns, device, util_pct: util, mem_used_mb: mem.map(|b| b / 1_048_576.0), mem_total_mb: None, power_w: None })
+                    .map(|(device, (_, util, mem))| GpuSample { ts_ns, device, util_pct: util, mem_used_mb: mem.map(|b| b / 1_048_576.0), ..GpuSample::default() })
                     .collect()
             })
             .unwrap_or_default();

@@ -57,6 +57,15 @@ struct Fns {
     memory: unsafe extern "C" fn(Device, *mut Memory) -> Ret,
     power: unsafe extern "C" fn(Device, *mut c_uint) -> Ret,
     procs: Option<unsafe extern "C" fn(Device, *mut c_uint, *mut ProcessInfo) -> Ret>,
+    // optional readings: absent from older drivers or unsupported by a board
+    /// nvmlDeviceGetTemperature(device, NVML_TEMPERATURE_GPU = 0, °C)
+    temperature: Option<unsafe extern "C" fn(Device, c_uint, *mut c_uint) -> Ret>,
+    /// nvmlDeviceGetFanSpeed(device, percent of maximum)
+    fan: Option<unsafe extern "C" fn(Device, *mut c_uint) -> Ret>,
+    /// nvmlDeviceGetClockInfo(device, NVML_CLOCK_GRAPHICS = 0 or NVML_CLOCK_MEM = 2, MHz)
+    clock: Option<unsafe extern "C" fn(Device, c_uint, *mut c_uint) -> Ret>,
+    /// nvmlDeviceGetEnforcedPowerLimit(device, mW)
+    power_limit: Option<unsafe extern "C" fn(Device, *mut c_uint) -> Ret>,
 }
 
 /// One NVIDIA GPU as NVML names it.
@@ -74,6 +83,11 @@ pub struct NvSample {
     pub mem_used: Option<u64>,
     pub mem_total: Option<u64>,
     pub power_w: Option<f64>,
+    pub temp_c: Option<f64>,
+    pub fan_pct: Option<f64>,
+    pub clock_mhz: Option<f64>,
+    pub mem_clock_mhz: Option<f64>,
+    pub power_limit_w: Option<f64>,
 }
 
 pub struct Nvml {
@@ -127,6 +141,10 @@ impl Nvml {
                 memory: sym!(b"nvmlDeviceGetMemoryInfo\0"),
                 power: sym!(b"nvmlDeviceGetPowerUsage\0"),
                 procs: lib.get(b"nvmlDeviceGetComputeRunningProcesses_v3\0").ok().map(|s| *s),
+                temperature: lib.get(b"nvmlDeviceGetTemperature\0").ok().map(|s| *s),
+                fan: lib.get(b"nvmlDeviceGetFanSpeed\0").ok().map(|s| *s),
+                clock: lib.get(b"nvmlDeviceGetClockInfo\0").ok().map(|s| *s),
+                power_limit: lib.get(b"nvmlDeviceGetEnforcedPowerLimit\0").ok().map(|s| *s),
             };
             if init() != SUCCESS {
                 return Err("NVML: the driver refused to initialise".into());
@@ -195,11 +213,29 @@ impl Nvml {
                 let (uok, mok, pok) = unsafe {
                     ((self.fns.util)(h, &raw mut u) == SUCCESS, (self.fns.memory)(h, &raw mut m) == SUCCESS, (self.fns.power)(h, &raw mut mw) == SUCCESS)
                 };
+                // one optional reading: Some(value) only when the function exists and succeeds
+                let read = |f: Option<unsafe extern "C" fn(Device, *mut c_uint) -> Ret>| {
+                    let f = f?;
+                    let mut v: c_uint = 0;
+                    // SAFETY: valid handle; `v` is a live local of the documented type
+                    (unsafe { f(h, &raw mut v) } == SUCCESS).then_some(v)
+                };
+                let read_kind = |f: Option<unsafe extern "C" fn(Device, c_uint, *mut c_uint) -> Ret>, kind: c_uint| {
+                    let f = f?;
+                    let mut v: c_uint = 0;
+                    // SAFETY: valid handle; `kind` is a documented enum value; `v` is a live local
+                    (unsafe { f(h, kind, &raw mut v) } == SUCCESS).then_some(v)
+                };
                 NvSample {
                     util_pct: uok.then_some(f64::from(u.gpu)),
                     mem_used: mok.then_some(m.used),
                     mem_total: mok.then_some(m.total),
                     power_w: pok.then(|| f64::from(mw) / 1000.0),
+                    temp_c: read_kind(self.fns.temperature, 0).map(f64::from),
+                    fan_pct: read(self.fns.fan).map(f64::from),
+                    clock_mhz: read_kind(self.fns.clock, 0).map(f64::from),
+                    mem_clock_mhz: read_kind(self.fns.clock, 2).map(f64::from),
+                    power_limit_w: read(self.fns.power_limit).map(|mw| f64::from(mw) / 1000.0),
                 }
             })
             .collect()

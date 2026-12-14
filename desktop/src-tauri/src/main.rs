@@ -403,6 +403,8 @@ fn main() {
             cmd_ai::ai_replay,
             cmd_ai::ai_pulse,
             cmd_ai::app_lifecycle,
+            cmd_ai::live_snapshot,
+            cmd_ai::net_health_config,
             // --- end AI observability ---
         ])
         .build(tauri::generate_context!())
