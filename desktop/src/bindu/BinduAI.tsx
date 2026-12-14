@@ -530,7 +530,8 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
     const need = (Date.now() - from) / 1000;
     return (WINDOWS.find((x) => x.secs >= need) ?? WINDOWS[WINDOWS.length - 1]).secs;
   });
-  const [focusId, setFocusId] = useState<string | null>(null);
+  // an app in the shared focus starts focused (when it is in this graph; otherwise nothing is)
+  const [focusId, setFocusId] = useState<string | null>(() => (shared.focus.app && !shared.focus.task ? `app:${shared.focus.app}` : null));
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [table, setTable] = useState(false);
   const [lighter, setLighter] = useLighterDrawing();
@@ -667,7 +668,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
     // keep the moment: the replayed task, or the focused app
     if (replay) {
       const pad = Math.max(2_000, (replay.end_ms - replay.start_ms) * 0.06);
-      shared.set({ task: replay.task.id, app: replay.task.program ?? undefined, step: current?.id, range: { from: replay.start_ms - pad, to: Math.min(Date.now(), replay.end_ms + pad) } });
+      shared.set({ task: replay.task.id, taskName: replay.task.name ?? undefined, app: replay.task.program ?? undefined, step: current?.id, range: { from: replay.start_ms - pad, to: Math.min(Date.now(), replay.end_ms + pad) } });
     } else if (focusNode?.kind === "app") shared.set({ app: focusNode.id.slice(4) });
     nav.push({ section: "pulse" });
   };

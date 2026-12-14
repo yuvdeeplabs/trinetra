@@ -123,6 +123,15 @@ pub fn ai_graph(window_secs: i64) -> Result<serde_json::Value, String> {
     imp::graph(window_secs)
 }
 
+/// The application's lifecycle log: starts, graceful exits and unclean previous exits.
+#[tauri::command]
+pub fn app_lifecycle() -> Vec<String> {
+    #[cfg(feature = "ai")]
+    return crate::lifecycle::report(60);
+    #[cfg(not(feature = "ai"))]
+    vec![]
+}
+
 /// Everything AI and resource-related over one time range, on one axis (Pulse).
 #[tauri::command(async)]
 pub fn ai_pulse(from_ms: i64, to_ms: i64) -> Result<serde_json::Value, String> {

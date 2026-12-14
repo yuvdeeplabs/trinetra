@@ -20,6 +20,8 @@ import Atlas from "./atlas/Atlas";
 import Lab from "./lab/Lab";
 import AI from "./ai/AI";
 import Pulse from "./pulse/Pulse";
+import Traces from "./pulse/Traces";
+import FocusBar from "./ui/FocusBar";
 import { FocusContext, loadFocus, saveFocus, type Focus, type FocusApi } from "./focus";
 import { aiStatus } from "./ai/aiApi";
 import { ContextMenuHost } from "./ui/ContextMenu";
@@ -40,7 +42,8 @@ const SECTIONS: { id: Section; label: string; glyph: string }[] = [
 const ABOUT = { id: "about" as const, label: "About", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5" };
 const AI_SECTION: { id: Section; label: string; glyph: string } = { id: "ai", label: "AI", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" };
 const PULSE_SECTION: { id: Section; label: string; glyph: string } = { id: "pulse", label: "Pulse", glyph: "M2 12h4l2-5 4 10 3-7 2 2h5" };
-const NAV = [PULSE_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
+const TRACES_SECTION: { id: Section; label: string; glyph: string } = { id: "traces", label: "Waterfall", glyph: "M4 5h9M7 9h10M10 13h6M8 17h12M4 5v14" };
+const NAV = [PULSE_SECTION, TRACES_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
 
 /** The sidebar in groups: watch (the computer now), investigate (dig into one thing), inventory
  * (what exists) and records (what happened). Pulse and AI only in builds with AI observability. */
@@ -48,7 +51,7 @@ function navGroups(ai: boolean): { label: string; items: (typeof NAV)[number][] 
   const by = (id: Section) => NAV.find((s) => s.id === id)!;
   return [
     { label: "Watch", items: [...(ai ? [by("pulse")] : []), by("metro"), by("bindu")] },
-    { label: "Investigate", items: [by("river"), by("atlas"), by("lab")] },
+    { label: "Investigate", items: [...(ai ? [by("traces")] : []), by("river"), by("atlas"), by("lab")] },
     { label: "Inventory", items: [by("apps"), by("services"), by("networks"), ...(ai ? [by("ai")] : [])] },
     { label: "Records", items: [by("history")] },
   ];
@@ -108,9 +111,12 @@ export default function App() {
       .catch(() => setAiBuilt(false));
   }, []);
   const [focus, setFocusState] = useState<Focus>(loadFocus);
+  // the shared focus belongs to the observatory (AI builds); elsewhere nothing writes it, so a
+  // build without AI keeps the shipped behaviour (no focus bar, no carried selection)
   const focusApi: FocusApi = {
     focus,
     set: (patch) =>
+      aiBuilt &&
       setFocusState((f) => {
         const n = { ...f, ...patch };
         saveFocus(n);
@@ -197,7 +203,11 @@ export default function App() {
     if (id === "unattributed") return "Unidentified apps";
     return snapshot?.appNames.find(([k]) => k === id)?.[1] ?? id;
   };
-  const openApp = (id: string) => push({ app: id });
+  // every way of choosing something also makes it the shared focus, so the next lens keeps it
+  const openApp = (id: string) => {
+    focusApi.set({ app: id });
+    push({ app: id });
+  };
   const openService = (name: string) => push({ service: name });
   const nav: Nav = {
     push: (f) => setStack((s) => [...s, f]),
@@ -205,8 +215,14 @@ export default function App() {
     back,
     openApp,
     openService,
-    investigate: (target, atlasTab) => setStack((s) => [...s, { section: "atlas", target, atlasTab }]),
-    filterRiver: (filter) => setStack((s) => [...s, { section: "river", filter }]),
+    investigate: (target, atlasTab) => {
+      focusApi.set({ target });
+      setStack((s) => [...s, { section: "atlas", target, atlasTab }]);
+    },
+    filterRiver: (filter) => {
+      if (filter.app) focusApi.set({ app: filter.app });
+      setStack((s) => [...s, { section: "river", filter }]);
+    },
     inspectPackets: (filter, startCapture) => setStack((s) => [...s, { section: "lab", filter, startCapture }]),
   };
   const label = (f: Frame) =>
@@ -287,6 +303,8 @@ export default function App() {
     page = <AI />;
   } else if (top.section === "pulse" && aiBuilt) {
     page = <Pulse appName={appName} />;
+  } else if (top.section === "traces" && aiBuilt) {
+    page = <Traces appName={appName} />;
   } else {
     page = <Metro snapshot={snapshot} icons={icons} />;
   }
@@ -313,7 +331,14 @@ export default function App() {
                 className="nav-item"
                 aria-current={top.section === s.id && stack.length === 1 ? "page" : undefined}
                 data-active={top.section === s.id || undefined}
-                onClick={() => setStack([{ section: s.id }])}
+                onClick={() =>
+                  // River opens on the shared focus: its app, and its range when one is pinned
+                  setStack([
+                    s.id === "river" && (focus.app || focus.range)
+                      ? { section: s.id, filter: { app: focus.app, ...(focus.range ? { from: Math.floor(focus.range.from / 1000), to: Math.ceil(focus.range.to / 1000) } : {}) } }
+                      : { section: s.id },
+                  ])
+                }
               >
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                   <path d={s.glyph} />
@@ -341,7 +366,10 @@ export default function App() {
       </nav>
       <main className={immersive ? "content immersive" : "content"} ref={content}>
         {immersive ? (
-          page
+          <>
+            <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} floating />
+            {page}
+          </>
         ) : (
           <div className="page">
             {stack.length > 1 && (
@@ -350,6 +378,7 @@ export default function App() {
                 {label(stack[stack.length - 2])}
               </button>
             )}
+            {onboarded && snapshot && top.section !== "pulse" && <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} />}
             {page}
           </div>
         )}

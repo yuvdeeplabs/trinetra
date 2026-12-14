@@ -7,6 +7,7 @@ import { formatBytes, formatRate, type NowSnapshot } from "../api";
 import { AppRow, displayName, rateOf, totalOf, useStableRanking } from "../apps";
 import { CaptureNotice } from "../Now";
 import { networkRows, RankedList, serviceRows } from "../Sections";
+import { useFocus } from "../focus";
 import { useNav, type TrafficFilter } from "../nav";
 import { useLivePoll, useReducedMotion, useVisible } from "../glance/live";
 import { fetchMetroGraph, type MetroEdge, type MetroGraph, type MetroNode, type NodeKind } from "./api";
@@ -153,7 +154,8 @@ function Diagram({ graph, icons, onToggleGroup }: { graph: MetroGraph; icons: Re
   const visible = useVisible();
   const reduced = useReducedMotion();
   const columns = useStableColumns(graph);
-  const [focus, setFocus] = useState<string | null>(null);
+  const [hover, setFocus] = useState<string | null>(null);
+  const shared = useFocus().focus;
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
   const paths = useRef(new Map<string, SVGPathElement>());
   const markers = useRef(new Map<string, SVGCircleElement>());
@@ -260,6 +262,9 @@ function Diagram({ graph, icons, onToggleGroup }: { graph: MetroGraph; icons: Re
       activate(n);
     }
   };
+  // the app in the shared focus stays lit (with its lines) until the pointer points elsewhere
+  const sharedId = shared.app && byId.has(`app:${shared.app}`) ? `app:${shared.app}` : null;
+  const focus = hover ?? sharedId;
   const connected = (e: MetroEdge) => !focus || e.from === focus || e.to === focus;
   const shown = hoverEdge ? graph.edges.find((e) => edgeId(e) === hoverEdge) : undefined;
   const focusNode = focus ? byId.get(focus) : undefined;

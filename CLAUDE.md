@@ -46,6 +46,15 @@ v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Lat
   moves between relationships, timelines, traces and infrastructure without losing the selection. Bindu keeps its visual identity; its
   AI mode is the relationship lens. The AI page stays the detailed inspection surface. Buildroom is
   deferred until its purpose is defined. No security collectors yet.
+- Owner-approved (December 13): Pulse as the provisional home screen, always-on resource monitoring,
+  the sidebar grouping (Watch, Investigate, Inventory, Records). Resource monitoring (`backend/ai/hw.rs`)
+  runs whether or not AI observability is enabled: adaptive period (2 s watched or AI active, 10 s
+  in the background, backed off up to 60 s when a sample costs more than 0.5 % of one core), 15-minute
+  raw ring plus per-minute history kept 14 days. Every screen that takes part reads and writes the
+  shared focus (app, task, step, address, range) and shows it in `ui/FocusBar.tsx` with lenses to the
+  others; Waterfall is its own page (`pulse/Traces.tsx`). Bindu's network mode marks apps the AI graph
+  links to AI (no forced AI elsewhere). Lifecycle diagnostics (`desktop/src-tauri/src/lifecycle.rs`,
+  `ai` builds): starts, graceful exits with reason, unclean previous exits, panics; shown in About.
 - Concepts considered and the decision record: `docs/ai/PRODUCT-DIRECTION.md` (owner review pending
   for the Pulse-first navigation). Keep the evidence distinctions (observed, reported, inferred,
   estimated, unknown) visible everywhere; unknown is drawn as a gap, never as zero.

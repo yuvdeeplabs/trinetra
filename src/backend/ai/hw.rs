@@ -5,10 +5,12 @@
 //!   `IOAccelerator` statistics, nvidia-smi on any OS), composed here without platform code.
 //! * AI processes (engines and agents): CPU and resident memory from the OS process table.
 //!
-//! Sampling runs only while AI activity was seen in the last [`ACTIVE_WINDOW`] (or a task runs),
-//! every [`PERIOD`]; idle costs nothing. Ring of [`MAX_SAMPLES`] samples in memory; per-minute
-//! averages in `ai.sqlite` (`hw_minute`, same retention as answers). GPU power is the whole board:
-//! energy attributed to AI from it is an estimate that includes any other GPU work at the same time.
+//! Always on, adaptive: every [`PERIOD`] while someone watches (Pulse open) or AI activity was seen
+//! in the last [`ACTIVE_WINDOW`]; every [`BACKGROUND_PERIOD`] otherwise; and slower still while a
+//! sample costs more than its CPU budget ([`BUDGET`] of one core), so a busy computer (a game) is
+//! left alone. Ring of [`MAX_SAMPLES`] samples in memory; per-minute rows in `ai.sqlite`
+//! (`hw_minute` per GPU, `sys_minute` for CPU and memory), kept [`HISTORY_DAYS`] days. GPU power is
+//! the whole board: energy attributed to AI from it is an estimate that includes any other GPU work.
 
 #![allow(clippy::cast_precision_loss, clippy::map_unwrap_or, clippy::type_complexity)]
 
@@ -20,6 +22,16 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const PERIOD: Duration = Duration::from_secs(2);
+/// Period when nobody watches and no AI activity was seen
+pub const BACKGROUND_PERIOD: Duration = Duration::from_secs(10);
+/// Longest period after backing off
+const MAX_PERIOD: Duration = Duration::from_secs(60);
+/// CPU budget of the sampler: this share of one core (0.5 %)
+pub const BUDGET: f64 = 0.005;
+/// Per-minute history kept this long
+pub const HISTORY_DAYS: i64 = 14;
+/// A watcher (Pulse) keeps fast sampling this long after its last request
+const WATCH_NS: i64 = 30_000_000_000;
 pub const ACTIVE_WINDOW: Duration = Duration::from_secs(120);
 pub const MAX_SAMPLES: usize = 1_800;
 const PERIOD_NS: i64 = 2_000_000_000;
@@ -96,6 +108,9 @@ pub struct Status {
     pub available: Vec<String>,
     pub unavailable: Vec<String>,
     pub sampling: bool,
+    /// Why the current period: "watched", "AI active" or "background" (+ "backed off")
+    pub mode: String,
+    pub period_ms: u64,
     pub samples: usize,
     pub sample_ms_mean: Option<f64>,
     pub latest: Vec<GpuSample>,
@@ -198,9 +213,43 @@ fn now_ns() -> i64 {
     i64::try_from(jiff::Timestamp::now().as_nanosecond()).unwrap_or(i64::MAX)
 }
 
-/// Marks AI activity now: sampling runs for the next [`ACTIVE_WINDOW`].
+/// When the computer last started (Unix seconds), if the OS says.
+#[must_use]
+pub fn boot_unix() -> Option<i64> {
+    sysinfo::System::boot_time().ok().and_then(|b| i64::try_from(b).ok()).filter(|b| *b > 0)
+}
+
+/// Marks AI activity now: fast sampling for the next [`ACTIVE_WINDOW`].
 pub fn activity() {
     LAST_ACTIVITY.store(now_ns(), Ordering::Relaxed);
+}
+
+static LAST_WATCH: AtomicI64 = AtomicI64::new(0);
+
+/// Someone is looking at live resources (Pulse): fast sampling for the next 30 s.
+pub fn watching() {
+    LAST_WATCH.store(now_ns(), Ordering::Relaxed);
+}
+
+/// The next sampling period: the base for the situation times the back-off, which doubles while
+/// the mean sample cost is over budget for that period and halves when well under it. Pure.
+#[must_use]
+pub fn next_period(watched: bool, ai_active: bool, cost_ms: f64, backoff: u32) -> (Duration, u32, &'static str) {
+    let base = if watched || ai_active { PERIOD } else { BACKGROUND_PERIOD };
+    let budget_ms = |b: u32| base.as_secs_f64() * f64::from(b) * 1e3 * BUDGET;
+    let mut b = backoff.max(1);
+    let max_b = u32::try_from(MAX_PERIOD.as_millis() / base.as_millis()).unwrap_or(1).max(1);
+    if cost_ms > budget_ms(b) {
+        b = (b * 2).min(max_b);
+    } else if b > 1 && cost_ms < budget_ms(b / 2) / 2.0 {
+        b /= 2;
+    }
+    let why = match (watched, ai_active) {
+        (true, _) => "watched",
+        (false, true) => "AI active",
+        _ => "background",
+    };
+    (base * b, b, why)
 }
 
 #[must_use]
@@ -258,8 +307,55 @@ fn integrate<'a>(samples: impl Iterator<Item = &'a GpuSample>, t0_ns: i64, t1_ns
 pub fn schema(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "create table if not exists hw_minute(minute integer not null, hwid text, name text, samples integer,
-           util_avg real, mem_max_mb real, power_avg_w real, primary key(minute, name));",
+           util_avg real, mem_max_mb real, power_avg_w real, primary key(minute, name));
+         create table if not exists sys_minute(minute integer primary key, samples integer, cpu_avg real, cpu_max real,
+           mem_used_avg_mb real, mem_total_mb real, ai_cpu_avg real, ai_rss_avg_mb real);",
     )
+}
+
+/// Deletes per-minute rows older than [`HISTORY_DAYS`].
+fn prune_minutes(c: &rusqlite::Connection, now_minute: i64) {
+    let cutoff = now_minute - HISTORY_DAYS * 1_440;
+    let _ = c.execute("delete from hw_minute where minute < ?1", [cutoff]);
+    let _ = c.execute("delete from sys_minute where minute < ?1", [cutoff]);
+}
+
+/// Per-minute CPU and memory rows between two minutes (inclusive), oldest first.
+#[must_use]
+pub fn sys_minutes(db: &std::path::Path, m0: i64, m1: i64) -> Vec<(i64, SysSample)> {
+    let Ok(c) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
+    let Ok(mut st) = c.prepare("select minute, cpu_avg, mem_used_avg_mb, mem_total_mb, ai_cpu_avg, ai_rss_avg_mb from sys_minute where minute >= ?1 and minute <= ?2 order by minute limit 3000") else {
+        return vec![];
+    };
+    st.query_map([m0, m1], |r| {
+        let m: i64 = r.get(0)?;
+        Ok((m, SysSample { ts_ns: m * 60_000_000_000 + 30_000_000_000, cpu_pct: r.get(1)?, mem_used_mb: r.get(2)?, mem_total_mb: r.get(3)?, ai_cpu_pct: r.get(4)?, ai_rss_mb: r.get::<_, Option<f64>>(5)?.unwrap_or(0.0), ai_processes: 0 }))
+    })
+    .map_or_else(|_| vec![], |rows| rows.flatten().collect())
+}
+
+/// Running per-minute sums of the system samples.
+#[derive(Default)]
+struct SysMinute {
+    n: u32,
+    cpu: (f64, u32, f64),
+    mem: (f64, u32),
+    total: Option<f64>,
+    ai_cpu: (f64, u32),
+    ai_rss: f64,
+}
+
+fn flush_sys(store: Option<&rusqlite::Connection>, acc: &mut Option<(i64, SysMinute)>, before: i64) {
+    if acc.as_ref().is_none_or(|(m, _)| *m >= before) {
+        return;
+    }
+    if let (Some((m, a)), Some(c)) = (acc.take(), store) {
+        let avg = |(sum, n): (f64, u32)| (n > 0).then(|| sum / f64::from(n));
+        let _ = c.execute(
+            "insert or replace into sys_minute values (?1,?2,?3,?4,?5,?6,?7,?8)",
+            rusqlite::params![m, a.n, avg((a.cpu.0, a.cpu.1)), (a.cpu.1 > 0).then_some(a.cpu.2), avg(a.mem), a.total, avg(a.ai_cpu), (a.n > 0).then(|| a.ai_rss / f64::from(a.n))],
+        );
+    }
 }
 
 /// Starts the collector thread once. `db`: where per-minute averages are kept.
@@ -329,20 +425,27 @@ fn collect(db: Option<PathBuf>) {
     let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32)> = HashMap::new();
     let mut names: Vec<(Option<String>, String)> = vec![];
     let (mut last_scan, mut ai_pids): (Option<std::time::Instant>, Vec<sysinfo::Pid>) = (None, vec![]);
+    let mut sys_acc: Option<(i64, SysMinute)> = None;
+    let (mut period, mut backoff, mut cost_ewma) = (BACKGROUND_PERIOD, 1_u32, 0.0_f64);
+    let mut last_prune = i64::MIN;
     loop {
         let slept = std::time::Instant::now();
-        while slept.elapsed() < PERIOD && !super::stopping() {
-            std::thread::sleep(Duration::from_millis(100));
+        // wake early when someone starts watching or AI starts, so the period adapts at once
+        while slept.elapsed() < period && !super::stopping() {
+            std::thread::sleep(Duration::from_millis(250));
+            let n = now_ns();
+            let urgent = n - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS || n - LAST_ACTIVITY.load(Ordering::Relaxed) < ACTIVE_NS;
+            if urgent && period > PERIOD * backoff && slept.elapsed() >= PERIOD {
+                break;
+            }
         }
         if super::stopping() {
             flush_minutes(store.as_ref(), &mut minute, &names, i64::MAX);
+            flush_sys(store.as_ref(), &mut sys_acc, i64::MAX);
             return;
         }
         let active = now_ns() - LAST_ACTIVITY.load(Ordering::Relaxed) < ACTIVE_NS;
-        shared().status.sampling = active;
-        if !active {
-            continue;
-        }
+        let watched = now_ns() - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS;
         let t0 = std::time::Instant::now();
         let ts = now_ns();
         let mut gs: Vec<GpuSample> = vec![];
@@ -396,7 +499,9 @@ fn collect(db: Option<PathBuf>) {
             let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
             // the whole process table only every SCAN_PERIOD (finds new AI processes); in between,
             // only the AI processes already found
-            if last_scan.is_none_or(|t: std::time::Instant| t.elapsed() >= SCAN_PERIOD) {
+            // (without AI activity the full scan runs only every 4 SCAN_PERIODs)
+            let scan_every = if active { SCAN_PERIOD } else { SCAN_PERIOD * 4 };
+            if last_scan.is_none_or(|t: std::time::Instant| t.elapsed() >= scan_every) {
                 last_scan = Some(std::time::Instant::now());
                 sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
                 ai_pids = sys
@@ -448,13 +553,37 @@ fn collect(db: Option<PathBuf>) {
                 if s.sys_ring.len() >= MAX_SAMPLES / 2 {
                     s.sys_ring.pop_front();
                 }
+                let m = x.ts_ns / 60_000_000_000;
+                if sys_acc.as_ref().is_some_and(|(am, _)| *am != m) {
+                    flush_sys(store.as_ref(), &mut sys_acc, m);
+                }
+                let a = &mut sys_acc.get_or_insert_with(|| (m, SysMinute::default())).1;
+                a.n += 1;
+                if let Some(c) = x.cpu_pct {
+                    a.cpu = (a.cpu.0 + c, a.cpu.1 + 1, a.cpu.2.max(c));
+                }
+                if let Some(u) = x.mem_used_mb {
+                    a.mem = (a.mem.0 + u, a.mem.1 + 1);
+                }
+                a.total = x.mem_total_mb.or(a.total);
+                if let Some(c) = x.ai_cpu_pct {
+                    a.ai_cpu = (a.ai_cpu.0 + c, a.ai_cpu.1 + 1);
+                }
+                a.ai_rss += x.ai_rss_mb;
                 s.sys_ring.push_back(x);
             }
             for p in &procs {
                 note_residency(&mut s.residency, p);
             }
             s.status.ai_processes = procs;
-            s.sample_ms_total += t0.elapsed().as_secs_f64() * 1e3;
+            let cost = t0.elapsed().as_secs_f64() * 1e3;
+            s.sample_ms_total += cost;
+            cost_ewma = if cost_ewma == 0.0 { cost } else { cost_ewma * 0.8 + cost * 0.2 };
+            let (p, b, why) = next_period(watched, active, cost_ewma, backoff);
+            (period, backoff) = (p, b);
+            s.status.sampling = true;
+            s.status.mode = if b > 1 { format!("{why}, backed off (sampling cost {cost_ewma:.1} ms)") } else { why.to_owned() };
+            s.status.period_ms = u64::try_from(p.as_millis()).unwrap_or(u64::MAX);
             names = s.status.devices.iter().map(|d| (d.hwid.clone(), d.name.clone())).collect();
         }
         let m = ts / 60_000_000_000;
@@ -472,6 +601,12 @@ fn collect(db: Option<PathBuf>) {
             e.2 += u32::from(g.util_pct.is_some());
         }
         flush_minutes(store.as_ref(), &mut minute, &names, m);
+        if let Some(c) = &store
+            && m - last_prune >= 60
+        {
+            last_prune = m;
+            prune_minutes(c, m);
+        }
     }
 }
 
@@ -502,6 +637,39 @@ mod tests {
     fn at(t_s: f64, w: Option<f64>) -> GpuSample {
         #[allow(clippy::cast_possible_truncation)]
         GpuSample { ts_ns: (t_s * 1e9) as i64, device: 0, util_pct: None, mem_used_mb: None, mem_total_mb: None, power_w: w }
+    }
+
+    #[test]
+    fn sampling_period_adapts_to_watchers_ai_and_cost() {
+        // cheap samples: 2 s when watched or AI is active, 10 s in the background
+        assert_eq!(next_period(true, false, 1.0, 1).0, PERIOD);
+        assert_eq!(next_period(false, true, 1.0, 1).0, PERIOD);
+        assert_eq!(next_period(false, false, 1.0, 1), (BACKGROUND_PERIOD, 1, "background"));
+        // over budget (0.5 % of 2 s = 10 ms): back off, doubling, up to 60 s
+        let (p, b, _) = next_period(true, false, 25.0, 1);
+        assert_eq!((p, b), (PERIOD * 2, 2));
+        let mut b = 1;
+        for _ in 0..20 {
+            b = next_period(true, false, 1_000.0, b).1;
+        }
+        assert_eq!(next_period(true, false, 1_000.0, b).0, MAX_PERIOD);
+        // cheap again: halves back towards the base
+        assert_eq!(next_period(true, false, 0.5, 4).1, 2);
+    }
+
+    #[test]
+    fn minute_history_is_written_and_pruned() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        schema(&c).unwrap();
+        let mut acc = Some((100, SysMinute { n: 2, cpu: (30.0, 2, 20.0), mem: (8_000.0, 2), total: Some(16_000.0), ai_cpu: (0.0, 0), ai_rss: 0.0 }));
+        flush_sys(Some(&c), &mut acc, 101);
+        assert!(acc.is_none());
+        let (avg, max, ai): (f64, f64, Option<f64>) = c.query_row("select cpu_avg, cpu_max, ai_cpu_avg from sys_minute where minute = 100", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((avg, max), (15.0, 20.0));
+        assert_eq!(ai, None, "no AI share measured stays unknown, not 0");
+        prune_minutes(&c, 100 + HISTORY_DAYS * 1_440 + 1);
+        let n: i64 = c.query_row("select count(*) from sys_minute", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

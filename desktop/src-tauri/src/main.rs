@@ -3,6 +3,8 @@
 
 mod cmd_acct;
 mod cmd_ai;
+#[cfg(feature = "ai")]
+mod lifecycle;
 mod cmd_atlas;
 mod cmd_lab;
 mod cmd_ux;
@@ -133,6 +135,19 @@ fn app_icon(monitor: tauri::State<'_, Monitor>, key: String) -> Option<String> {
     Some(format!("data:{};base64,{data}", icon.mime))
 }
 
+/// Why the app is exiting: the latest exit request (a request can be turned down, e.g. a closed
+/// window keeps Trinetra in the tray, so the one just before `Exit` is the reason).
+#[cfg(feature = "ai")]
+static LAST_EXIT_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "ai")]
+fn lifecycle_reason(code: Option<i32>) {
+    *LAST_EXIT_REASON.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(match code {
+        Some(c) => format!("exit requested with code {c} (Quit or the system)"),
+        None => "the last window closed".into(),
+    });
+}
+
 /// Logs a lifecycle problem to the diagnostics log.
 pub(crate) fn trinetra_core_diag(what: &str) {
     trinetra_core::backend::diag::event(what);
@@ -261,6 +276,8 @@ fn add_npcap_to_dll_path() {
 fn main() {
     #[cfg(windows)]
     add_npcap_to_dll_path();
+    #[cfg(feature = "ai")]
+    lifecycle::install_panic_hook();
     tauri::Builder::default()
         // must be the first plugin: a second launch hands over to the running instance and exits
         // before creating windows, a tray icon, capture or database writers of its own
@@ -276,6 +293,13 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .setup(|app| {
+            // lifecycle first: a run that fails later is still on record (a second launch never
+            // gets here: the single-instance plugin hands over and exits before setup)
+            #[cfg(feature = "ai")]
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                lifecycle::start(&dir, env!("CARGO_PKG_VERSION"));
+            }
             // history database lives in the app's local data folder
             app.manage(Monitor::start(app.path().app_local_data_dir().ok()));
             if let Some(w) = app.get_webview_window("main") {
@@ -378,12 +402,19 @@ fn main() {
             cmd_ai::ai_graph,
             cmd_ai::ai_replay,
             cmd_ai::ai_pulse,
+            cmd_ai::app_lifecycle,
             // --- end AI observability ---
         ])
         .build(tauri::generate_context!())
         .map(|app| {
             app.run(|handle, event| {
                 glance::on_run_event(handle, &event);
+                #[cfg(feature = "ai")]
+                match &event {
+                    tauri::RunEvent::ExitRequested { code, .. } => lifecycle_reason(*code),
+                    tauri::RunEvent::Exit => lifecycle::exit(&LAST_EXIT_REASON.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_else(|| "the app was closed".into())),
+                    _ => {}
+                }
                 if let tauri::RunEvent::Exit = event {
                     // save what is pending: detailed history and bandwidth accounting
                     if let Some(m) = handle.try_state::<Monitor>() {

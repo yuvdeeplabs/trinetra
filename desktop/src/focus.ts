@@ -2,6 +2,7 @@
 // range — kept while they move between Pulse, Bindu, River and the AI page, so a lens change
 // never loses the selection. Session-scoped (sessionStorage), never sent anywhere.
 import { createContext, useContext } from "react";
+import type { Target } from "./ui/target";
 
 export interface Focus {
   /** Pinned range (Unix ms). null: live, the last `liveSpan` ms */
@@ -9,11 +10,17 @@ export interface Focus {
   liveSpan: number;
   /** App id (as in AppSummary.id / activity lanes) */
   app?: string;
-  /** Trinetra task id */
+  /** Trinetra task id, and its name for display */
   task?: string;
+  taskName?: string;
   /** Selected step (span) id */
   step?: string;
+  /** Address, domain, prefix or network being investigated (Atlas) */
+  target?: Target;
 }
+
+/** Nothing selected beyond the time range. */
+export const isEmptyFocus = (f: Focus) => !f.app && !f.task && !f.step && !f.target && !f.range;
 
 export interface FocusApi {
   focus: Focus;

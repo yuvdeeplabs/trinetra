@@ -1,0 +1,13 @@
+.focusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 14px; padding: 6px 8px 6px 12px;
+  background: rgba(238, 194, 126, 0.06); border: 1px solid rgba(238, 194, 126, 0.22); border-radius: 12px; font-size: 12px; }
+.focusbar.floating { position: absolute; top: 12px; left: 16px; z-index: 5; max-width: calc(100% - 380px); margin: 0; background: rgba(20, 28, 43, 0.9); backdrop-filter: none; }
+.focusbar-caps { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); }
+.focusbar ul { display: flex; flex-wrap: wrap; gap: 4px; }
+.focusbar li { display: flex; align-items: center; gap: 2px; background: rgba(238, 194, 126, 0.1); border-radius: 999px; padding: 1px 2px 1px 9px; max-width: 280px; }
+.focusbar li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focusbar li button { background: none; border: 0; cursor: pointer; color: var(--text-2); padding: 0 6px; border-radius: 999px; }
+.focusbar li button:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.focusbar-lenses { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.focusbar-lenses button { background: var(--navy-raised); border: 1px solid var(--slate); border-radius: 8px; padding: 2px 9px; cursor: pointer; color: var(--text-2); font-size: 12px; }
+.focusbar-lenses button:hover { color: var(--text); background: var(--navy-hover); }
+.focusbar-lenses .focusbar-clear { background: none; border-color: transparent; }

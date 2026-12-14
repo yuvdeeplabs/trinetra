@@ -271,7 +271,19 @@ pub fn init_if_enabled(data_dir: Option<PathBuf>) {
         if let Some(e) = ENGINE.get() {
             e.cloud_answers.fetch_or(s.cloud_answers, Ordering::Relaxed);
         }
+    } else {
+        init_resources(data_dir.as_deref());
     }
+}
+
+/// Resource monitoring (CPU, memory, GPU) on its own: it never depends on AI observability being
+/// on. Collects no AI data; keeps its per-minute history in the same store.
+pub fn init_resources(data_dir: Option<&std::path::Path>) {
+    let db_path = data_dir.as_ref().map(|d| d.join("ai.sqlite"));
+    if let Some(p) = &db_path {
+        let _ = DB_PATH.set(p.clone());
+    }
+    hw::start(db_path);
 }
 
 pub fn init(data_dir: Option<PathBuf>) {

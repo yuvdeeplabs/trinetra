@@ -12,3 +12,4 @@
 .ev-unknown { opacity: 0.75; }
 .ai-unknown { color: var(--text-2); }
 .ai-actions { display: flex; gap: 8px; }
+.ai-row-on td { background: rgba(238, 194, 126, 0.1); }

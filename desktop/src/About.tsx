@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import photo from "./assets/kulshan.jpg";
 import { os } from "./platform";
+import { invoke } from "@tauri-apps/api/core";
 
 export default function About({ onWelcome }: { onWelcome: () => void }) {
     const [version, setVersion] = useState<string | null>(null);
@@ -105,6 +106,38 @@ export default function About({ onWelcome }: { onWelcome: () => void }) {
                     </li>
                 </ul>
             </section>
+            <Lifecycle />
         </>
+    );
+}
+
+/** Starts, graceful exits and unclean previous exits (experimental builds keep this log). */
+function Lifecycle() {
+    const [lines, setLines] = useState<string[] | null>(null);
+    useEffect(() => {
+        invoke<string[]>("app_lifecycle").then(setLines).catch(() => setLines(null));
+    }, []);
+    if (!lines || lines.length === 0) return null;
+    const unclean = lines.filter((l) => l.includes("UNCLEAN")).length;
+    return (
+        <section className="about-section" aria-labelledby="lifecycle-title">
+            <h2 id="lifecycle-title" className="list-title">
+                Lifecycle diagnostics
+            </h2>
+            <p className="subtle">
+                Each start and exit of Trinetra on this computer, kept in its data folder (never sent anywhere).
+                {unclean ? ` ${unclean} run(s) ended without a graceful exit.` : " Every recorded run ended gracefully."}
+            </p>
+            <pre className="mono lifecycle-log">
+                {lines
+                    .slice(-30)
+                    .map((l) => {
+                        const [t, ...rest] = l.split(" ");
+                        const n = Number(t);
+                        return `${Number.isFinite(n) ? new Date(n * 1000).toLocaleString() : t}  ${rest.join(" ").replace(/\b(1[6-9]\d{8})\b/g, (x) => new Date(Number(x) * 1000).toLocaleString())}`;
+                    })
+                    .join("\n")}
+            </pre>
+        </section>
     );
 }

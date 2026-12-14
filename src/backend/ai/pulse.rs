@@ -55,7 +55,9 @@ pub fn clip(mut steps: Vec<Step>, from_ms: i64, to_ms: i64) -> Vec<Step> {
 /// # Errors
 /// Only when AI observability is not running; missing sources become notes in `unavailable`.
 pub fn pulse(from_ms: i64, to_ms: i64) -> Result<Pulse, String> {
-    let snap = super::snapshot().ok_or("AI observability is not running")?;
+    hw::watching();
+    // AI observability may be off: resources still show, agent data is then unavailable
+    let Some(snap) = super::snapshot() else { return Ok(resources_only(from_ms, to_ms.max(from_ms + 1_000))) };
     let to_ms = to_ms.max(from_ms + 1_000);
     let from_ms = from_ms.max(to_ms - MAX_RANGE_MS);
     let mut unavailable = vec![];
@@ -80,17 +82,53 @@ pub fn pulse(from_ms: i64, to_ms: i64) -> Result<Pulse, String> {
     let tasks = tasks.into_iter().filter(|t| t.start_unix_ms <= to_ms && t.end_unix_ms.is_none_or(|e| e >= from_ms)).collect();
     let hw = hw::snapshot();
     let (gpu, gpu_basis) = graph::gpu_points(from_ms, to_ms, &hw);
-    let sys: Vec<SysPoint> = hw::sys_between(from_ms * 1_000_000, to_ms * 1_000_000)
+    let (sys, sys_basis) = sys_points(from_ms, to_ms);
+    unavailable.push("security events: not collected yet".to_owned());
+    Ok(Pulse { from_ms, to_ms, steps, tasks, gpu, gpu_basis, devices: hw.devices.iter().map(|d| d.name.clone()).collect(), sys, sys_basis, unavailable })
+}
+
+/// CPU and memory over a range: recent samples from memory, stored per-minute rows before them.
+fn sys_points(from_ms: i64, to_ms: i64) -> (Vec<SysPoint>, String) {
+    let ring = hw::sys_between(from_ms * 1_000_000, to_ms * 1_000_000);
+    let first_ring = ring.first().map_or(i64::MAX, |x| x.ts_ns / 1_000_000);
+    let mut out: Vec<hw::SysSample> = vec![];
+    if first_ring > from_ms + 60_000
+        && let Some(db) = super::db_path()
+    {
+        out.extend(hw::sys_minutes(&db, from_ms / 60_000 - 1, first_ring.min(to_ms) / 60_000).into_iter().map(|(_, x)| x).filter(|x| x.ts_ns / 1_000_000 < first_ring));
+    }
+    let minutes = !out.is_empty();
+    let recent = !ring.is_empty();
+    out.extend(ring);
+    let pts = out
         .into_iter()
         .map(|x| SysPoint { t_ms: x.ts_ns / 1_000_000, cpu_pct: x.cpu_pct, mem_used_mb: x.mem_used_mb, mem_total_mb: x.mem_total_mb, ai_cpu_pct: x.ai_cpu_pct, ai_rss_mb: x.ai_rss_mb })
         .collect();
-    let sys_basis = if sys.is_empty() {
-        "unknown: not sampled in this range (CPU and memory are sampled with the GPU, only while AI activity is seen, and kept in memory for about 30 minutes)".to_owned()
-    } else {
-        format!("observed every {} s while AI activity is seen; AI share = the AI processes' own counters", hw::PERIOD.as_secs())
+    let basis = match (recent, minutes) {
+        (true, false) => format!("observed every {}–{} s (adaptive); AI share = the AI processes' own counters", hw::PERIOD.as_secs(), hw::BACKGROUND_PERIOD.as_secs()),
+        (_, true) => "observed: per-minute averages, recent minutes every few seconds; AI share = the AI processes' own counters".into(),
+        (false, false) => "unknown: no samples cover this range (Trinetra was not running then, or the history was pruned)".into(),
     };
-    unavailable.push("security events: not collected yet".to_owned());
-    Ok(Pulse { from_ms, to_ms, steps, tasks, gpu, gpu_basis, devices: hw.devices.iter().map(|d| d.name.clone()).collect(), sys, sys_basis, unavailable })
+    (pts, basis)
+}
+
+/// Resources only (AI observability is off).
+fn resources_only(from_ms: i64, to_ms: i64) -> Pulse {
+    let hw = hw::snapshot();
+    let (gpu, gpu_basis) = graph::gpu_points(from_ms, to_ms, &hw);
+    let (sys, sys_basis) = sys_points(from_ms, to_ms);
+    Pulse {
+        from_ms,
+        to_ms,
+        steps: vec![],
+        tasks: vec![],
+        gpu,
+        gpu_basis,
+        devices: hw.devices.iter().map(|d| d.name.clone()).collect(),
+        sys,
+        sys_basis,
+        unavailable: vec!["agent telemetry and AI answers: AI observability is turned off".into(), "security events: not collected yet".into()],
+    }
 }
 
 #[cfg(test)]

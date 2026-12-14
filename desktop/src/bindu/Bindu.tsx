@@ -14,7 +14,8 @@ import { fetchMetroGraph, type MetroEdge, type MetroGraph, type NodeKind } from 
 import { budgetWatch, canvasDpr, paced, useLighterDrawing, useMotion } from "../cosmos/perf";
 import { Sigil, fetchFingerprints, sigilBins } from "../cosmos/sigils";
 import { hashStr, mulberry } from "../cosmos/flame";
-import { aiStatus } from "../ai/aiApi";
+import { aiGraph, aiStatus, type Graph } from "../ai/aiApi";
+import { useFocus } from "../focus";
 import BinduAI from "./BinduAI";
 
 const PER_RING = 6;
@@ -380,13 +381,42 @@ export default function Bindu(props: { appName: (id: string) => string; icons: R
     setMode(m);
   };
   const switcher = built ? <ModeSwitch mode={mode} onChange={change} /> : null;
-  return built && mode === "ai" ? <BinduAI appName={props.appName} switcher={switcher} /> : <BinduNetwork {...props} switcher={switcher} />;
+  return built && mode === "ai" ? <BinduAI appName={props.appName} switcher={switcher} /> : <BinduNetwork {...props} switcher={switcher} ai={built} onAiMode={() => change("ai")} />;
 }
 
-function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => string; icons: Record<string, string>; switcher: React.ReactNode }) {
+/** What the AI graph says about one app: its AI services and the agents running as it. */
+interface AiOfApp {
+  services: { label: string; evidence: string }[];
+  agents: { label: string; evidence: string; calls: number | null }[];
+}
+
+/** Per app id, the AI relations the AI graph holds (only apps with evidence of AI use). Pure. */
+export function aiByApp(g: Graph | null | undefined): Map<string, AiOfApp> {
+  const out = new Map<string, AiOfApp>();
+  if (!g) return out;
+  const label = new Map(g.nodes.map((n) => [n.id, n]));
+  const of = (app: string) => out.get(app) ?? (out.set(app, { services: [], agents: [] }), out.get(app)!);
+  for (const e of g.edges) {
+    if (e.relation === "reaches" && e.from.startsWith("app:")) of(e.from.slice(4)).services.push({ label: label.get(e.to)?.label ?? e.to, evidence: e.evidence });
+    if (e.relation === "runs_as" && e.to.startsWith("app:")) of(e.to.slice(4)).agents.push({ label: label.get(e.from)?.label ?? e.from, evidence: e.evidence, calls: label.get(e.from)?.metrics.calls ?? null });
+  }
+  return out;
+}
+
+function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id: string) => string; icons: Record<string, string>; switcher: React.ReactNode; ai?: boolean; onAiMode?: () => void }) {
   const nav = useNav();
+  const shared = useFocus();
   const [windowSecs, setWindowSecs] = useState(300);
-  const [focusId, setFocusId] = useState<string | null>(null);
+  // the app in the shared focus starts focused here too
+  const [focusId, setFocusIdRaw] = useState<string | null>(() => (shared.focus.app ? `app:${shared.focus.app}` : null));
+  const setFocusId = (f: string | null | ((x: string | null) => string | null)) => {
+    const next = typeof f === "function" ? f(focusId) : f;
+    setFocusIdRaw(next);
+    if (next?.startsWith("app:")) shared.set({ app: next.slice(4) });
+  };
+  // AI where it belongs: apps the AI graph links to AI services or agents get a mark; nothing else
+  const aiGraphNow = useLivePoll(() => (ai ? aiGraph(Math.max(windowSecs, 900)) : Promise.resolve(null)), [ai, windowSecs], 10_000).value;
+  const aiApps = useMemo(() => aiByApp(aiGraphNow), [aiGraphNow]);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [table, setTable] = useState(false);
   const [full, setFull] = useState(false);
@@ -608,7 +638,7 @@ function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => s
                     className={`bindu-node ${n.kind} ${outward}${dim ? " dim" : ""}${focusId === n.id ? " focused" : ""}`}
                     style={{ left: p.x, top: p.y, ["--r" as string]: `${r}px` }}
                     aria-pressed={focusId === n.id}
-                    aria-label={`${word} ${n.label}: ${formatBytes(bytesOf(n))} in the last ${win.label}, ${formatBytes(n.bytesIn)} down, ${formatBytes(n.bytesOut)} up`}
+                    aria-label={`${word} ${n.label}: ${formatBytes(bytesOf(n))} in the last ${win.label}, ${formatBytes(n.bytesIn)} down, ${formatBytes(n.bytesOut)} up${n.kind === "app" && aiApps.has(n.key) ? ", uses AI" : ""}`}
                     onMouseEnter={() => setHoverId(n.id)}
                     onMouseLeave={() => setHoverId(null)}
                     onFocus={() => setHoverId(n.id)}
@@ -618,6 +648,7 @@ function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => s
                     onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), focusId === n.id ? open_(n) : setFocusId(n.id))}
                   >
                     <span className="bindu-orb" aria-hidden="true">
+                      {n.kind === "app" && aiApps.has(n.key) && <i className="bindu-ai-mark" title="Uses AI" />}
                       {n.kind === "app" && !n.id.startsWith("more:") ? (
                         <>
                           <Sigil name={n.key} bins={sigilBins(n.key, byPrint.get(n.key))} size={34} level={Math.min(1, 0.3 + Math.log10(n.rate + 1) / 8)} />
@@ -685,6 +716,29 @@ function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => s
                 </li>
               ))}
             </ul>
+            {focusNode.kind === "app" && aiApps.has(focusNode.key) && (
+              <div className="bindu-ai-of">
+                <p className="caps">✦ AI</p>
+                <ul>
+                  {aiApps.get(focusNode.key)!.agents.map((a) => (
+                    <li key={a.label}>
+                      runs {a.label}
+                      {a.calls ? ` · ${a.calls} model calls` : ""} <span className="subtle">({a.evidence})</span>
+                    </li>
+                  ))}
+                  {aiApps.get(focusNode.key)!.services.map((x) => (
+                    <li key={x.label}>
+                      reaches {x.label} <span className="subtle">({x.evidence})</span>
+                    </li>
+                  ))}
+                </ul>
+                {onAiMode && (
+                  <button type="button" className="link" onClick={onAiMode}>
+                    Show its AI relationships
+                  </button>
+                )}
+              </div>
+            )}
             <div className="bindu-actions">
               <button type="button" className="link" onClick={() => open_(focusNode)}>
                 Open details
@@ -701,6 +755,12 @@ function BinduNetwork({ appName, icons, switcher }: { appName: (id: string) => s
         )}
 
         <dl className="bindu-legend">
+          {ai && aiApps.size > 0 && (
+            <>
+              <dt>✦</dt>
+              <dd>Uses AI: linked to an AI service or agent by observed traffic or agent telemetry.</dd>
+            </>
+          )}
           <dt>Centre</dt>
           <dd>This computer. The eye opens with activity.</dd>
           <dt>Orbits</dt>

@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 import type { Target } from "./ui/target";
 
 export type Section =
+  | "traces" // Waterfall: agent execution traces (AI builds)
   | "pulse" // Pulse: everything on one clock (AI builds; their home screen)
   | "metro" // Network Metro, the home screen of network-only builds
   | "bindu" // the observatory

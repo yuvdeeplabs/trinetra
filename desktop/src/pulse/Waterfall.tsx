@@ -129,10 +129,18 @@ export default function Waterfall({ steps, title, x, W, labelW, selected, onPick
                 <svg width={W} height={18} className="wf-bar">
                   {vis && <rect x={Math.max(-2, a)} y={4} width={Math.max(2, Math.min(W + 2, b) - Math.max(-2, a))} height={10} rx={2} />}
                   {vis ? (
-                    <text x={Math.min(W - 4, Math.max(a, 0) + Math.max(2, b - Math.max(a, 0)) + 6)} y={13} textAnchor={b + 80 > W ? "end" : "start"}>
-                      {formatDuration(r.s.end_ms - r.s.start_ms)}
-                      {r.s.tokens_in !== null ? ` · ${(r.s.tokens_in + (r.s.tokens_out ?? 0)).toLocaleString()} tok` : ""}
-                    </text>
+                    (() => {
+                      // after the bar when it fits, else before it, else at the right edge (outlined)
+                      const text = `${formatDuration(r.s.end_ms - r.s.start_ms)}${r.s.tokens_in !== null ? ` · ${(r.s.tokens_in + (r.s.tokens_out ?? 0)).toLocaleString()} tok` : ""}`;
+                      const len = text.length * 6.4;
+                      const end = Math.max(a, 0) + Math.max(2, b - Math.max(a, 0));
+                      const [tx, anchor]: [number, "start" | "end"] = end + 6 + len <= W ? [end + 6, "start"] : a - 6 - len >= 0 ? [a - 6, "end"] : [W - 4, "end"];
+                      return (
+                        <text x={tx} y={13} textAnchor={anchor}>
+                          {text}
+                        </text>
+                      );
+                    })()
                   ) : (
                     <text x={a > W ? W - 4 : 4} y={13} textAnchor={a > W ? "end" : "start"} className="off">
                       {a > W ? "later →" : "← earlier"}

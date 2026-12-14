@@ -227,7 +227,7 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
     const end = t.end_unix_ms ?? Date.now();
     const pad = Math.max(2_000, (end - t.start_unix_ms) * 0.06);
     setDraft(null);
-    set({ task: t.id, step: undefined, app: t.program ?? undefined, range: { from: t.start_unix_ms - pad, to: Math.min(Date.now(), end + pad) } });
+    set({ task: t.id, taskName: t.name ?? undefined, step: undefined, app: t.program ?? undefined, range: { from: t.start_unix_ms - pad, to: Math.min(Date.now(), end + pad) } });
   };
 
   // ---------- lens changes keep the focus ----------
@@ -278,6 +278,9 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
           </button>
           <button onClick={toRiver} title="Network traffic of the focus over this range (River)">
             Traffic
+          </button>
+          <button onClick={() => nav.push({ section: "traces" })} title="Agent execution, step by step">
+            Waterfall
           </button>
           <button onClick={toAi}>AI details</button>
         </div>
@@ -607,7 +610,7 @@ function FocusChips({ appName, tasks, selected }: { appName: (id: string) => str
   );
 }
 
-function StepDetail({ s, task, onZoom, onRelations, onTraffic }: { s: Step; task: Task | undefined; onZoom: () => void; onRelations: () => void; onTraffic: () => void }) {
+export function StepDetail({ s, task, onZoom, onRelations, onTraffic }: { s: Step; task: Task | undefined; onZoom: () => void; onRelations: () => void; onTraffic: () => void }) {
   const how = s.evidence === "inferred" ? "inferred from packet timing on this computer" : s.evidence === "reported" ? "reported by the agent’s own telemetry" : s.evidence;
   return (
     <div className="pulse-detail">

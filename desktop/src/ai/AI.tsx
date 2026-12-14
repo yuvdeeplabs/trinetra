@@ -1,6 +1,9 @@
 // AI observability (experimental): which apps use AI, where inference runs, answers, agent tasks,
 // tokens, costs, outcomes and hardware, each value with its evidence. Off until the user turns it on.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useFocus } from "../focus";
+import { useNav } from "../nav";
+import type { Task } from "./aiApi";
 import { formatBytes } from "../api";
 import { useLivePoll } from "../glance/live";
 import "./ai.css";
@@ -131,6 +134,19 @@ function Settings({ status, onChange }: { status: AiStatus; onChange: (s: AiStat
 }
 
 function Report({ o, onRefresh }: { o: Overview; onRefresh: () => void }) {
+  const { focus, set } = useFocus();
+  const nav = useNav();
+  // a task chosen elsewhere is highlighted and brought into view
+  useEffect(() => {
+    if (focus.task) document.getElementById(`ai-task-${focus.task}`)?.scrollIntoView({ block: "center" });
+  }, [focus.task]);
+  const openTask = (t: Task, where: "pulse" | "traces" | "bindu") => {
+    const end = t.end_unix_ms ?? Date.now();
+    const pad = Math.max(2_000, (end - t.start_unix_ms) * 0.06);
+    set({ task: t.id, taskName: t.name ?? undefined, app: t.program ?? undefined, step: undefined, range: { from: t.start_unix_ms - pad, to: Math.min(Date.now(), end + pad) } });
+    if (where === "bindu") sessionStorage.setItem("trinetra.bindu.mode", "ai");
+    nav.push({ section: where });
+  };
   const hw = o.hardware;
   const ag = o.agents;
   return (
@@ -306,9 +322,20 @@ function Report({ o, onRefresh }: { o: Overview; onRefresh: () => void }) {
                 </thead>
                 <tbody>
                   {ag.tasks.map((t) => (
-                    <tr key={t.id}>
+                    <tr key={t.id} id={`ai-task-${t.id}`} className={focus.task === t.id ? "ai-row-on" : undefined}>
                       <td>
                         {t.name ?? t.id}
+                        <div className="ai-actions">
+                          <button type="button" className="link" onClick={() => openTask(t, "pulse")}>
+                            Pulse
+                          </button>
+                          <button type="button" className="link" onClick={() => openTask(t, "traces")}>
+                            Waterfall
+                          </button>
+                          <button type="button" className="link" onClick={() => openTask(t, "bindu")}>
+                            Replay
+                          </button>
+                        </div>
                         <div className="subtle">
                           {t.agent ?? "agent"} · {time(t.start_unix_ms)}
                           {t.exit_code !== null && ` · exit ${t.exit_code}`}

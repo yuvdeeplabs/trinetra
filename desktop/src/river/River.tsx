@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { fetchNow, formatBytes, networkLabel, serviceLabel, type NowSnapshot } from "../api";
 import { displayName } from "../apps";
 import { useNav, type TrafficFilter } from "../nav";
+import { useFocus } from "../focus";
 import { CopyValue } from "../ui/CopyValue";
 import { ContextTarget } from "../ui/ContextMenu";
 import { useLivePoll, useReducedMotion, useVisible } from "../glance/live";
@@ -428,6 +429,16 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
   const [selection, setSelection] = useState<Selection | null>(startRange);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dragging, setDragging] = useState<Selection | null>(null);
+  // the chosen interval and app become the shared focus (Pulse, Bindu and the others open on them)
+  const shared = useFocus();
+  useEffect(() => {
+    if (selection) shared.set({ range: { from: selection.from * 1000, to: selection.to * 1000 }, ...(selection.app ? { app: selection.app } : {}) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection?.from, selection?.to, selection?.app]);
+  useEffect(() => {
+    if (filter.app) shared.set({ app: filter.app });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter.app]);
 
   const history = windowSecs > RING_SECS;
   const fetchEnd = follow ? 0 : viewEnd; // follow mode recomputes "now" per poll

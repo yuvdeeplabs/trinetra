@@ -766,45 +766,51 @@ pub fn answer_step(k: usize, a: &AnswerRecord) -> Option<Step> {
     }
 }
 
-/// GPU readings across a task: 2-second samples from memory, else per-minute averages from storage.
+/// GPU readings over a range: the in-memory samples where they reach, per-minute averages from
+/// storage before that.
 pub(crate) fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoint>, String) {
     let node_of = |name: &str| hw.devices.iter().position(|d| d.name == name).map(|k| format!("gpu:{k}"));
     let ring = hw::samples_between((t0_ms - 5_000) * 1_000_000, (t1_ms + 5_000) * 1_000_000);
-    if !ring.is_empty() {
-        let pts = ring
-            .iter()
-            .map(|g| GpuPoint {
-                t_ms: g.ts_ns / 1_000_000,
-                node: Some(format!("gpu:{}", g.device)),
-                name: hw.devices.get(g.device).map_or_else(|| "GPU".into(), |d| d.name.clone()),
-                util_pct: g.util_pct,
-                power_w: g.power_w,
-                mem_used_mb: g.mem_used_mb,
-            })
-            .collect();
-        return (pts, format!("observed every {} s, whole device (includes any other GPU work)", hw::PERIOD.as_secs()));
+    let first_ring = ring.first().map_or(i64::MAX, |g| g.ts_ns / 1_000_000);
+    let mut pts: Vec<GpuPoint> = vec![];
+    let mut minutes = false;
+    if first_ring > t0_ms + 60_000
+        && let Some(db) = super::db_path()
+    {
+        let rows = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
+            let mut st = c.prepare("select minute, name, util_avg, power_avg_w, mem_max_mb from hw_minute where minute >= ?1 and minute <= ?2 order by minute limit 6000")?;
+            let v = st
+                .query_map(rusqlite::params![t0_ms / 60_000 - 1, (first_ring.min(t1_ms)) / 60_000], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?, r.get::<_, Option<f64>>(4)?))
+                })?
+                .flatten()
+                .collect::<Vec<_>>();
+            Ok(v)
+        });
+        for (m, name, u, p, mem) in rows.unwrap_or_default() {
+            let t = m * 60_000 + 30_000;
+            if t < first_ring {
+                minutes = true;
+                pts.push(GpuPoint { t_ms: t, node: node_of(&name), name, util_pct: u, power_w: p, mem_used_mb: mem });
+            }
+        }
     }
-    let Some(db) = super::db_path() else { return (vec![], "unknown: no data directory".into()) };
-    let rows = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
-        let mut st = c.prepare("select minute, name, util_avg, power_avg_w, mem_max_mb from hw_minute where minute >= ?1 and minute <= ?2 order by minute limit 2000")?;
-        let v = st
-            .query_map(rusqlite::params![t0_ms / 60_000 - 1, t1_ms / 60_000 + 1], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?, r.get::<_, Option<f64>>(4)?))
-            })?
-            .flatten()
-            .collect::<Vec<_>>();
-        Ok(v)
-    });
-    match rows {
-        Ok(v) if !v.is_empty() => (
-            v.into_iter()
-                .map(|(m, name, u, p, mem)| GpuPoint { t_ms: m * 60_000 + 30_000, node: node_of(&name), name, util_pct: u, power_w: p, mem_used_mb: mem })
-                .collect(),
-            "observed per-minute averages, whole device (the 2-second samples are no longer in memory)".into(),
-        ),
-        Ok(_) => (vec![], "unknown: no GPU readings were taken during this task (no AI activity was seen then, or no GPU collector)".into()),
-        Err(e) => (vec![], format!("unknown: {e}")),
-    }
+    let recent = !ring.is_empty();
+    pts.extend(ring.iter().map(|g| GpuPoint {
+        t_ms: g.ts_ns / 1_000_000,
+        node: Some(format!("gpu:{}", g.device)),
+        name: hw.devices.get(g.device).map_or_else(|| "GPU".into(), |d| d.name.clone()),
+        util_pct: g.util_pct,
+        power_w: g.power_w,
+        mem_used_mb: g.mem_used_mb,
+    }));
+    let basis = match (recent, minutes) {
+        (true, false) => format!("observed every {}–{} s (adaptive), whole device (includes any other GPU work)", hw::PERIOD.as_secs(), hw::BACKGROUND_PERIOD.as_secs()),
+        (true, true) => "observed: per-minute averages, then samples every few seconds for the most recent part; whole device".into(),
+        (false, true) => "observed per-minute averages, whole device (the recent samples are no longer in memory)".into(),
+        (false, false) => "unknown: no GPU readings cover this range (no GPU collector, or Trinetra was not running)".into(),
+    };
+    (pts, basis)
 }
 
 /// Network answers of `app` stored between two times (ms). Timing only: whether native telemetry
