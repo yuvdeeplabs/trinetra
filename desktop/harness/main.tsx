@@ -1,5 +1,5 @@
 // UI fixtures: Trinetra views in a plain browser with a mocked Tauri bridge, for fast iteration
-// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse
+// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse|explore
 // (&load=quiet|busy, &bg=game, &ovl=line|stack|graph). Data: live.json from live.rs `capture_live`
 // (TRINETRA_CAPTURE=<file>), agents.json from report.rs `capture_agents` (on a COPY of a database),
 // pulse.json an agent capture; the moving history around the live capture is SYNTHETIC (layout only).
@@ -127,6 +127,9 @@ const root = createRoot(document.getElementById("root")!);
 if (view === "now") {
   const { default: Now } = await import("../src/live/Now");
   root.render(<Shell><Now appName={(id) => id} /></Shell>);
+} else if (view === "explore") {
+  const { default: Explore } = await import("../src/explore/Explore");
+  root.render(<Shell><Explore /></Shell>);
 } else if (view === "ai") {
   const { default: AI } = await import("../src/ai/AI");
   root.render(<Shell><AI /></Shell>);
