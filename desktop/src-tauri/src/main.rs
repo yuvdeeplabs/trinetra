@@ -387,6 +387,9 @@ fn main() {
             glance::glance_quit,
             glance::glance_dismiss,
             glance::glance_fit,
+            glance::live_set_overlay,
+            glance::live_overlay_corner,
+            glance::live_fit,
             // --- end Platform ---
             cmd_acct::acct_report,
             cmd_acct::acct_settings,
@@ -404,6 +407,7 @@ fn main() {
             cmd_ai::ai_pulse,
             cmd_ai::app_lifecycle,
             cmd_ai::live_snapshot,
+            cmd_ai::pulse_overview,
             cmd_ai::net_health_config,
             // --- end AI observability ---
         ])

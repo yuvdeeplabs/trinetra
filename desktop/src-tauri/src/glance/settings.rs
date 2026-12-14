@@ -32,6 +32,10 @@ pub struct Settings {
     pub close_notice_shown: bool,
     pub widget: WindowPrefs,
     pub hud: WindowPrefs,
+    /// Gaming overlay (AI builds): click-through, so placed by corner rather than dragged
+    pub overlay: WindowPrefs,
+    /// "top-left", "top-right", "bottom-left" or "bottom-right" of the primary display
+    pub overlay_corner: String,
 }
 
 impl Default for Settings {
@@ -41,6 +45,8 @@ impl Default for Settings {
             close_notice_shown: false,
             widget: WindowPrefs::default(),
             hud: WindowPrefs::default(),
+            overlay: WindowPrefs::default(),
+            overlay_corner: "top-left".to_string(),
         }
     }
 }

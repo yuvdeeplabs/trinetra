@@ -20,6 +20,8 @@ import Atlas from "./atlas/Atlas";
 import Lab from "./lab/Lab";
 import AI from "./ai/AI";
 import Pulse from "./pulse/Pulse";
+import Now from "./live/Now";
+import { loadPrefs } from "./live/prefs";
 import Traces from "./pulse/Traces";
 import FocusBar from "./ui/FocusBar";
 import { FocusContext, loadFocus, saveFocus, type Focus, type FocusApi } from "./focus";
@@ -42,15 +44,16 @@ const SECTIONS: { id: Section; label: string; glyph: string }[] = [
 const ABOUT = { id: "about" as const, label: "About", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5" };
 const AI_SECTION: { id: Section; label: string; glyph: string } = { id: "ai", label: "AI", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" };
 const PULSE_SECTION: { id: Section; label: string; glyph: string } = { id: "pulse", label: "Pulse", glyph: "M2 12h4l2-5 4 10 3-7 2 2h5" };
+const NOW_SECTION: { id: Section; label: string; glyph: string } = { id: "now", label: "Now", glyph: "M4 13a8 8 0 0 1 16 0M12 13l4-4M3 17h18" };
 const TRACES_SECTION: { id: Section; label: string; glyph: string } = { id: "traces", label: "Waterfall", glyph: "M4 5h9M7 9h10M10 13h6M8 17h12M4 5v14" };
-const NAV = [PULSE_SECTION, TRACES_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
+const NAV = [NOW_SECTION, PULSE_SECTION, TRACES_SECTION, ...SECTIONS, AI_SECTION, ABOUT];
 
 /** The sidebar in groups: watch (the computer now), investigate (dig into one thing), inventory
  * (what exists) and records (what happened). Pulse and AI only in builds with AI observability. */
 function navGroups(ai: boolean): { label: string; items: (typeof NAV)[number][] }[] {
   const by = (id: Section) => NAV.find((s) => s.id === id)!;
   return [
-    { label: "Watch", items: [...(ai ? [by("pulse")] : []), by("metro"), by("bindu")] },
+    { label: "Watch", items: [...(ai ? [by("now"), by("pulse")] : []), by("metro"), by("bindu")] },
     { label: "Investigate", items: [...(ai ? [by("traces")] : []), by("river"), by("atlas"), by("lab")] },
     { label: "Inventory", items: [by("apps"), by("services"), by("networks"), ...(ai ? [by("ai")] : [])] },
     { label: "Records", items: [by("history")] },
@@ -94,6 +97,9 @@ function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string
   );
 }
 
+/** The landing screen the user chose (AI builds). */
+const landing = (): Section => loadPrefs().landing;
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<NowSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -105,8 +111,8 @@ export default function App() {
     aiStatus()
       .then((s) => {
         setAiBuilt(s.built);
-        // AI builds open on Pulse (unless the user has already moved)
-        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "pulse" }] : st));
+        // AI builds open on the user's chosen landing screen, Now by default (unless they already moved)
+        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: landing() }] : st));
       })
       .catch(() => setAiBuilt(false));
   }, []);
@@ -249,7 +255,7 @@ export default function App() {
         onDone={() => {
           localStorage.setItem("trinetra.onboarded", "1");
           setOnboarded(true);
-          setStack([{ section: aiBuilt ? "pulse" : "metro" }]);
+          setStack([{ section: aiBuilt ? landing() : "metro" }]);
         }}
       />
     );
@@ -301,6 +307,8 @@ export default function App() {
     page = <History appName={appName} />;
   } else if (top.section === "ai") {
     page = <AI />;
+  } else if (top.section === "now" && aiBuilt) {
+    page = <Now appName={appName} />;
   } else if (top.section === "pulse" && aiBuilt) {
     page = <Pulse appName={appName} />;
   } else if (top.section === "traces" && aiBuilt) {
@@ -378,7 +386,7 @@ export default function App() {
                 {label(stack[stack.length - 2])}
               </button>
             )}
-            {onboarded && snapshot && top.section !== "pulse" && <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} />}
+            {onboarded && snapshot && top.section !== "pulse" && top.section !== "now" && <FocusBar here={top.section} aiBuilt={aiBuilt} appName={appName} />}
             {page}
           </div>
         )}

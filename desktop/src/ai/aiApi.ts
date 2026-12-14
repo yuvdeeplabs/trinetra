@@ -234,6 +234,8 @@ export interface GpuPoint {
   util_pct: number | null;
   power_w: number | null;
   mem_used_mb: number | null;
+  /** °C; per-minute points carry the minute's maximum */
+  temp_c?: number | null;
 }
 export interface Replay {
   task: Task;
@@ -254,7 +256,34 @@ export interface SysPoint {
   mem_total_mb: number | null;
   ai_cpu_pct: number | null;
   ai_rss_mb: number;
+  cpu_temp_c?: number | null;
 }
+/** Network health over a range: per probe and minute (or per probe for the last minute) */
+export interface NetHealthPoint {
+  t_ms: number;
+  probe: string;
+  rtt_ms: number | null;
+  rtt_max_ms: number | null;
+  jitter_ms: number | null;
+  sent: number;
+  lost: number;
+}
+export interface OverviewBin {
+  t_ms: number;
+  cpu_avg: number | null;
+  ai_cpu_avg: number | null;
+  mem_avg_mb: number | null;
+  gpu_max: number | null;
+  temp_max_c: number | null;
+  rtt_avg_ms: number | null;
+  loss_pct: number | null;
+}
+export interface PulseOverview {
+  from_ms: number;
+  bin_ms: number;
+  bins: OverviewBin[];
+}
+export const pulseOverview = (hours: number, bins: number) => invoke<PulseOverview>("pulse_overview", { hours, bins });
 export interface Pulse {
   from_ms: number;
   to_ms: number;
@@ -265,6 +294,7 @@ export interface Pulse {
   devices: string[];
   sys: SysPoint[];
   sys_basis: string;
+  net?: NetHealthPoint[];
   unavailable: string[];
 }
 export const aiPulse = (fromMs: number, toMs: number) => invoke<Pulse>("ai_pulse", { fromMs, toMs });

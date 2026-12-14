@@ -52,6 +52,10 @@ mod imp {
         ai::telemetry::tasks::accept(&db, task_id, accepted, None)
     }
 
+    pub fn overview_strip(hours: i64, bins: usize) -> Result<serde_json::Value, String> {
+        serde_json::to_value(ai::pulse::overview(hours, bins)).map_err(|e| e.to_string())
+    }
+
     pub fn live(since_ms: i64, span_ms: i64) -> Result<serde_json::Value, String> {
         serde_json::to_value(ai::live::snapshot(since_ms, span_ms)).map_err(|e| e.to_string())
     }
@@ -97,6 +101,10 @@ mod imp {
     }
 
     pub fn live(_: i64, _: i64) -> Result<serde_json::Value, String> {
+        Err(NOT_BUILT.into())
+    }
+
+    pub fn overview_strip(_: i64, _: usize) -> Result<serde_json::Value, String> {
         Err(NOT_BUILT.into())
     }
 
@@ -174,4 +182,10 @@ pub fn live_snapshot(since_ms: i64, span_ms: i64) -> Result<serde_json::Value, S
 #[tauri::command(async)]
 pub fn net_health_config(config: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
     imp::health_config(config)
+}
+
+/// Pulse's overview strip: the last `hours` in `bins` bins (per-minute history).
+#[tauri::command(async)]
+pub fn pulse_overview(hours: i64, bins: usize) -> Result<serde_json::Value, String> {
+    imp::overview_strip(hours, bins)
 }

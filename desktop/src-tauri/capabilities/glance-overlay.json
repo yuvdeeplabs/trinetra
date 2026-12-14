@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "glance-overlay",
+  "description": "Gaming overlay: click-through and never focused; IPC and events only",
+  "windows": ["overlay"],
+  "permissions": ["core:event:default"]
+}

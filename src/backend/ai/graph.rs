@@ -602,6 +602,8 @@ pub struct GpuPoint {
     pub util_pct: Option<f64>,
     pub power_w: Option<f64>,
     pub mem_used_mb: Option<f64>,
+    /// Temperature (°C); per minute: the minute's maximum
+    pub temp_c: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -778,20 +780,20 @@ pub(crate) fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoi
         && let Some(db) = super::db_path()
     {
         let rows = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
-            let mut st = c.prepare("select minute, name, util_avg, power_avg_w, mem_max_mb from hw_minute where minute >= ?1 and minute <= ?2 order by minute limit 6000")?;
+            let mut st = c.prepare("select minute, name, util_avg, power_avg_w, mem_max_mb, temp_max_c from hw_minute where minute >= ?1 and minute <= ?2 order by minute limit 6000")?;
             let v = st
                 .query_map(rusqlite::params![t0_ms / 60_000 - 1, (first_ring.min(t1_ms)) / 60_000], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?, r.get::<_, Option<f64>>(4)?))
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?, r.get::<_, Option<f64>>(4)?, r.get::<_, Option<f64>>(5)?))
                 })?
                 .flatten()
                 .collect::<Vec<_>>();
             Ok(v)
         });
-        for (m, name, u, p, mem) in rows.unwrap_or_default() {
+        for (m, name, u, p, mem, temp) in rows.unwrap_or_default() {
             let t = m * 60_000 + 30_000;
             if t < first_ring {
                 minutes = true;
-                pts.push(GpuPoint { t_ms: t, node: node_of(&name), name, util_pct: u, power_w: p, mem_used_mb: mem });
+                pts.push(GpuPoint { t_ms: t, node: node_of(&name), name, util_pct: u, power_w: p, mem_used_mb: mem, temp_c: temp });
             }
         }
     }
@@ -803,6 +805,7 @@ pub(crate) fn gpu_points(t0_ms: i64, t1_ms: i64, hw: &hw::Status) -> (Vec<GpuPoi
         util_pct: g.util_pct,
         power_w: g.power_w,
         mem_used_mb: g.mem_used_mb,
+        temp_c: g.temp_c,
     }));
     let basis = match (recent, minutes) {
         (true, false) => format!("observed every {}–{} s (adaptive), whole device (includes any other GPU work)", hw::PERIOD.as_secs(), hw::BACKGROUND_PERIOD.as_secs()),

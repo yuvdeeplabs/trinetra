@@ -154,3 +154,42 @@ i.k-unknown { background: repeating-linear-gradient(135deg, rgba(232, 236, 242, 
 .traces-detail .caps { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-2); }
 .traces-detail h2 { font-size: 16px; font-weight: 500; margin: 2px 0 8px; }
 @media (max-width: 1000px) { .traces-body { grid-template-columns: minmax(0, 1fr); } .traces-list { max-height: 30vh; } }
+
+/* ---------- redesign (December 14): overview strip, adaptive tracks, range inspector ---------- */
+.pulse-view { container-type: inline-size; }
+.pulse-overview { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; background: #0b111c; border: 1px solid var(--divider); border-radius: 12px; padding: 10px 10px 4px 0; cursor: crosshair; user-select: none; touch-action: none; }
+.pulse-overview svg { display: block; overflow: visible; }
+.ov-labels { display: flex; flex-direction: column; padding: 0 10px 0 12px; font-size: 10.5px; color: var(--text-2); line-height: 11px; }
+.ov-view { fill: rgba(238, 194, 126, 0.08); stroke: var(--gold); stroke-width: 1.4; pointer-events: none; }
+.ov-sel { fill: rgba(140, 196, 212, 0.18); stroke: var(--glacier); pointer-events: none; }
+.ov-axis { display: flex; justify-content: space-between; width: calc(100% - 168px); font-size: 10.5px; color: #6f7c91; padding-top: 2px; }
+.loss-mark { fill: #ff8a80; }
+
+.pulse-row.adaptive { padding: 3px 0; }
+.pulse-row.adaptive.busy { padding: 8px 0 6px; }
+.pulse-row.adaptive.quiet .pulse-label span { color: var(--text-2); }
+.track-toggle { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-size: 12.5px; color: var(--text); }
+.track-toggle:hover span { text-decoration: underline; text-decoration-color: rgba(232, 236, 242, 0.3); }
+.pulse-row.adaptive.busy .track-toggle { font-size: 13.5px; font-weight: 600; }
+.quiet-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.midline { stroke: rgba(232, 236, 242, 0.06); stroke-width: 1; }
+.scale-top { position: absolute; left: 4px; top: -1px; font-size: 10px; color: #6f7c91; pointer-events: none; text-shadow: 0 0 3px #070a12; }
+.track-legend { position: absolute; right: 4px; top: -1px; display: flex; gap: 10px; font-size: 10.5px; color: var(--text-2); pointer-events: none; text-shadow: 0 0 3px #070a12; }
+.track-legend i { display: inline-block; width: 8px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.pulse-row.loss-row { border-bottom: 0; padding: 0; margin-top: -2px; }
+.pulse-absent { font-size: 11.5px; color: var(--text-2); padding: 8px 12px 2px; margin: 0; }
+.hatch-key { display: inline-block; width: 14px; height: 8px; vertical-align: -1px; margin: 0 3px 0 6px; background: repeating-linear-gradient(45deg, rgba(232, 236, 242, 0.16) 0 1px, transparent 1px 4px); border-radius: 2px; }
+
+.pulse-body { grid-template-columns: minmax(0, 1fr) 290px; }
+.range-summary h2 { font-size: 15px; font-weight: 600; }
+.range-summary h2 small { font-size: 12px; color: var(--text-2); font-weight: 400; }
+.range-summary dl { grid-template-columns: max-content 1fr; }
+.range-summary dt { color: var(--text-2); }
+.range-summary dt.ai { color: var(--gold); }
+.range-top li { display: flex; justify-content: space-between; gap: 8px; }
+.pulse-howto { margin-top: 12px; border-top: 1px solid var(--divider); padding-top: 8px; }
+.pulse-howto summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
+@container (max-width: 1100px) {
+  .pulse-body { grid-template-columns: minmax(0, 1fr); }
+  .pulse-side { position: static; min-height: 0; }
+}

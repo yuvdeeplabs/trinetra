@@ -35,13 +35,21 @@ const MARGIN: i32 = 8;
 /// Flyout and widget start at this height and are then fitted to their content
 /// ([`glance_fit`]); the HUD is a fixed compact strip.
 const FLYOUT_SIZE: (f64, f64) = (300.0, 360.0);
+#[cfg(not(feature = "ai"))]
 const WIDGET_SIZE: (f64, f64) = (300.0, 220.0);
 const HUD_SIZE: (f64, f64) = (208.0, 44.0);
+/// Gaming overlay and compact live widget (AI builds): sized to their content ([`live_fit`])
+const OVERLAY_SIZE: (f64, f64) = (180.0, 80.0);
+#[cfg(feature = "ai")]
+const LIVE_WIDGET_SIZE: (f64, f64) = (232.0, 200.0);
+/// Bounds for content-fitted live windows (logical pixels)
+const LIVE_FIT: ((f64, f64), (f64, f64)) = ((96.0, 40.0), (640.0, 900.0));
+const CORNERS: &[&str] = &["top-left", "top-right", "bottom-left", "bottom-right"];
 /// Bounds for content-fitted heights (logical pixels).
 const FIT_HEIGHT: (f64, f64) = (120.0, 640.0);
 /// Sections the main window understands (see `Section` in `nav.ts`).
 const SECTIONS: &[&str] = &[
-    "metro", "river", "atlas", "lab", "apps", "services", "networks", "history", "about",
+    "metro", "river", "atlas", "lab", "apps", "services", "networks", "history", "about", "now", "pulse",
 ];
 /// Closes the flyout on Escape; injected by Tauri, so the CSP is unaffected.
 const ESCAPE_SCRIPT: &str = "window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.__TAURI_INTERNALS__.invoke('glance_dismiss');}});";
@@ -59,6 +67,7 @@ struct MenuHandles {
     pause: MenuItem<Wry>,
     hud: CheckMenuItem<Wry>,
     widget: CheckMenuItem<Wry>,
+    overlay: Option<CheckMenuItem<Wry>>,
 }
 
 /// Managed state of the Glance module.
@@ -158,6 +167,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     if loaded.hud.open {
         let _ = set_hud(&handle, true);
+    }
+    if cfg!(feature = "ai") && loaded.overlay.open {
+        let _ = set_floating(&handle, "overlay", true);
     }
 
     let ticker = handle.clone();
@@ -274,10 +286,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let widget = CheckMenuItem::with_id(app, "widget", "Pinned widget", true, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Trinetra", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(
-        app,
-        &[&open, &glance, &sep()?, &metro, &river, &sep()?, &pause, &hud, &widget, &sep()?, &quit],
-    )?;
+    // the gaming overlay reads live resources, which only builds with the `ai` feature collect
+    let overlay = if cfg!(feature = "ai") { Some(CheckMenuItem::with_id(app, "overlay", "Gaming overlay", true, false, None::<&str>)?) } else { None };
+    let (s1, s2, s3) = (sep()?, sep()?, sep()?);
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![&open, &glance, &s1, &metro, &river, &s2, &pause, &hud, &widget];
+    if let Some(o) = &overlay {
+        items.push(o);
+    }
+    items.push(&s3);
+    items.push(&quit);
+    let menu = Menu::with_items(app, &items)?;
 
     let first = Image::new_owned(graph::render_unknown(ICON_SIZE, palette()), ICON_SIZE, ICON_SIZE);
     // macOS: a template image, tinted by the system for light and dark menu bars
@@ -309,8 +327,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let s = lock(&g.settings).clone();
     let _ = hud.set_checked(s.hud.open);
     let _ = widget.set_checked(s.widget.open);
+    if let Some(o) = &overlay {
+        let _ = o.set_checked(s.overlay.open);
+    }
     *lock(&g.tray) = Some(tray);
-    *lock(&g.menu) = Some(MenuHandles { pause, hud, widget });
+    *lock(&g.menu) = Some(MenuHandles { pause, hud, widget, overlay });
     Ok(())
 }
 
@@ -341,6 +362,7 @@ fn on_menu(app: &AppHandle, event: &MenuEvent) {
         }
         "hud" => set_hud(app, !is_open(app, "hud")),
         "widget" => set_widget(app, !is_open(app, "widget")),
+        "overlay" => set_floating(app, "overlay", !is_open(app, "overlay")),
         "quit" => {
             quit(app);
             Ok(())
@@ -552,9 +574,15 @@ fn open_flyout(app: &AppHandle, anchor: Option<tauri::Rect>) -> tauri::Result<()
 /// Widget and HUD: draggable (the page marks a `data-tauri-drag-region`), remembered position.
 fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), String> {
     let g = app.state::<Glance>();
-    let prefs = |s: &mut Settings| if label == "hud" { s.hud.clone() } else { s.widget.clone() };
-    let set_open = move |s: &mut Settings, open: bool| {
-        if label == "hud" { s.hud.open = open } else { s.widget.open = open }
+    let prefs = |s: &mut Settings| match label {
+        "hud" => s.hud.clone(),
+        "overlay" => s.overlay.clone(),
+        _ => s.widget.clone(),
+    };
+    let set_open = move |s: &mut Settings, open: bool| match label {
+        "hud" => s.hud.open = open,
+        "overlay" => s.overlay.open = open,
+        _ => s.widget.open = open,
     };
     let existing = app.get_webview_window(label);
     if !on {
@@ -569,18 +597,41 @@ fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), St
         let _ = w.show();
         return Ok(());
     }
-    let (route, size) = if label == "hud" { ("/hud", HUD_SIZE) } else { ("/flyout?pinned=1", WIDGET_SIZE) };
-    let w = glance_window(app, label, route, size)
-        .focused(false)
-        .visible_on_all_workspaces(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+    // AI builds: the compact live widget; others keep the pinned flyout
+    #[cfg(feature = "ai")]
+    let widget = ("/widget", LIVE_WIDGET_SIZE);
+    #[cfg(not(feature = "ai"))]
+    let widget = ("/flyout?pinned=1", WIDGET_SIZE);
+    let (route, size) = match label {
+        "hud" => ("/hud", HUD_SIZE),
+        "overlay" => ("/overlay", OVERLAY_SIZE),
+        _ => widget,
+    };
+    let live = label == "overlay" || route == "/widget";
+    let mut b = glance_window(app, label, route, size).focused(false).visible_on_all_workspaces(true);
+    if live {
+        // see-through: the page paints its own (user-chosen) opacity; no shadow around a transparent window
+        b = b.transparent(true).shadow(false).background_color(tauri::window::Color(0, 0, 0, 0));
+    }
+    if label == "overlay" {
+        // never takes focus from the game
+        b = b.focusable(false);
+    }
+    let w = b.build().map_err(|e| e.to_string())?;
+    if label == "overlay" {
+        // click-through: the mouse goes to whatever is underneath (a separate window; nothing is
+        // injected into other programs)
+        w.set_ignore_cursor_events(true).map_err(|e| e.to_string())?;
+    }
     let remembered = prefs(&mut lock(&g.settings)).position;
     let width = w.outer_size().map(|s| i32::try_from(s.width).unwrap_or(300)).unwrap_or(300);
     let height = w.outer_size().map(|s| i32::try_from(s.height).unwrap_or(80)).unwrap_or(80);
+    let remembered = if label == "overlay" { None } else { remembered };
     let position = remembered.filter(|&p| place::still_visible(p, width, &monitor_areas(app))).or_else(|| {
         let work = app.primary_monitor().ok().flatten().map(|m| work_area(&m))?;
-        Some(if label == "hud" {
+        Some(if label == "overlay" {
+            overlay_position(app, width, height, work)
+        } else if label == "hud" {
             (work.x + (work.width - width) / 2, work.y + MARGIN)
         } else {
             place::corner(width, height, work, MARGIN, false)
@@ -593,8 +644,10 @@ fn set_floating(app: &AppHandle, label: &'static str, on: bool) -> Result<(), St
     w.on_window_event(move |e| {
         let g = handle.state::<Glance>();
         match e {
-            WindowEvent::Moved(p) => g.update(|s| {
-                if label == "hud" { s.hud.position = Some((p.x, p.y)) } else { s.widget.position = Some((p.x, p.y)) }
+            WindowEvent::Moved(p) => g.update(|s| match label {
+                "hud" => s.hud.position = Some((p.x, p.y)),
+                "widget" => s.widget.position = Some((p.x, p.y)),
+                _ => {}
             }),
             WindowEvent::Destroyed if !g.quitting.load(Ordering::Relaxed) => {
                 g.update(|s| set_open(s, false));
@@ -624,6 +677,26 @@ fn sync_checks(app: &AppHandle) {
     if let Some(m) = menu {
         let _ = m.hud.set_checked(s.hud.open);
         let _ = m.widget.set_checked(s.widget.open);
+        if let Some(o) = &m.overlay {
+            let _ = o.set_checked(s.overlay.open);
+        }
+    }
+}
+
+/// Where the overlay goes: the chosen corner of the primary display's work area.
+fn overlay_position(app: &AppHandle, width: i32, height: i32, work: place::Area) -> (i32, i32) {
+    let corner = lock(&app.state::<Glance>().settings).overlay_corner.clone();
+    let m = MARGIN * 2;
+    let x = if corner.ends_with("right") { work.x + work.width - width - m } else { work.x + m };
+    let y = if corner.starts_with("bottom") { work.y + work.height - height - m } else { work.y + m };
+    (x, y)
+}
+
+fn place_overlay(app: &AppHandle) {
+    if let (Some(w), Some(work)) = (app.get_webview_window("overlay"), app.primary_monitor().ok().flatten().map(|m| work_area(&m))) {
+        let size = w.outer_size().unwrap_or_default();
+        let (x, y) = overlay_position(app, i32::try_from(size.width).unwrap_or(0), i32::try_from(size.height).unwrap_or(0), work);
+        let _ = w.set_position(PhysicalPosition::new(x, y));
     }
 }
 
@@ -796,6 +869,10 @@ pub struct GlanceSettings {
     pub settings_error: Option<String>,
     pub widget: bool,
     pub hud: bool,
+    pub overlay: bool,
+    pub overlay_corner: String,
+    /// This build has the live widget and the gaming overlay
+    pub live_windows: bool,
 }
 
 #[tauri::command(async)] // off the main thread: may lock the monitor or touch files
@@ -813,6 +890,9 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
         settings_error: lock(&g.settings_error).clone(),
         widget: is_open(&app, "widget"),
         hud: is_open(&app, "hud"),
+        overlay: is_open(&app, "overlay"),
+        overlay_corner: s.overlay_corner,
+        live_windows: cfg!(feature = "ai"),
     }
 }
 
@@ -900,4 +980,49 @@ pub fn glance_dismiss(window: WebviewWindow) {
     if window.label() == "flyout" {
         let _ = window.destroy();
     }
+}
+
+/// Shows or hides the gaming overlay (AI builds).
+#[tauri::command]
+pub async fn live_set_overlay(app: AppHandle, visible: bool) -> Result<(), String> {
+    if !cfg!(feature = "ai") {
+        return Err("This build of Trinetra doesn't include live resource monitoring".into());
+    }
+    set_floating(&app, "overlay", visible)
+}
+
+/// Moves the gaming overlay to a corner of the primary display (it is click-through, so it can't be dragged).
+#[tauri::command]
+pub async fn live_overlay_corner(app: AppHandle, corner: String) -> Result<(), String> {
+    if !CORNERS.contains(&corner.as_str()) {
+        return Err(format!("unknown corner \"{corner}\""));
+    }
+    let g = app.state::<Glance>();
+    g.update(|s| s.overlay_corner.clone_from(&corner));
+    g.flush();
+    place_overlay(&app);
+    Ok(())
+}
+
+/// The live widget and the overlay report their content size; the window follows it (logical
+/// pixels, bounded). The overlay keeps its corner; the widget keeps its top-left.
+#[tauri::command]
+pub async fn live_fit(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    let label = window.label().to_owned();
+    if !matches!(label.as_str(), "widget" | "overlay") || !width.is_finite() || !height.is_finite() {
+        return Ok(());
+    }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let ((w0, h0), (w1, h1)) = LIVE_FIT;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (w, h) = ((width.clamp(w0, w1) * scale).round() as u32, (height.clamp(h0, h1) * scale).round() as u32);
+    let inner = window.inner_size().map_err(|e| e.to_string())?;
+    if inner.width.abs_diff(w) <= 1 && inner.height.abs_diff(h) <= 1 {
+        return Ok(());
+    }
+    window.set_size(tauri::PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    if label == "overlay" {
+        place_overlay(window.app_handle());
+    }
+    Ok(())
 }

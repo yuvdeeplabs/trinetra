@@ -6,8 +6,8 @@
 // Interaction (Perfetto-like): wheel or W/S zoom at the pointer, drag or A/D pan, Shift+drag
 // selects a range, double-click or L returns to live, Esc clears the selection. A crosshair runs
 // through every track; the readout gives each track's value at that moment.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { aiPulse, type Pulse as PulseData, type Step, type Task } from "../ai/aiApi";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { aiPulse, pulseOverview, type OverviewBin, type PulseOverview, type Pulse as PulseData, type Step, type Task } from "../ai/aiApi";
 import { formatBytes } from "../api";
 import { focusRange, LIVE_SPANS, useFocus } from "../focus";
 import { useLivePoll } from "../glance/live";
@@ -83,6 +83,10 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
     live ? 2_000 : 60_000,
   );
   const data = pulse.value;
+  // the 24-hour overview changes once a minute at most
+  const ov = useLivePoll(() => pulseOverview(24, 288), [], 60_000);
+  const [expanded, setExpanded] = useState<Record<string, boolean | undefined>>({});
+  const toggle = (id: string, open: boolean) => setExpanded((e) => ({ ...e, [id]: open }));
   const tracksRef = useRef<HTMLDivElement>(null);
   const width = useWidth(tracksRef);
   const W = Math.max(100, width - LABEL_W);
@@ -265,6 +269,11 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
           <span className={`pulse-when mono ${live ? "live" : ""}`}>
             {live ? "live" : `${new Date(view.from).toLocaleTimeString()} – ${new Date(view.to).toLocaleTimeString()} · ${formatDuration(span)}`}
           </span>
+          {[6, 24].map((h) => (
+            <button key={h} className={!live && Math.abs(span - h * 3_600_000) < 60_000 ? "on" : ""} onClick={() => setView({ from: Date.now() - h * 3_600_000, to: Date.now() }, true)}>
+              {h} h
+            </button>
+          ))}
           {!live && (
             <button onClick={goLive} title="Back to live (L)">
               Live
@@ -285,6 +294,8 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
           <button onClick={toAi}>AI details</button>
         </div>
       </header>
+
+      <OverviewStrip ov={ov.value} view={view} onPick={(v) => setView(v, true)} />
 
       <div className="pulse-body">
         <div
@@ -312,6 +323,7 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
             </svg>
           </Row>
 
+          {tasks.length > 0 && (
           <Row label="Tasks" hint="run by Trinetra" cls="tasks">
             <svg width={W} height={26}>
               {tasks.map((t) => {
@@ -333,11 +345,6 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
               })}
             </svg>
           </Row>
-
-          {lanes.length === 0 && (
-            <Row label="Agents" cls="agents">
-              <p className="pulse-empty">{data ? "No agent telemetry in this range." : pulse.error ?? "Loading…"}</p>
-            </Row>
           )}
           {lanes.map((l) => (
             <Row key={l.agent} label={agentLabel(l.agent)} hint="reported by the agent" cls="agents">
@@ -369,42 +376,64 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
 
           <NetworkTrack win={net.value} error={net.error} view={view} W={W} x={x} focusApp={focusApp} appName={appName} answers={answers} onPickApp={(a) => set({ app: a === focus.app ? undefined : a })} onPickStep={pick} selected={focus.step} />
 
-          <SeriesTrack
-            label="CPU"
-            hint="whole computer · AI share"
-            W={W}
-            x={x}
-            max={100}
-            unit="%"
-            pts={(data?.sys ?? []).map((p) => ({ t: p.t_ms, a: p.cpu_pct, b: p.ai_cpu_pct }))}
-          />
-          <SeriesTrack
-            label="Memory"
-            hint="in use · AI processes"
-            W={W}
-            x={x}
-            max={Math.max(1, ...(data?.sys ?? []).map((p) => p.mem_total_mb ?? 0))}
-            unit="MB"
-            pts={(data?.sys ?? []).map((p) => ({ t: p.t_ms, a: p.mem_used_mb, b: p.ai_rss_mb }))}
-          />
-          {(data?.devices ?? []).map((name, k) => (
-            <SeriesTrack
-              key={name + k}
-              label={shortGpu(name)}
-              hint="GPU · whole device"
-              W={W}
-              x={x}
-              max={100}
-              unit="%"
-              hue={k}
-              pts={(data?.gpu ?? []).filter((g) => g.node === `gpu:${k}`).map((g) => ({ t: g.t_ms, a: g.util_pct, b: null }))}
-            />
-          ))}
-          <Row label="Security" hint="not collected yet" cls="security">
-            <svg width={W} height={18}>
-              <rect x={0} y={3} width={W} height={12} className="unknown-band" />
-            </svg>
-          </Row>
+          {(() => {
+            const sys = data?.sys ?? [];
+            const memTotal = Math.max(1, ...sys.map((p) => p.mem_total_mb ?? 0));
+            const gpuPts = (k: number) => (data?.gpu ?? []).filter((g) => g.node === `gpu:${k}`);
+            const temps: TrackSeries[] = [];
+            if (sys.some((p) => p.cpu_temp_c != null)) temps.push({ pts: sys.map((p) => [p.t_ms, p.cpu_temp_c ?? null]), color: "#38a3d1", label: "CPU" });
+            (data?.devices ?? []).forEach((name, k) => {
+              const g = gpuPts(k);
+              if (g.some((p) => p.temp_c != null)) temps.push({ pts: g.map((p) => [p.t_ms, p.temp_c ?? null]), color: TEMP_COLORS[temps.length % TEMP_COLORS.length], label: shortGpu(name) });
+            });
+            const health = data?.net ?? [];
+            const probes = [...new Set(health.map((p) => p.probe))].sort((a, b) => (a === "gateway" ? -1 : b === "gateway" ? 1 : a.localeCompare(b)));
+            const healthSeries: TrackSeries[] = probes.slice(0, 3).map((pr, k) => ({
+              pts: health.filter((p) => p.probe === pr).map((p) => [p.t_ms, p.rtt_ms]),
+              color: TEMP_COLORS[k],
+              label: pr === "gateway" ? "Gateway" : pr.replace(/^(target|dns):/, (m) => (m === "dns:" ? "DNS " : "")),
+            }));
+            const rttMax = Math.max(10, ...health.map((p) => p.rtt_max_ms ?? p.rtt_ms ?? 0));
+            const nice = (v: number) => [10, 20, 50, 100, 200, 500, 1000, 2000].find((m) => m >= v) ?? v;
+            return (
+              <>
+                <AdaptiveTrack id="cpu" label="CPU" hint="whole computer · AI processes (gold)" W={W} x={x} view={view} max={100} busy={35} unit="%" format={(v) => `${Math.round(v)}`} expanded={expanded.cpu} onToggle={toggle}
+                  series={[{ pts: sys.map((p) => [p.t_ms, p.cpu_pct]), color: "#38a3d1", label: "All", area: true }, { pts: sys.map((p) => [p.t_ms, p.ai_cpu_pct]), color: "#c4960f", label: "AI processes", area: true }]} />
+                {(data?.devices ?? []).map((name, k) => (
+                  <AdaptiveTrack key={name + k} id={`gpu${k}`} label={shortGpu(name)} hint="GPU load · whole device" W={W} x={x} view={view} max={100} busy={20} unit="%" format={(v) => `${Math.round(v)}`} expanded={expanded[`gpu${k}`]} onToggle={toggle}
+                    series={[{ pts: gpuPts(k).map((p) => [p.t_ms, p.util_pct]), color: "#38a3d1", label: "Load", area: true }]} />
+                ))}
+                <AdaptiveTrack id="mem" label="Memory" hint="in use · AI processes (gold)" W={W} x={x} view={view} max={memTotal / 1024} busy={(memTotal / 1024) * 0.85} unit="GB" format={(v) => v.toFixed(1)} expanded={expanded.mem} onToggle={toggle}
+                  series={[{ pts: sys.map((p) => [p.t_ms, p.mem_used_mb == null ? null : p.mem_used_mb / 1024]), color: "#9d7ff0", label: "In use", area: true }, { pts: sys.map((p) => [p.t_ms, p.ai_rss_mb / 1024]), color: "#c4960f", label: "AI processes", area: true }]} />
+                {temps.length > 0 && (
+                  <AdaptiveTrack id="temp" label="Temperatures" hint="as the drivers report them" W={W} x={x} view={view} max={100} busy={80} unit="°C" format={(v) => `${Math.round(v)}`} expanded={expanded.temp} onToggle={toggle} series={temps} />
+                )}
+                {healthSeries.length > 0 && (
+                  <AdaptiveTrack id="health" label="Network health" hint="round trip; red ticks: loss" W={W} x={x} view={view} max={nice(rttMax)} busy={40} unit="ms" format={(v) => (v < 10 ? v.toFixed(1) : `${Math.round(v)}`)} expanded={expanded.health} onToggle={toggle} series={healthSeries} />
+                )}
+                {health.some((p) => p.lost > 0) && (
+                  <div className="pulse-row loss-row" aria-label="Probe loss">
+                    <div className="pulse-label" style={{ width: LABEL_W }} />
+                    <div className="pulse-plot">
+                      <svg width={W} height={6}>
+                        {health.filter((p) => p.lost > 0).map((p, k) => (
+                          <rect key={k} x={x(p.t_ms) - 1} y={0} width={3} height={6} className="loss-mark">
+                            <title>{`${p.lost} of ${p.sent} probes lost`}</title>
+                          </rect>
+                        ))}
+                      </svg>
+                    </div>
+                  </div>
+                )}
+                <p className="pulse-absent">
+                  {[tasks.length ? null : "tasks", lanes.length ? null : "agent telemetry", healthSeries.length ? null : "network health checks"].filter(Boolean).length > 0 && (
+                    <>Nothing in this range: {[tasks.length ? null : "tasks", lanes.length ? null : "agent telemetry", healthSeries.length ? null : "network health checks"].filter(Boolean).join(", ")}. </>
+                  )}
+                  Security: not collected yet. <span className="hatch-key" aria-hidden="true" /> hatched = not sampled, never zero.
+                </p>
+              </>
+            );
+          })()}
 
           {hover !== null && <div className="pulse-cross" style={{ left: LABEL_W + x(hover) }} aria-hidden="true" />}
           {hover !== null && !drag.current && (
@@ -419,7 +448,13 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
           {selected ? (
             <StepDetail s={selected} task={tasks.find((t) => t.id === selected.task)} onZoom={() => setView({ from: selected.start_ms - (selected.end_ms - selected.start_ms) * 0.2 - 500, to: selected.end_ms + (selected.end_ms - selected.start_ms) * 0.2 + 500 }, true)} onRelations={toBindu} onTraffic={toRiver} />
           ) : (
-            <Guide data={data} />
+            <>
+              <RangeSummary data={data} net={net.value} view={view} appName={appName} steps={steps} tasks={tasks} />
+              <details className="pulse-howto">
+                <summary>How to read Pulse</summary>
+                <Guide data={data} />
+              </details>
+            </>
           )}
         </aside>
       </div>
@@ -450,57 +485,8 @@ function Row({ label, hint, cls, children }: { label: string; hint?: string; cls
   );
 }
 
+const TEMP_COLORS = ["#38a3d1", "#9d7ff0", "#e0703f"];
 const shortGpu = (n: string) => n.replace(/^(NVIDIA|AMD|Intel\(R\)|Apple)\s+/i, "").replace(/\s*(Laptop GPU|Graphics)$/i, "");
-
-/** A sampled series: `a` a line (whole), `b` a filled area (the AI share). Gaps (> 3 samples
- * apart, or nothing sampled) are drawn as "not sampled", never as zero. */
-function SeriesTrack({ label, hint, W, x, max, unit, pts, hue }: { label: string; hint: string; W: number; x: (t: number) => number; max: number; unit: string; pts: { t: number; a: number | null; b: number | null }[]; hue?: number }) {
-  const H = 34;
-  const y = (v: number) => H - 2 - (Math.min(v, max) / max) * (H - 6);
-  const segs: (typeof pts)[] = [];
-  let cur: typeof pts = [];
-  pts.forEach((p, i) => {
-    if (i > 0 && p.t - pts[i - 1].t > 6_500) {
-      segs.push(cur);
-      cur = [];
-    }
-    cur.push(p);
-  });
-  if (cur.length) segs.push(cur);
-  const line = (s: typeof pts, k: "a" | "b") =>
-    s
-      .filter((p) => p[k] !== null)
-      .map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[k] as number).toFixed(1)}`)
-      .join("");
-  const area = (s: typeof pts) => {
-    const v = s.filter((p) => p.b !== null);
-    if (v.length < 2) return "";
-    return `M${x(v[0].t)},${H - 2}` + v.map((p) => `L${x(p.t).toFixed(1)},${y(p.b as number).toFixed(1)}`).join("") + `L${x(v[v.length - 1].t)},${H - 2}Z`;
-  };
-  const last = pts.length ? pts[pts.length - 1] : undefined;
-  return (
-    <Row label={label} hint={hint} cls={`series ${hue !== undefined ? `gpu gpu-${hue % 4}` : ""}`}>
-      <svg width={W} height={H}>
-        {/* not sampled: everything outside the sampled segments */}
-        <rect x={0} y={2} width={W} height={H - 4} className="unknown-band" />
-        {segs.map((s, i) => (
-          <rect key={`c${i}`} x={x(s[0].t)} y={0} width={Math.max(2, x(s[s.length - 1].t) - x(s[0].t))} height={H} className="sampled" />
-        ))}
-        {segs.map((s, i) => (
-          <g key={i}>
-            <path d={area(s)} className="ai-area" />
-            <path d={line(s, "a")} className="whole" />
-          </g>
-        ))}
-      </svg>
-      {last && last.a !== null && (
-        <span className="pulse-now mono">
-          {unit === "MB" ? formatBytes(last.a * 1_048_576) : `${Math.round(last.a)} ${unit}`}
-        </span>
-      )}
-    </Row>
-  );
-}
 
 function NetworkTrack({ win, error, view, W, x, focusApp, appName, answers, onPickApp, onPickStep, selected }: {
   win: ActivityWindow | undefined;
@@ -748,6 +734,339 @@ function Guide({ data }: { data: PulseData | undefined }) {
             ))}
           </ul>
         </details>
+      )}
+    </div>
+  );
+}
+
+// ---------- adaptive tracks (activity decides the room a track gets) ----------
+
+interface TrackSeries {
+  pts: [number, number | null][];
+  color: string;
+  label: string;
+  area?: boolean;
+}
+
+/** Typical spacing of samples, so a gap is "longer than 3 samples", whatever the sampling rate. */
+function gapLimit(pts: [number, number | null][]): number {
+  const d: number[] = [];
+  for (let i = 1; i < pts.length && d.length < 200; i++) d.push(pts[i][0] - pts[i - 1][0]);
+  d.sort((a, b) => a - b);
+  const med = d.length ? d[Math.floor(d.length / 2)] : 10_000;
+  return Math.max(25_000, med * 3.5);
+}
+
+/**
+ * One measure on the shared clock. Busy in this range (peak at or above `busy`): tall, with a
+ * scale. Quiet: folded to a thin line with its range in words; click the label to unfold.
+ * Unknown stretches are hatched, never drawn as zero.
+ */
+function AdaptiveTrack({ id, label, hint, W, x, view, max, busy, series, format, unit, expanded, onToggle }: {
+  id: string;
+  label: string;
+  hint: string;
+  W: number;
+  x: (t: number) => number;
+  view: View;
+  max: number;
+  busy: number;
+  series: TrackSeries[];
+  format: (v: number) => string;
+  unit: string;
+  expanded: boolean | undefined;
+  onToggle: (id: string, open: boolean) => void;
+}) {
+  const inView = series[0]?.pts.filter((p) => p[0] >= view.from && p[0] <= view.to && p[1] !== null).map((p) => p[1] as number) ?? [];
+  const lo = inView.length ? Math.min(...inView) : null;
+  const hi = inView.length ? Math.max(...inView) : null;
+  const active = expanded ?? (hi !== null && hi >= busy);
+  const H = active ? 88 : 22;
+  const y = (v: number) => H - 2 - (Math.min(v, max) / max) * (H - 6);
+  const lim = gapLimit(series[0]?.pts ?? []);
+  const segs: [number, number][] = [];
+  for (const s of series.slice(0, 1)) {
+    let a: number | null = null;
+    let prev: number | null = null;
+    for (const [t, v] of s.pts) {
+      if (v === null) continue;
+      if (a === null) a = t;
+      else if (prev !== null && t - prev > lim) {
+        segs.push([a, prev]);
+        a = t;
+      }
+      prev = t;
+    }
+    if (a !== null && prev !== null) segs.push([a, prev]);
+  }
+  const path = (s: TrackSeries, fill: boolean) => {
+    let d = "";
+    let run: string[] = [];
+    let first = 0;
+    let last = 0;
+    let prev: number | null = null;
+    const flush = () => {
+      if (run.length) d += fill ? `M${first.toFixed(1)},${H - 2}L${run.join("L")}L${last.toFixed(1)},${H - 2}Z` : `M${run.join("L")}`;
+      run = [];
+    };
+    for (const [t, v] of s.pts) {
+      if (t < view.from - lim || t > view.to + lim) continue;
+      if (v === null || (prev !== null && t - prev > lim)) flush();
+      if (v !== null) {
+        const px = x(t);
+        if (!run.length) first = px;
+        last = px;
+        run.push(`${px.toFixed(1)},${y(v).toFixed(1)}`);
+      }
+      prev = t;
+    }
+    flush();
+    return d;
+  };
+  const summary = hi === null ? "not sampled in this range" : lo === hi || format(lo!) === format(hi) ? `steady at ${format(hi)} ${unit}` : `${format(lo!)}–${format(hi)} ${unit}`;
+  return (
+    <div className={`pulse-row adaptive${active ? " busy" : " quiet"}`}>
+      <div className="pulse-label" style={{ width: LABEL_W }}>
+        <button type="button" className="track-toggle" aria-expanded={active} onClick={() => onToggle(id, !active)} title={active ? "Fold this track" : "Unfold this track"}>
+          <span>{label}</span>
+        </button>
+        {active ? <small>{hint}</small> : <small className="quiet-sum">{hi !== null && hi < busy ? `quiet · ${summary}` : summary}</small>}
+      </div>
+      <div className="pulse-plot">
+        <svg width={W} height={H} role="img" aria-label={`${label}: ${summary}`}>
+          <rect x={0} y={1} width={W} height={H - 2} className="unknown-band" />
+          {segs.map(([a, b], k) => (
+            <rect key={k} x={x(a) - 1} y={0} width={Math.max(2, x(b) - x(a) + 2)} height={H} className="sampled" />
+          ))}
+          {active && <path d={`M0,${(y(max / 2)).toFixed(1)}H${W}`} className="midline" />}
+          {series.map((s, k) => (
+            <g key={k}>
+              {s.area && active && <path d={path(s, true)} fill={s.color} fillOpacity={0.2} />}
+              <path d={path(s, false)} fill="none" stroke={s.color} strokeWidth={active ? 1.6 : 1.2} strokeLinejoin="round" />
+            </g>
+          ))}
+        </svg>
+        {active && (
+          <>
+            <span className="scale-top mono">{format(max)} {unit}</span>
+            {series.length > 1 && (
+              <span className="track-legend">
+                {series.map((s) => (
+                  <span key={s.label}>
+                    <i style={{ background: s.color }} />
+                    {s.label}
+                  </span>
+                ))}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- overview strip: the last 24 hours, where the view sits in it ----------
+
+const OV_ROWS: { key: keyof OverviewBin; label: string; color: string; max: (b: OverviewBin[]) => number }[] = [
+  { key: "cpu_avg", label: "CPU", color: "#38a3d1", max: () => 100 },
+  { key: "gpu_max", label: "GPU", color: "#38a3d1", max: () => 100 },
+  { key: "ai_cpu_avg", label: "AI", color: "#c4960f", max: (b) => Math.max(5, ...b.map((x) => x.ai_cpu_avg ?? 0)) },
+  { key: "rtt_avg_ms", label: "Latency", color: "#9d7ff0", max: (b) => Math.max(20, ...b.map((x) => x.rtt_avg_ms ?? 0)) },
+];
+
+const OverviewRows = memo(function OverviewRows({ ov, W }: { ov: PulseOverview; W: number }) {
+  const bw = W / ov.bins.length;
+  return (
+    <>
+      {OV_ROWS.map((r, k) => {
+        const m = r.max(ov.bins);
+        return (
+          <g key={r.key} transform={`translate(0,${k * 11})`}>
+            <rect x={0} y={0} width={W} height={8} className="unknown-band" />
+            {ov.bins.map((b, i) => {
+              const v = b[r.key] as number | null;
+              return v == null ? null : <rect key={i} x={i * bw} y={0} width={bw + 0.4} height={8} fill={r.color} fillOpacity={0.12 + 0.88 * Math.min(1, v / m)} />;
+            })}
+          </g>
+        );
+      })}
+      <g transform={`translate(0,${OV_ROWS.length * 11})`}>
+        {ov.bins.map((b, i) => (b.loss_pct != null && b.loss_pct >= 2 ? <rect key={i} x={i * bw} y={0} width={Math.max(2, bw)} height={4} className="loss-mark" /> : null))}
+      </g>
+    </>
+  );
+});
+
+function OverviewStrip({ ov, view, onPick }: { ov: PulseOverview | undefined; view: View; onPick: (v: View) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const width = useWidth(ref);
+  const W = Math.max(100, width - LABEL_W);
+  const drag = useRef<number | null>(null);
+  const [sel, setSel] = useState<[number, number] | null>(null);
+  if (!ov) return <div className="pulse-overview" ref={ref} />;
+  const span = ov.bins.length * ov.bin_ms;
+  const t = (px: number) => ov.from_ms + (Math.min(W, Math.max(0, px)) / W) * span;
+  const px = (tm: number) => ((tm - ov.from_ms) / span) * W;
+  const local = (e: React.PointerEvent) => e.clientX - (ref.current?.getBoundingClientRect().left ?? 0) - LABEL_W;
+  const H = OV_ROWS.length * 11 + 6;
+  const vx = Math.max(0, px(view.from));
+  const vw = Math.max(3, px(view.to) - vx);
+  return (
+    <div
+      className="pulse-overview"
+      ref={ref}
+      onPointerDown={(e) => {
+        const p = local(e);
+        if (p < 0) return;
+        drag.current = p;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (drag.current === null) return;
+        const p = local(e);
+        if (Math.abs(p - drag.current) > 4) setSel([Math.min(p, drag.current), Math.max(p, drag.current)]);
+      }}
+      onPointerUp={(e) => {
+        const p = local(e);
+        const a = drag.current;
+        drag.current = null;
+        if (a === null) return;
+        if (sel) onPick({ from: t(sel[0]), to: t(sel[1]) });
+        else {
+          // a click centres the current span on that moment
+          const half = (view.to - view.from) / 2;
+          onPick({ from: t(p) - half, to: t(p) + half });
+        }
+        setSel(null);
+      }}
+    >
+      <div className="ov-labels" style={{ width: LABEL_W }} aria-hidden="true">
+        {OV_ROWS.map((r) => (
+          <span key={r.key}>{r.label}</span>
+        ))}
+      </div>
+      <svg width={W} height={H} role="img" aria-label="The last 24 hours: processor, busiest GPU, AI processes and gateway latency per 5 minutes. Click to move there, drag to choose a range.">
+        <OverviewRows ov={ov} W={W} />
+        <rect className="ov-view" x={vx} y={-2} width={vw} height={H} rx={3} />
+        {sel && <rect className="ov-sel" x={sel[0]} y={-2} width={sel[1] - sel[0]} height={H} />}
+      </svg>
+      <div className="ov-axis mono" style={{ marginLeft: LABEL_W }} aria-hidden="true">
+        <span>{new Date(ov.from_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} yesterday</span>
+        <span>12 h ago</span>
+        <span>now</span>
+      </div>
+    </div>
+  );
+}
+
+// ---------- inspector: the range in numbers ----------
+
+function stats(v: (number | null)[]) {
+  const n = v.filter((x): x is number => x !== null);
+  if (!n.length) return null;
+  return { avg: n.reduce((a, b) => a + b, 0) / n.length, max: Math.max(...n), min: Math.min(...n) };
+}
+
+function RangeSummary({ data, net, view, appName, steps, tasks }: { data: PulseData | undefined; net: ActivityWindow | undefined; view: View; appName: (id: string) => string; steps: Step[]; tasks: Task[] }) {
+  const inR = <T extends { t_ms: number }>(l: T[]) => l.filter((p) => p.t_ms >= view.from && p.t_ms <= view.to);
+  const sys = inR(data?.sys ?? []);
+  const cpu = stats(sys.map((p) => p.cpu_pct));
+  const mem = stats(sys.map((p) => p.mem_used_mb));
+  const cpuT = stats(sys.map((p) => p.cpu_temp_c ?? null));
+  let down = 0,
+    up = 0,
+    covered = 0;
+  const per = new Map<string, number>();
+  if (net) {
+    net.total.forEach(([i, o], k) => {
+      const t = (net.from + k * net.resolution) * 1000;
+      if (t < view.from || t > view.to || !net.covered[k]) return;
+      covered++;
+      down += i;
+      up += o;
+    });
+    for (const l of net.lanes) {
+      let s = 0;
+      l.series.forEach((v, k) => {
+        const t = (net.from + k * net.resolution) * 1000;
+        if (t >= view.from && t <= view.to && v) s += v[0] + v[1];
+      });
+      if (s > 0) per.set(l.app, s);
+    }
+  }
+  const top = [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const health = inR(data?.net ?? []);
+  const gw = health.filter((p) => p.probe === "gateway");
+  const sent = health.reduce((a, p) => a + p.sent, 0);
+  const lost = health.reduce((a, p) => a + p.lost, 0);
+  const rtt = stats(gw.map((p) => p.rtt_ms));
+  const calls = steps.filter((s) => s.kind === "model_call" && s.start_ms <= view.to && s.end_ms >= view.from);
+  const tokens = calls.reduce((a, s) => a + (s.tokens_out ?? 0) + (s.tokens_in ?? 0), 0);
+  return (
+    <div className="range-summary">
+      <p className="caps">This range</p>
+      <h2 className="mono">
+        {new Date(view.from).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} – {new Date(view.to).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+        <small> · {formatDuration(view.to - view.from)}</small>
+      </h2>
+      <dl>
+        <dt>CPU</dt>
+        <dd className="mono">{cpu ? `avg ${Math.round(cpu.avg)} % · peak ${Math.round(cpu.max)} %` : "not sampled"}{cpuT ? ` · ${Math.round(cpuT.max)}°C max` : ""}</dd>
+        <dt>Memory</dt>
+        <dd className="mono">{mem ? `${formatBytes(mem.min * 1_048_576)} – ${formatBytes(mem.max * 1_048_576)}` : "not sampled"}</dd>
+        {(data?.devices ?? []).map((name, k) => {
+          const g = inR((data?.gpu ?? []).filter((p) => p.node === `gpu:${k}`));
+          const u = stats(g.map((p) => p.util_pct));
+          const tc = stats(g.map((p) => p.temp_c ?? null));
+          const pw = g.filter((p) => p.power_w != null);
+          let wh: number | null = null;
+          if (pw.length > 1) {
+            wh = 0;
+            for (let i = 1; i < pw.length; i++) {
+              const dt = (pw[i].t_ms - pw[i - 1].t_ms) / 3_600_000;
+              if (dt <= 0.05) wh += ((pw[i].power_w! + pw[i - 1].power_w!) / 2) * dt;
+            }
+          }
+          return (
+            <span key={k} style={{ display: "contents" }}>
+              <dt>{shortGpu(name)}</dt>
+              <dd className="mono">
+                {u ? `avg ${Math.round(u.avg)} % · peak ${Math.round(u.max)} %` : "not sampled"}
+                {tc ? ` · ${Math.round(tc.max)}°C max` : ""}
+                {wh !== null && wh > 0.01 ? ` · ${wh < 1 ? wh.toFixed(2) : wh.toFixed(1)} Wh` : ""}
+              </dd>
+            </span>
+          );
+        })}
+        <dt>Network</dt>
+        <dd className="mono">{covered ? `${formatBytes(down)} down · ${formatBytes(up)} up` : "not recorded"}</dd>
+        {health.length > 0 && (
+          <>
+            <dt>Health</dt>
+            <dd className="mono">
+              {rtt ? `gateway ${rtt.avg < 10 ? rtt.avg.toFixed(1) : Math.round(rtt.avg)} ms avg, ${Math.round(rtt.max)} max` : "gateway: no answer"}
+              {sent > 0 ? ` · ${((lost * 100) / sent).toFixed(lost ? 1 : 0)} % loss` : ""}
+            </dd>
+          </>
+        )}
+        <dt className="ai">AI</dt>
+        <dd className="mono">
+          {tasks.length || calls.length ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} · ${calls.length} model calls${tokens ? ` · ${tokens.toLocaleString()} tokens` : ""}` : "no agent activity recorded"}
+        </dd>
+      </dl>
+      {top.length > 0 && (
+        <>
+          <p className="caps">Most network</p>
+          <ul className="range-top">
+            {top.map(([app, b]) => (
+              <li key={app}>
+                <span>{appName(app)}</span>
+                <span className="mono subtle">{formatBytes(b)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

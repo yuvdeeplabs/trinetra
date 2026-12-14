@@ -5,7 +5,8 @@ import type { Target } from "./ui/target";
 
 export type Section =
   | "traces" // Waterfall: agent execution traces (AI builds)
-  | "pulse" // Pulse: everything on one clock (AI builds; their home screen)
+  | "now" // Now: the live system (AI builds; their default home screen)
+  | "pulse" // Pulse: everything on one clock, for investigating history (AI builds)
   | "metro" // Network Metro, the home screen of network-only builds
   | "bindu" // the observatory
   | "river" // Packet River
