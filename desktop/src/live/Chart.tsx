@@ -24,8 +24,10 @@ interface Props {
   label: string;
   /** Samples further apart than this are a gap */
   gapMs?: number;
-  /** Axis labels (max at top right, time at bottom) */
+  /** Scale label (top left, inside the plot) */
   axis?: boolean;
+  /** Time labels under the plot ("2 min ago", "now") */
+  times?: boolean;
 }
 
 const W = 1000;
@@ -48,7 +50,7 @@ export function spanLabel(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`;
 }
 
-export default function Chart({ series, now, spanMs, max, height, format, label, gapMs = 25_000, axis = true }: Props) {
+export default function Chart({ series, now, spanMs, max, height, format, label, gapMs = 25_000, axis = true, times = false }: Props) {
   const t0 = now - spanMs;
   const yMax = useMemo(() => max ?? niceMax(Math.max(0, ...series.flatMap((s) => s.points.filter((p) => p[0] >= t0).map((p) => p[1] ?? 0)))), [max, series, t0]);
   const x = (t: number) => ((t - t0) / spanMs) * W;
@@ -56,7 +58,10 @@ export default function Chart({ series, now, spanMs, max, height, format, label,
   const { paths, gaps } = useMemo(() => {
     const gaps: [number, number][] = [];
     const paths = series.map((s) => {
-      const pts = s.points.filter((p) => p[0] >= t0 - gapMs);
+      // the sample just before the window lets the line enter from the left edge; it is cut at
+      // the edge (interpolated), never drawn outside the chart
+      const first = s.points.findIndex((p) => p[0] >= t0);
+      const pts = first < 0 ? [] : s.points.slice(Math.max(0, first - 1));
       let line = "";
       let area = "";
       let run: [number, number][] = [];
@@ -71,13 +76,18 @@ export default function Chart({ series, now, spanMs, max, height, format, label,
       for (const [t, v] of pts) {
         if (prev !== null && t - prev > gapMs) {
           close();
-          if (s === series[0]) gaps.push([prev, t]);
+          if (s === series[0]) gaps.push([Math.max(prev, t0), t]);
         }
         if (v === null) close();
-        else run.push([x(t), y(v)]);
+        else if (t < t0) {
+          const nx = pts.find((p) => p[0] >= t0);
+          if (nx && nx[1] !== null && nx[0] - t <= gapMs) run.push([0, y(v + ((nx[1] - v) * (t0 - t)) / (nx[0] - t))]);
+        } else run.push([x(t), y(v)]);
         prev = t;
       }
       close();
+      const firstT = pts.find((p) => p[0] >= t0)?.[0];
+      if (s === series[0] && firstT !== undefined && firstT - t0 > gapMs && !(pts[0] && pts[0][0] < t0 && firstT - pts[0][0] <= gapMs)) gaps.unshift([t0, firstT]);
       return { line, area };
     });
     return { paths, gaps };
@@ -101,7 +111,7 @@ export default function Chart({ series, now, spanMs, max, height, format, label,
     <div
       className="lchart"
       ref={box}
-      style={{ height }}
+      style={{ height, ["--h" as string]: `${height}px` }}
       onPointerMove={(e) => {
         const r = box.current?.getBoundingClientRect();
         if (r) setHover(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
@@ -121,9 +131,9 @@ export default function Chart({ series, now, spanMs, max, height, format, label,
         ))}
         {hover !== null && <path className="cross" d={`M${(hover * W).toFixed(1)},0V${height}`} vectorEffect="non-scaling-stroke" />}
       </svg>
-      {axis && (
+      {axis && <span className="lchart-max">{format(yMax)}</span>}
+      {times && (
         <>
-          <span className="lchart-max">{format(yMax)}</span>
           <span className="lchart-t0">{spanLabel(spanMs)} ago</span>
           <span className="lchart-t1">now</span>
         </>

@@ -8,7 +8,7 @@ import { useNav } from "../nav";
 import type { LiveGpu, ProcSample } from "./api";
 import Chart, { spanLabel } from "./Chart";
 import Customize from "./Customize";
-import { C, gb, heat, memText, pct, rateParts, shortGpu, temp, watts } from "./format";
+import { C, gb, gpuParts, heat, memText, pct, rateParts, temp, watts } from "./format";
 import { HealthCard, StateChip } from "./Health";
 import { usePrefs } from "./prefs";
 import { recentMean, useLive, type LiveState } from "./useLive";
@@ -47,17 +47,28 @@ function aiOn(procs: ProcSample[], device: number) {
   return procs.filter((p) => p.gpu.some((g) => g.device === device && (g.util_pct > 1 || (g.dedicated_mb ?? 0) > 256)));
 }
 
+function Head({ title, sub, tip }: { title: string; sub: string; tip?: string }) {
+  return (
+    <header className="lcard-head">
+      <h2 title={tip ?? title}>{title}</h2>
+      <p className="lcard-sub">{sub}</p>
+    </header>
+  );
+}
+
+const CHART_H = 64;
+const CHART_HOT = 112;
+
 function GpuCard({ g, i, s, now, span, hot }: { g: LiveGpu; i: number; s: LiveState; now: number; span: number; hot: boolean }) {
   const l = g.latest;
   const integrated = g.vramTotalMb == null;
   const holders = aiOn(s.live?.aiProcesses ?? [], i);
   const h = heat(l?.temp_c);
+  const { model, vendor, form } = gpuParts(g.name);
+  const kind = integrated ? "integrated · shared memory" : `dedicated · ${gb(g.vramTotalMb, 0)} GB`;
   return (
     <section className={`lcard res${hot ? " hot" : ""}${holders.length ? " ai" : ""}`} aria-label={`${g.name}`}>
-      <header className="lcard-head">
-        <h2 title={g.name}>{shortGpu(g.name)}</h2>
-        <span className="subtle">{integrated ? "integrated · shares system memory" : "dedicated memory"}</span>
-      </header>
+      <Head title={model} sub={[vendor, kind, form].filter(Boolean).join(" · ")} tip={g.name} />
       <div className="hero">
         <span className="big num">{pct(l?.util_pct)}<small>%</small></span>
         <span className="hero-side">
@@ -73,7 +84,7 @@ function GpuCard({ g, i, s, now, span, hot }: { g: LiveGpu; i: number; s: LiveSt
           )}
         </span>
       </div>
-      <Chart series={[{ points: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), color: C.compute, label: "Load", area: true }]} now={now} spanMs={span} max={100} height={hot ? 120 : 72} format={(v) => `${Math.round(v)} %`} label={`${g.name} load`} />
+      <Chart series={[{ points: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), color: C.compute, label: "Load", area: true }]} now={now} spanMs={span} max={100} height={hot ? CHART_HOT : CHART_H} format={(v) => `${Math.round(v)} %`} label={`${g.name} load`} />
       <dl className="facts">
         <Fact k={integrated ? "Shared memory" : "Video memory"}>
           {gb(l?.mem_used_mb)}
@@ -125,9 +136,9 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
   } else if (aiGpu || aiTask) {
     const who = aiProcs.find((p) => p.gpu.some((g) => g.util_pct > 10))?.name.replace(/\.exe$/i, "");
     headline = "Your computer is busy with local AI";
-    sub = [who && busiestGpu ? `${who} is using ${shortGpu(busiestGpu.g.name)} at ${pct(busiestGpu.u)} %.` : null, aiTask ? `Task running: ${aiTask.name ?? aiTask.agent ?? "agent task"}.` : null].filter(Boolean).join(" ");
+    sub = [who && busiestGpu ? `${who} is using ${gpuParts(busiestGpu.g.name).model} at ${pct(busiestGpu.u)} %.` : null, aiTask ? `Task running: ${aiTask.name ?? aiTask.agent ?? "agent task"}.` : null].filter(Boolean).join(" ");
   } else if (busiestGpu && gpuHot[busiestGpu.i]) {
-    headline = `${shortGpu(busiestGpu.g.name)} is working hard`;
+    headline = `${gpuParts(busiestGpu.g.name).model} is working hard`;
     sub = `Graphics load ${pct(busiestGpu.u)} %${busiestGpu.g.latest?.temp_c != null ? ` at ${temp(busiestGpu.g.latest.temp_c)}C` : ""}; no AI process is using it.`;
   } else if (cpuHot) {
     headline = "The processor is busy";
@@ -180,21 +191,20 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
         <div className="now-main">
           <div className="res-grid">
             <section className={`lcard res${cpuHot ? " hot" : ""}`} aria-label="Processor">
-              <header className="lcard-head">
-                <h2>Processor</h2>
-                <span className="subtle">all cores</span>
-              </header>
+              <Head title="Processor" sub="all cores" />
               <div className="hero">
                 <span className="big num">{pct(l?.cpuPct)}<small>%</small></span>
                 <span className="hero-side">
                   {l?.cpuTempC != null ? (
                     <span className={`temp num ${cpuH.cls}`}>{temp(l.cpuTempC)}C{cpuH.word && <em> {cpuH.word}</em>}</span>
                   ) : (
-                    <span className="subtle small" title={l?.cpuTempNote ?? ""}>temperature not available</span>
+                    <span className="temp unknown num" title={l?.cpuTempNote ? `Temperature unknown: ${l.cpuTempNote}` : "Temperature unknown"}>
+                      —°C<span className="caption">no sensor access</span>
+                    </span>
                   )}
                 </span>
               </div>
-              <Chart series={[{ points: s.sys.map((p) => [p[0], p[1]]), color: C.compute, label: "CPU", area: true }]} now={now} spanMs={span} max={100} height={cpuHot ? 120 : 72} format={(v) => `${Math.round(v)} %`} label="Processor load" />
+              <Chart series={[{ points: s.sys.map((p) => [p[0], p[1]]), color: C.compute, label: "CPU", area: true }]} now={now} spanMs={span} max={100} height={cpuHot ? CHART_HOT : CHART_H} format={(v) => `${Math.round(v)} %`} label="Processor load" />
               <dl className="facts">
                 <Fact k="AI processes" title="Share of all CPUs used by the AI processes Trinetra follows (observed)">
                   {l?.aiCpuPct == null ? "—" : l.aiCpuPct < 1 && l.aiCpuPct > 0 ? "<1" : pct(l.aiCpuPct)}
@@ -204,15 +214,12 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
             </section>
 
             <section className={`lcard res${memHot ? " hot" : ""}`} aria-label="Memory">
-              <header className="lcard-head">
-                <h2>Memory</h2>
-                <span className="subtle">{gb(l?.memTotalMb, 0)} GB</span>
-              </header>
+              <Head title="Memory" sub={l?.memTotalMb ? `${gb(l.memTotalMb, 0)} GB installed` : "installed size unknown"} />
               <div className="hero">
                 <span className="big num">{gb(l?.memUsedMb)}<small>GB</small></span>
                 <span className="hero-side subtle small num">{memFrac != null ? `${Math.round(memFrac * 100)} % in use` : ""}</span>
               </div>
-              <Chart series={[{ points: s.sys.map((p) => [p[0], p[2] == null ? null : p[2] / 1024]), color: C.mem, label: "In use", area: true }]} now={now} spanMs={span} max={l?.memTotalMb ? l.memTotalMb / 1024 : undefined} height={memHot ? 120 : 72} format={(v) => `${v.toFixed(1)} GB`} label="Memory in use" />
+              <Chart series={[{ points: s.sys.map((p) => [p[0], p[2] == null ? null : p[2] / 1024]), color: C.mem, label: "In use", area: true }]} now={now} spanMs={span} max={l?.memTotalMb ? l.memTotalMb / 1024 : undefined} height={memHot ? CHART_HOT : CHART_H} format={(v) => `${v.toFixed(1)} GB`} label="Memory in use" />
               <dl className="facts">
                 <Fact k="AI processes">{l && l.aiRssMb > 0 ? memText(l.aiRssMb) : "—"}</Fact>
               </dl>
@@ -223,10 +230,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
             ))}
 
             <section className={`lcard res${netHot ? " hot" : ""}`} aria-label="Network throughput">
-              <header className="lcard-head">
-                <h2>Network</h2>
-                <span className="subtle">{s.netState === "running" ? "all interfaces" : s.netState === "failed" ? "monitoring failed" : "paused or starting"}</span>
-              </header>
+              <Head title="Network" sub={s.netState === "running" ? "throughput · all interfaces" : s.netState === "failed" ? "monitoring failed" : "paused or starting"} />
               <div className="hero">
                 <span className="big num dl">
                   <span className="arrow" aria-label="download">↓</span>
@@ -244,7 +248,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
                 ]}
                 now={now}
                 spanMs={span}
-                height={netHot ? 120 : 72}
+                height={netHot ? CHART_HOT : CHART_H}
                 format={(v) => rateParts(v).join(" ")}
                 label="Network throughput"
                 gapMs={10_000}
@@ -267,9 +271,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
                 </ul>
               )}
             </section>
-          </div>
 
-          <div className="now-lower">
             {l && <HealthCard h={l.health} now={now} spanMs={span} />}
             <section className={`lcard ai-now${aiProcs.length || aiTask ? " active" : ""}`} aria-labelledby="ai-h">
               <header className="lcard-head">

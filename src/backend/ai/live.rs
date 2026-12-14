@@ -179,3 +179,22 @@ fn ai_now(now: i64) -> LiveAi {
     *cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), v.clone()));
     v
 }
+
+#[cfg(test)]
+mod tests {
+    /// Captures a real snapshot from this machine for UI review (the review harness replays it).
+    /// `TRINETRA_CAPTURE=<file> cargo test -p sniffnet --lib --features ai capture_live -- --ignored`
+    #[test]
+    #[ignore = "samples this machine for about 40 s"]
+    fn capture_live() {
+        let Ok(out) = std::env::var("TRINETRA_CAPTURE") else { return };
+        super::super::init_resources(None);
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < std::time::Duration::from_secs(40) {
+            super::super::hw::watching();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let snap = super::snapshot(0, 15 * 60_000);
+        std::fs::write(out, serde_json::to_string(&snap).expect("serialisable")).expect("writable");
+    }
+}

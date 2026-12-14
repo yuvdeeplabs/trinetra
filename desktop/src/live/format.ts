@@ -38,3 +38,23 @@ export function shortGpu(name: string): string {
 
 /** Chart palette (validated against the dark surface): compute/download, AI, upload, memory. */
 export const C = { compute: "#38a3d1", ai: "#c4960f", up: "#e0703f", mem: "#9d7ff0" };
+
+/** A GPU name split for a two-line header: model "RTX 4080", vendor "NVIDIA", form "laptop". */
+export function gpuParts(name: string): { model: string; vendor: string; form: string } {
+  const vendor = /nvidia|geforce|quadro|rtx/i.test(name) ? "NVIDIA" : /amd|radeon/i.test(name) ? "AMD" : /intel|arc|iris|uhd/i.test(name) ? "Intel" : /apple/i.test(name) ? "Apple" : "";
+  const form = /laptop|mobile|max-q/i.test(name) ? "laptop" : "";
+  const model = shortGpu(name).replace(/\s+(Laptop|Mobile)(\s+GPU)?$/i, "").replace(/\s+Max-Q.*$/i, "").trim() || name;
+  return { model, vendor, form };
+}
+
+/**
+ * The shortest label that tells this GPU apart from the others: "GPU" when there is one, else its
+ * model number ("4080", "780M"), else "GPU 1", "GPU 2".
+ */
+export function gpuTag(names: string[], i: number): string {
+  if (names.length <= 1) return "GPU";
+  const num = (n: string) => gpuParts(n).model.match(/\b[A-Z]*\d{3,4}[A-Z]{0,3}\b/i)?.[0] ?? null;
+  const tags = names.map(num);
+  const t = tags[i];
+  return t && tags.filter((x) => x === t).length === 1 ? t : `GPU ${i + 1}`;
+}
