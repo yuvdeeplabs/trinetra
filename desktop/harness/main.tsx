@@ -1,5 +1,5 @@
 // UI fixtures: Trinetra views in a plain browser with a mocked Tauri bridge, for fast iteration
-// without building the app. `npm run fixtures`, then ?view=now|widget|overlay|waterfall|ai|pulse|mosaic
+// without building the app. `npm run fixtures`, then ?view=simple|now|widget|overlay|waterfall|ai|pulse|mosaic
 // (&load=quiet|busy, &bg=game, &ovl=line|stack|graph). Data: live.json from live.rs `capture_live`
 // (TRINETRA_CAPTURE=<file>), agents.json from report.rs `capture_agents` (on a COPY of a database),
 // pulse.json an agent capture; the moving history around the live capture is SYNTHETIC (layout only).
@@ -73,7 +73,7 @@ const mock: Record<string, (a: any) => any> = {
   glance_summary: () => {
     const f = busy ? 1 : 0.02;
     const top = apps.map(([n, i, o], k) => ({ id: String(n), name: n, kind: "app", iconKey: null, rateIn: (i as number) * f * (1 + wave(Date.now(), k) * 0.3), rateOut: (o as number) * f }));
-    return { state: "running", message: null, paused: false, interface: "Wi-Fi", rateIn: top.reduce((s, a) => s + a.rateIn, 0), rateOut: top.reduce((s, a) => s + a.rateOut, 0), timeline: [], topApps: top, todayIn: 0, todayOut: 0 };
+    return { state: "running", message: null, paused: false, interface: "Wi-Fi", rateIn: top.reduce((s, a) => s + a.rateIn, 0), rateOut: top.reduce((s, a) => s + a.rateOut, 0), timeline: Array.from({ length: 60 }, (_, k) => [Math.round(top.reduce((s, a) => s + a.rateIn, 0) * (1 + 0.3 * wave(Date.now() - (59 - k) * 1000, 2))), Math.round(top.reduce((s, a) => s + a.rateOut, 0) * (1 + 0.3 * wave(Date.now() - (59 - k) * 1000, 3)))]) /* SYNTHETIC */, topApps: top, todayIn: 0, todayOut: 0 };
   },
   glance_settings: () => ({ hotkey: "CommandOrControl+Alt+Shift+T", widget: false, hud: false, overlay: true, overlayCorner: "top-center", overlayMonitor: null, overlayOffset: [0, 0], overlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHotkeyActive: true, overlayHotkeyError: null, defaultOverlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHideOverTrinetra: true, liveWindows: true }),
   live_monitors: () => [{ name: "\\\\.\\DISPLAY1", primary: true, width: 2560, height: 1600 }, { name: "\\\\.\\DISPLAY2", primary: false, width: 1920, height: 1080 }],
@@ -132,7 +132,23 @@ if (q.get("ovl") || q.get("font") || q.get("panel")) {
   localStorage.setItem("trinetra.live.v1", JSON.stringify(cur));
 } else localStorage.removeItem("trinetra.live.v1");
 const root = createRoot(document.getElementById("root")!);
-if (view === "now") {
+if (view === "simple") {
+  // the simplified product prototype; Explore opens the real pages that have fixtures
+  const { default: Simple } = await import("../src/simple/Simple");
+  const { default: Mosaic } = await import("../src/mosaic/Mosaic");
+  const { default: Traces } = await import("../src/pulse/Traces");
+  const { CockpitBoard } = await import("../src/live/Instruments");
+  const nav2 = nav;
+  const render = (id: string, ctx: any) =>
+    id === "mosaic" ? <Mosaic appName={(x) => x} /> : id === "runs" ? <Traces appName={(x) => x} /> : id === "instruments" ? <CockpitBoard s={ctx.s} list={ctx.conditions} /> : <p className="sm-placeholder">The existing {id} page opens here unchanged (not in the fixtures harness).</p>;
+  root.render(
+    <NavContext.Provider value={nav2}>
+      <FocusContext.Provider value={{ focus: EMPTY_FOCUS, set: () => {}, clear: () => {} }}>
+        <Simple appName={(x) => x} render={render} />
+      </FocusContext.Provider>
+    </NavContext.Provider>,
+  );
+} else if (view === "now") {
   const { default: Now } = await import("../src/live/Now");
   root.render(<Shell><Now appName={(id) => id} /></Shell>);
 } else if (view === "mosaic") {

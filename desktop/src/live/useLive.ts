@@ -66,7 +66,10 @@ export function useLive(refreshMs: number, spanMs: number, slowWhenUnfocused = f
           const cut = l.nowMs - KEEP_MS;
           const sys = [...s.sys, ...l.sysPoints].filter((p) => p[0] >= cut);
           const gpu = l.gpus.map((d, i) => [...(s.gpu[i] ?? []), ...d.points].filter((p) => p[0] >= cut));
-          const net = g && g.state === "running" && !g.paused ? [...s.net, [l.nowMs, g.rateIn, g.rateOut] as NetPoint].filter((p) => p[0] >= cut) : s.net;
+          const ok = g && g.state === "running" && !g.paused;
+          // the first answer brings the last minute of one-second ticks, so a graph opens filled
+          const seed: NetPoint[] = ok && s.net.length === 0 ? g.timeline.slice(0, -1).map(([i, o], k, a) => [l.nowMs - (a.length - k) * 1000, i, o]) : [];
+          const net = ok ? [...s.net, ...seed, [l.nowMs, g.rateIn, g.rateOut] as NetPoint].filter((p) => p[0] >= cut) : s.net;
           return {
             live: l,
             sys,

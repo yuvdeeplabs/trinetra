@@ -1,0 +1,334 @@
+// Monitor: pick a resource on the left (CPU, Memory, each GPU, Network, AI), see it on the right:
+// the current value, one large graph, a few supporting numbers and the programs using it.
+// Modelled on Task Manager's Performance tab. Unknown values say so; they are never drawn as 0.
+import { useMemo, useState, type ReactNode } from "react";
+import Chart from "../live/Chart";
+import type { LiveState } from "../live/useLive";
+import type { Condition } from "../live/Instruments";
+import { gpuParts, memText, rate } from "../live/format";
+
+export type ResId = "cpu" | "mem" | `gpu${number}` | "net" | "ai";
+
+const SPAN = 120_000;
+const COLOR = { cpu: "#5fb4d9", mem: "#a48cf0", gpu: "#62c4a8", net: "#e0a072", up: "#c97a8f", ai: "#d6b04c" };
+
+interface Res {
+  id: ResId;
+  name: string;
+  sub: string;
+  value: string;
+  color: string;
+  spark: [number, number | null][];
+  sparkMax?: number;
+}
+
+const pctText = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v)}%`);
+
+function Spark({ points, color, max, now }: { points: [number, number | null][]; color: string; max?: number; now: number }) {
+  const t0 = now - SPAN;
+  const m = max ?? Math.max(1, ...points.map((p) => p[1] ?? 0));
+  let d = "";
+  let pen = false;
+  for (const [t, v] of points) {
+    if (t < t0) continue;
+    if (v == null) {
+      pen = false;
+      continue;
+    }
+    const x = ((t - t0) / SPAN) * 64;
+    const y = 22 - (Math.min(v, m) / m) * 20;
+    d += `${pen ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`;
+    pen = true;
+  }
+  return (
+    <svg className="sm-spark" viewBox="0 0 64 24" preserveAspectRatio="none" aria-hidden="true">
+      <path d={d} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function useResources(s: LiveState): Res[] {
+  const l = s.live;
+  return useMemo(() => {
+    if (!l) return [];
+    const out: Res[] = [];
+    out.push({ id: "cpu", name: "CPU", sub: l.cpuTempC != null ? `${Math.round(l.cpuTempC)} °C` : "", value: pctText(l.cpuPct), color: COLOR.cpu, spark: s.sys.map((p) => [p[0], p[1]]), sparkMax: 100 });
+    const memPct = (mb: number | null) => (mb == null || !l.memTotalMb ? null : (mb / l.memTotalMb) * 100);
+    out.push({
+      id: "mem",
+      name: "Memory",
+      sub: l.memUsedMb != null && l.memTotalMb ? `${memText(l.memUsedMb)} of ${memText(l.memTotalMb)}` : "",
+      value: pctText(memPct(l.memUsedMb)),
+      color: COLOR.mem,
+      spark: s.sys.map((p) => [p[0], memPct(p[2])]),
+      sparkMax: 100,
+    });
+    l.gpus.forEach((g, i) => {
+      const { model } = gpuParts(g.name);
+      out.push({ id: `gpu${i}`, name: `GPU ${i}`, sub: model, value: pctText(g.latest?.util_pct), color: COLOR.gpu, spark: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), sparkMax: 100 });
+    });
+    out.push({
+      id: "net",
+      name: "Network",
+      sub: s.rateIn == null ? "" : `↓ ${rate(s.rateIn)}  ↑ ${rate(s.rateOut)}`,
+      value: "",
+      color: COLOR.net,
+      spark: s.net.map((p) => [p[0], p[1] + p[2]]),
+    });
+    const n = new Set(l.aiProcesses.map((p) => p.name.replace(/\.exe$/i, ""))).size;
+    out.push({ id: "ai", name: "AI", sub: n ? `${n} program${n === 1 ? "" : "s"} running` : "Nothing running", value: "", color: COLOR.ai, spark: [] });
+    return out;
+  }, [l, s.sys, s.gpu, s.net, s.rateIn, s.rateOut]);
+}
+
+/** One line of "Using the most" */
+interface Row {
+  name: string;
+  value: number;
+  text: string;
+}
+
+function Users({ rows, max, color, note }: { rows: Row[]; max: number; color: string; note?: string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, 5);
+  return (
+    <section className="sm-users" aria-label="Programs using it">
+      <h3>Using the most</h3>
+      {rows.length === 0 ? (
+        <p className="sm-muted">{note ?? "Nothing is using it right now."}</p>
+      ) : (
+        <ul>
+          {shown.map((r) => (
+            <li key={r.name}>
+              <span className="sm-uname">{r.name}</span>
+              <span className="sm-ubar" aria-hidden="true">
+                <i style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: color }} />
+              </span>
+              <span className="sm-uval">{r.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rows.length > 5 && (
+        <button className="sm-link" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </button>
+      )}
+      {note && rows.length > 0 && <p className="sm-muted sm-small">{note}</p>}
+    </section>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+  return (
+    <div className="sm-stat" title={hint}>
+      <span className="sm-slabel">{label}</span>
+      <span className="sm-svalue">{value}</span>
+    </div>
+  );
+}
+
+const unknown = (why: string) => (
+  <span className="sm-unknown" title={why}>
+    Not available
+  </span>
+);
+
+function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: (id: string) => string; onOpen: (where: string) => void }) {
+  const l = s.live!;
+  const now = l.nowMs;
+  const scan = l.topWindowMs > 0 ? "" : "Measuring… CPU per program appears after the next scan (15 s).";
+  if (id === "cpu") {
+    const rows = l.topProcesses.filter((p) => p.cpu_pct != null && p.cpu_pct >= 0.1).map((p) => ({ name: p.name, value: p.cpu_pct!, text: `${p.cpu_pct!.toFixed(1)}%` })).sort((a, b) => b.value - a.value);
+    return (
+      <>
+        <Head title="CPU" sub="All cores" value={pctText(l.cpuPct)} caption="utilization" />
+        <Chart series={[{ points: s.sys.map((p) => [p[0], p[1]]), color: COLOR.cpu, label: "CPU", area: true }]} now={now} spanMs={SPAN} max={100} height={220} format={(v) => `${Math.round(v)}%`} label="CPU use, last 2 minutes" times />
+        <div className="sm-stats">
+          <Stat label="Temperature" value={l.cpuTempC != null ? `${Math.round(l.cpuTempC)} °C` : unknown(l.cpuTempNote ?? "No sensor access")} />
+          <Stat label="Used by AI" value={pctText(l.aiCpuPct)} />
+        </div>
+        <Users rows={rows} max={100} color={COLOR.cpu} note={scan || undefined} />
+      </>
+    );
+  }
+  if (id === "mem") {
+    const total = l.memTotalMb;
+    const rows = [...l.topProcesses].sort((a, b) => b.rss_mb - a.rss_mb).map((p) => ({ name: p.name, value: p.rss_mb, text: memText(p.rss_mb) }));
+    return (
+      <>
+        <Head title="Memory" sub="Physical memory" value={l.memUsedMb != null ? memText(l.memUsedMb) : "—"} caption="in use" />
+        <Chart series={[{ points: s.sys.map((p) => [p[0], p[2] == null ? null : p[2] / 1024]), color: COLOR.mem, label: "In use", area: true }]} now={now} spanMs={SPAN} max={total ? total / 1024 : undefined} height={220} format={(v) => `${v.toFixed(0)} GB`} label="Memory in use, last 2 minutes" times />
+        <div className="sm-stats">
+          <Stat label="Installed" value={memText(total)} />
+          <Stat label="Available" value={l.memUsedMb != null && total ? memText(total - l.memUsedMb) : "—"} />
+          <Stat label="Used by AI" value={memText(l.aiRssMb)} />
+        </div>
+        <Users rows={rows} max={total ?? rows[0]?.value ?? 1} color={COLOR.mem} />
+      </>
+    );
+  }
+  if (id.startsWith("gpu")) {
+    const i = Number(id.slice(3));
+    const g = l.gpus[i];
+    const x = g?.latest;
+    const { model, vendor, form } = gpuParts(g.name);
+    const rows = l.topProcesses
+      .map((p) => ({ p, d: p.gpu.find((q) => q.device === i) }))
+      .filter((r) => r.d && (r.d.util_pct >= 0.5 || (r.d.dedicated_mb ?? 0) >= 50))
+      .map(({ p, d }) => ({ name: p.name, value: d!.util_pct, text: `${d!.util_pct.toFixed(0)}%${d!.dedicated_mb != null ? ` · ${memText(d!.dedicated_mb)}` : ""}` }))
+      .sort((a, b) => b.value - a.value);
+    const memTot = x?.mem_total_mb ?? g.vramTotalMb;
+    return (
+      <>
+        <Head title={`GPU ${i}`} sub={`${vendor} ${model}${form ? ` · ${form}` : ""}`} value={pctText(x?.util_pct)} caption="utilization" />
+        <Chart series={[{ points: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), color: COLOR.gpu, label: "Utilization", area: true }]} now={now} spanMs={SPAN} max={100} height={220} format={(v) => `${Math.round(v)}%`} label={`GPU ${i} use, last 2 minutes`} times />
+        <div className="sm-stats">
+          <Stat label={memTot ? "Dedicated memory" : "Memory"} value={x?.mem_used_mb != null ? `${memText(x.mem_used_mb)}${memTot ? ` of ${memText(memTot)}` : ""}` : unknown("Not reported by this GPU")} />
+          <Stat label="Temperature" value={x?.temp_c != null ? `${Math.round(x.temp_c)} °C` : unknown("Not reported by this GPU")} />
+          <Stat label="Power" value={x?.power_w != null ? `${x.power_w.toFixed(0)} W${x.power_limit_w ? ` of ${x.power_limit_w.toFixed(0)}` : ""}` : unknown("Not reported by this GPU")} />
+        </div>
+        <Users rows={rows} max={100} color={COLOR.gpu} note="Percent of this GPU's busiest engine, then its memory." />
+      </>
+    );
+  }
+  if (id === "net") {
+    const probe = l.health.probes.find((p) => p.kind === "gateway") ?? l.health.probes[0];
+    const rows = s.topApps.map((a) => ({ name: appName(a.id) || a.name, value: a.rateIn + a.rateOut, text: rate(a.rateIn + a.rateOut) })).filter((r) => r.value > 0);
+    return (
+      <>
+        <Head title="Network" sub="All adapters" value={s.rateIn == null ? "—" : rate(s.rateIn + (s.rateOut ?? 0))} caption="download + upload" />
+        <Chart
+          series={[
+            { points: s.net.map((p) => [p[0], p[1]]), color: COLOR.net, label: "Download", area: true },
+            { points: s.net.map((p) => [p[0], p[2]]), color: COLOR.up, label: "Upload" },
+          ]}
+          now={now}
+          spanMs={SPAN}
+          height={220}
+          format={(v) => rate(v)}
+          label="Download and upload, last 2 minutes"
+          times
+        />
+        <div className="sm-legend" aria-hidden="true">
+          <span><i style={{ background: COLOR.net }} />Download</span>
+          <span><i style={{ background: COLOR.up }} />Upload</span>
+        </div>
+        <div className="sm-stats">
+          <Stat label="Download" value={rate(s.rateIn)} />
+          <Stat label="Upload" value={rate(s.rateOut)} />
+          <Stat label="Latency to router" value={probe?.rttMs != null ? `${probe.rttMs.toFixed(0)} ms` : unknown(probe?.note ?? "No reply")} />
+          <Stat label="Packet loss" value={probe?.lossPct != null ? `${probe.lossPct.toFixed(probe.lossPct < 1 ? 1 : 0)}%` : "—"} />
+        </div>
+        <Users rows={rows} max={rows[0]?.value ?? 1} color={COLOR.net} />
+        <More onOpen={onOpen} items={[["connections", "Connections"], ["places", "Where it goes"], ["packets", "Inspect packets"]]} />
+      </>
+    );
+  }
+  // AI: no history of its own to graph, so no graph; the programs are the content
+  const by = new Map<string, { cpu: number; mb: number; gpu: boolean }>();
+  for (const p of l.aiProcesses) {
+    const k = p.name.replace(/\.exe$/i, "");
+    const e = by.get(k) ?? { cpu: 0, mb: 0, gpu: false };
+    by.set(k, { cpu: e.cpu + p.cpu_pct, mb: e.mb + p.rss_mb, gpu: e.gpu || p.on_gpu === true });
+  }
+  const rows = [...by].map(([name, e]) => ({ name, value: e.cpu, text: `${e.cpu.toFixed(1)}% · ${memText(e.mb)}${e.gpu ? " · GPU" : ""}` })).sort((a, b) => b.value - a.value);
+  const running = l.ai.tasks.filter((t) => t.endMs == null).length;
+  return (
+    <>
+      <Head title="AI" sub="Local models, assistants and agents on this computer" value={String(by.size)} caption={by.size === 1 ? "program running" : "programs running"} />
+      <div className="sm-stats">
+        <Stat label="CPU" value={pctText(l.aiCpuPct)} />
+        <Stat label="Memory" value={memText(l.aiRssMb)} />
+        <Stat label="Using a GPU" value={String([...by.values()].filter((e) => e.gpu).length)} />
+        <Stat label="Agent tasks running" value={l.ai.observing ? String(running) : <span className="sm-unknown" title="Agent tracking is off. Turn it on in Settings.">Off</span>} />
+      </div>
+      <Users rows={rows} max={Math.max(10, rows[0]?.value ?? 0)} color={COLOR.ai} note={rows.length ? undefined : "No AI program is running."} />
+      <More onOpen={onOpen} items={[["runs", "Agent runs"], ["ai", "AI details"]]} />
+    </>
+  );
+}
+
+function More({ items, onOpen }: { items: [string, string][]; onOpen: (where: string) => void }) {
+  return (
+    <nav className="sm-more" aria-label="More">
+      {items.map(([k, t]) => (
+        <button key={k} className="sm-link" onClick={() => onOpen(k)}>
+          {t} →
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function Head({ title, sub, value, caption }: { title: string; sub: string; value: string; caption?: string }) {
+  return (
+    <header className="sm-head">
+      <div>
+        <h2>{title}</h2>
+        {sub && <p>{sub}</p>}
+      </div>
+      <span className="sm-bigwrap">
+        <span className="sm-big">{value}</span>
+        {caption && <span className="sm-cap">{caption}</span>}
+      </span>
+    </header>
+  );
+}
+
+/** A lit warning lamp in everyday words */
+function plainWords(c: Condition, s: LiveState): string {
+  const l = s.live!;
+  const hot = l.gpus.map((g, i) => [i, g.latest?.temp_c ?? -1] as const).sort((a, b) => b[1] - a[1])[0];
+  switch (c.id) {
+    case "cpu": return `CPU is busy (${pctText(l.cpuPct)})`;
+    case "cput": return `CPU is hot (${Math.round(l.cpuTempC ?? 0)} °C)`;
+    case "mem": return "Memory is nearly full";
+    case "gput": return hot ? `GPU ${hot[0]} is hot (${Math.round(hot[1])} °C)` : "A GPU is hot";
+    case "gw": return "Your router is not responding";
+    case "loss": return "Network is losing packets";
+    default: return c.why;
+  }
+}
+
+export default function Monitor({ s, conditions, appName, onOpen, sel, setSel }: { s: LiveState; conditions: Condition[]; appName: (id: string) => string; onOpen: (where: string) => void; sel: ResId; setSel: (r: ResId) => void }) {
+  const list = useResources(s);
+  const lit = conditions.filter((c) => c.state === "caut" || c.state === "warn");
+  if (!s.live) return <div className="sm-empty">Starting…</div>;
+  const move = (e: React.KeyboardEvent, i: number) => {
+    const j = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : -1;
+    if (j < 0 || j >= list.length) return;
+    e.preventDefault();
+    setSel(list[j].id);
+    (e.currentTarget.parentElement?.children[j] as HTMLElement | undefined)?.focus();
+  };
+  return (
+    <div className="sm-monitor">
+      <aside className="sm-list">
+        <p className={"sm-status" + (lit.some((c) => c.state === "warn") ? " warn" : lit.length ? " caut" : "")} role="status">
+          <i aria-hidden="true" />
+          {lit.length ? lit.map((c) => plainWords(c, s)).join(" · ") : "Everything looks normal"}
+        </p>
+        <div role="tablist" aria-orientation="vertical" aria-label="Resources">
+          {list.map((r, i) => (
+            <button key={r.id} role="tab" aria-selected={sel === r.id} tabIndex={sel === r.id ? 0 : -1} className={"sm-res" + (sel === r.id ? " on" : "")} onClick={() => setSel(r.id)} onKeyDown={(e) => move(e, i)}>
+              {r.spark.length > 1 ? <Spark points={r.spark} color={r.color} max={r.sparkMax} now={s.live!.nowMs} /> : (
+                <span className="sm-spark sm-spark-none" aria-hidden="true" style={{ color: r.color }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></svg>
+                </span>
+              )}
+              <span className="sm-rtext">
+                <span className="sm-rname">{r.name}</span>
+                <span className="sm-rsub">{r.sub}</span>
+              </span>
+              <span className="sm-rval">{r.value}</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+      <section className="sm-detail" role="tabpanel">
+        <Detail id={list.some((r) => r.id === sel) ? sel : "cpu"} s={s} appName={appName} onOpen={onOpen} />
+      </section>
+    </div>
+  );
+}
