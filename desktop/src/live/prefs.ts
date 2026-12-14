@@ -92,7 +92,8 @@ export const DEFAULT_PREFS: LivePrefs = {
     ],
     layout: "line",
     gpus: "all",
-    refreshMs: 1000,
+    // the hardware sampler runs every 2 s while watched: polling faster only repeats it
+    refreshMs: 2000,
     fontPx: 13,
     valueColor: "#f4f6fa",
     labelColor: "#8cc4d4",

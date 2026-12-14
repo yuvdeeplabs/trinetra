@@ -2,7 +2,8 @@
    network answer violet (inferred: dashed), permission grey; unknown = hatched, never zero. */
 .pulse-view { display: flex; flex-direction: column; gap: 14px; min-height: 100%; --k-model: #eec27e; --k-tool: #8cc4d4; --k-answer: #b79cf2; --k-wait: #8792a6; }
 .pulse-head { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; gap: 8px 18px; align-items: center; }
-.pulse-head h1 { font-family: var(--display); font-weight: 300; font-size: 34px; line-height: 1; }
+/* page titles match the rest of the app (styles.css .page-header h1) */
+.pulse-head h1 { font-family: var(--display); font-weight: 600; font-size: 30px; letter-spacing: -0.015em; line-height: 1.15; }
 .pulse-head .caps { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); margin-bottom: 4px; }
 .pulse-range { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .pulse-range button, .pulse-lenses button, .pulse-actions button {
