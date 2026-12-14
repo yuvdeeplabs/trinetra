@@ -5,6 +5,8 @@ export const UNKNOWN = "—";
 export const pct = (v: number | null | undefined) => (v == null ? UNKNOWN : `${Math.round(v)}`);
 export const gb = (mb: number | null | undefined, digits = 1) => (mb == null ? UNKNOWN : (mb / 1024).toFixed(mb >= 102_400 ? 0 : digits));
 export const temp = (c: number | null | undefined) => (c == null ? UNKNOWN : `${Math.round(c)}°`);
+/** Memory with its unit: MB under 1 GB, else GB. */
+export const memText = (mb: number | null | undefined) => (mb == null ? UNKNOWN : mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`);
 export const watts = (w: number | null | undefined) => (w == null ? UNKNOWN : w >= 100 ? `${Math.round(w)}` : w.toFixed(1));
 export const ms = (v: number | null | undefined) => (v == null ? UNKNOWN : v < 10 ? v.toFixed(1) : `${Math.round(v)}`);
 export const rate = (v: number | null | undefined) => (v == null ? UNKNOWN : formatRate(v));

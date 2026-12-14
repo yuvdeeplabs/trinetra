@@ -901,7 +901,8 @@ const OverviewRows = memo(function OverviewRows({ ov, W }: { ov: PulseOverview; 
 function OverviewStrip({ ov, view, onPick }: { ov: PulseOverview | undefined; view: View; onPick: (v: View) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
-  const W = Math.max(100, width - LABEL_W);
+  // the strip's own right padding is 10 px
+  const W = Math.max(100, width - LABEL_W - 12);
   const drag = useRef<number | null>(null);
   const [sel, setSel] = useState<[number, number] | null>(null);
   if (!ov) return <div className="pulse-overview" ref={ref} />;

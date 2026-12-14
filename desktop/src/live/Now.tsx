@@ -8,7 +8,7 @@ import { useNav } from "../nav";
 import type { LiveGpu, ProcSample } from "./api";
 import Chart, { spanLabel } from "./Chart";
 import Customize from "./Customize";
-import { C, gb, heat, pct, rateParts, shortGpu, temp, watts } from "./format";
+import { C, gb, heat, memText, pct, rateParts, shortGpu, temp, watts } from "./format";
 import { HealthCard, StateChip } from "./Health";
 import { usePrefs } from "./prefs";
 import { recentMean, useLive, type LiveState } from "./useLive";
@@ -56,7 +56,7 @@ function GpuCard({ g, i, s, now, span, hot }: { g: LiveGpu; i: number; s: LiveSt
     <section className={`lcard res${hot ? " hot" : ""}${holders.length ? " ai" : ""}`} aria-label={`${g.name}`}>
       <header className="lcard-head">
         <h2 title={g.name}>{shortGpu(g.name)}</h2>
-        <span className="subtle">{integrated ? "integrated · shares system memory" : "dedicated"}</span>
+        <span className="subtle">{integrated ? "integrated · shares system memory" : "dedicated memory"}</span>
       </header>
       <div className="hero">
         <span className="big num">{pct(l?.util_pct)}<small>%</small></span>
@@ -214,7 +214,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
               </div>
               <Chart series={[{ points: s.sys.map((p) => [p[0], p[2] == null ? null : p[2] / 1024]), color: C.mem, label: "In use", area: true }]} now={now} spanMs={span} max={l?.memTotalMb ? l.memTotalMb / 1024 : undefined} height={memHot ? 120 : 72} format={(v) => `${v.toFixed(1)} GB`} label="Memory in use" />
               <dl className="facts">
-                <Fact k="AI processes">{l && l.aiRssMb > 0 ? gb(l.aiRssMb) : "—"}<small> GB</small></Fact>
+                <Fact k="AI processes">{l && l.aiRssMb > 0 ? memText(l.aiRssMb) : "—"}</Fact>
               </dl>
             </section>
 
@@ -311,7 +311,7 @@ export default function Now({ appName }: { appName: (id: string) => string }) {
                         <tr key={p.pid}>
                           <th scope="row">{p.name.replace(/\.exe$/i, "")}</th>
                           <td>{p.cpu_pct.toFixed(0)} %</td>
-                          <td>{gb(p.rss_mb)} GB</td>
+                          <td>{memText(p.rss_mb)}</td>
                           <td>{p.gpu.length ? `${Math.round(gu)} %` : p.on_gpu === null ? "—" : "0 %"}</td>
                         </tr>
                       );

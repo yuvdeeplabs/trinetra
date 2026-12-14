@@ -159,10 +159,10 @@ i.k-unknown { background: repeating-linear-gradient(135deg, rgba(232, 236, 242, 
 .pulse-view { container-type: inline-size; }
 .pulse-overview { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; background: #0b111c; border: 1px solid var(--divider); border-radius: 12px; padding: 10px 10px 4px 0; cursor: crosshair; user-select: none; touch-action: none; }
 .pulse-overview svg { display: block; overflow: visible; }
-.ov-labels { display: flex; flex-direction: column; padding: 0 10px 0 12px; font-size: 10.5px; color: var(--text-2); line-height: 11px; }
+.ov-labels { display: flex; flex-direction: column; padding: 0 10px 0 12px; font-size: 10px; color: var(--text-2); line-height: 11px; margin-top: -1px; }
 .ov-view { fill: rgba(238, 194, 126, 0.08); stroke: var(--gold); stroke-width: 1.4; pointer-events: none; }
 .ov-sel { fill: rgba(140, 196, 212, 0.18); stroke: var(--glacier); pointer-events: none; }
-.ov-axis { display: flex; justify-content: space-between; width: calc(100% - 168px); font-size: 10.5px; color: #6f7c91; padding-top: 2px; }
+.ov-axis { display: flex; justify-content: space-between; width: calc(100% - 180px); font-size: 10.5px; color: #6f7c91; padding-top: 2px; }
 .loss-mark { fill: #ff8a80; }
 
 .pulse-row.adaptive { padding: 3px 0; }

@@ -230,6 +230,9 @@ impl GpuSource for NvidiaSmi {
 
 // ---------- Windows: WDDM performance counters (any vendor) ----------
 
+/// Less dedicated memory than this: an integrated GPU (a reserved slice, not its own memory)
+const INTEGRATED_BELOW: u64 = 1 << 30;
+
 struct Wddm {
     counters: trinetra_gpustats::Counters,
     devices: Vec<Device>,
@@ -252,7 +255,10 @@ impl Wddm {
             .map(|a| Device { hwid: Some(format!("pci:{:04x}:{:04x}", a.vendor_id, a.device_id)), name: a.name.clone(), collector: "Windows GPU counters".into(), luid: Some(a.luid) })
             .collect();
         #[allow(clippy::cast_precision_loss)]
-        let totals = adapters.iter().map(|a| (a.dedicated_bytes > 0).then(|| a.dedicated_bytes as f64 / 1_048_576.0)).collect();
+        // An integrated GPU has at most a small reserved slice of system memory as "dedicated" (the
+        // 780M: 0.4 GiB); it works from shared system memory. Its total stays unknown (None) and
+        // its use is dedicated plus shared, as Task Manager shows it.
+        let totals = adapters.iter().map(|a| (a.dedicated_bytes >= INTEGRATED_BELOW).then(|| a.dedicated_bytes as f64 / 1_048_576.0)).collect();
         Ok(Box::new(Self { counters, devices, luids: adapters.iter().map(|a| a.luid).collect(), totals }))
     }
 }
@@ -276,7 +282,11 @@ impl GpuSource for Wddm {
                     ts_ns,
                     device,
                     util_pct: a.util_pct,
-                    mem_used_mb: a.dedicated_used.map(|b| b as f64 / 1_048_576.0),
+                    mem_used_mb: if self.totals[device].is_some() {
+                        a.dedicated_used.map(|b| b as f64 / 1_048_576.0)
+                    } else {
+                        a.dedicated_used.zip(a.shared_used).map(|(d, sh)| (d + sh) as f64 / 1_048_576.0).or_else(|| a.shared_used.map(|b| b as f64 / 1_048_576.0))
+                    },
                     mem_total_mb: self.totals[device],
                     // the driver's own sensor report (the one Task Manager shows), any vendor
                     temp_c: trinetra_gpustats::perf_data(a.luid).and_then(|p| p.temp_c),
