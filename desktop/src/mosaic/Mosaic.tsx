@@ -65,7 +65,9 @@ function owners(s: LiveState, appName: (id: string) => string): Owner[] {
     if (app) byExe.delete(app.id.toLowerCase());
     const n = stem(p.name);
     const gpu: Owner["gpu"] = {};
-    for (const g of p.gpu) gpu[g.device] = [g.util_pct, g.dedicated_mb];
+    // a reading above the device's capacity is not a reading (unknown)
+    const cap = (d: number) => l.gpus[d]?.vramTotalMb ?? l.memTotalMb ?? Infinity;
+    for (const g of p.gpu) gpu[g.device] = [g.util_pct, g.dedicated_mb != null && g.dedicated_mb > cap(g.device) * 1.05 ? null : g.dedicated_mb];
     return {
       key: (p.exe ?? n).toLowerCase(),
       name: app ? appName(app.id) || stem(app.name) : n,

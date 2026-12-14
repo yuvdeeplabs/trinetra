@@ -441,10 +441,14 @@ export default function LongRange({ win: settled, onRange }: { win: Win; onRange
     if (mode === "rhythm") return [0, 3, 6, 9, 12, 15, 18, 21].map((h) => ({ x: (h / 24) * W, text: `${String(h).padStart(2, "0")}:00` }));
     // no label too close to an edge to fit
     const ts = niceTicks(win.from, win.to, W, 76).filter((t) => tToX(t) > 26 && tToX(t) < W - 34);
-    return ts.map((t) => {
+    const all = ts.map((t) => {
       const mid = new Date(t).getHours() === 0 && new Date(t).getMinutes() === 0;
       return { x: tToX(t), text: mid ? new Date(t).toLocaleDateString([], { weekday: "short", day: "numeric" }) : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), strong: mid };
     });
+    // labels never touch: keep every k-th so neighbours are at least 64 px apart
+    const gap = all.length > 1 ? all[1].x - all[0].x : Infinity;
+    const k = Math.max(1, Math.ceil(64 / gap));
+    return all.filter((_, i) => i % k === 0);
   }, [mode, win.from, win.to, W]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cellText = (ms: number) => (ms >= HOUR ? `${(ms / HOUR).toFixed(1)} h` : ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);

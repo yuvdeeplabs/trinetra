@@ -147,7 +147,9 @@ pub struct TopProc {
 const TOP_EACH: usize = 12;
 const TOP_MAX: usize = 24;
 
-fn top_programs(sys: &sysinfo::System, proc_gpu: &HashMap<u32, Vec<ProcGpu>>, ncpu: usize, cpu_known: bool) -> Vec<TopProc> {
+/// `caps`: memory capacity per GPU device (MB); a per-process reading above it is not a reading
+/// (Windows' per-process counter has been seen reporting 766,617 MB on a 12 GB card): unknown.
+fn top_programs(sys: &sysinfo::System, proc_gpu: &HashMap<u32, Vec<ProcGpu>>, ncpu: usize, cpu_known: bool, caps: &HashMap<usize, f64>) -> Vec<TopProc> {
     let mut by: HashMap<String, TopProc> = HashMap::new();
     for (pid, p) in sys.processes() {
         if pid.as_u32() == 0 {
@@ -164,6 +166,11 @@ fn top_programs(sys: &sysinfo::System, proc_gpu: &HashMap<u32, Vec<ProcGpu>>, nc
         }
         e.rss_mb += p.memory() as f64 / 1_048_576.0;
         for g in proc_gpu.get(&pid.as_u32()).into_iter().flatten() {
+            let mut g = g.clone();
+            if g.dedicated_mb.zip(caps.get(&g.device)).is_some_and(|(m, cap)| m > cap * 1.05) {
+                g.dedicated_mb = None;
+            }
+            let g = &g;
             if let Some(x) = e.gpu.iter_mut().find(|x| x.device == g.device) {
                 x.util_pct += g.util_pct;
                 x.dedicated_mb = match (x.dedicated_mb, g.dedicated_mb) {
@@ -659,7 +666,10 @@ fn collect(db: Option<PathBuf>) {
                 last_scan = Some(std::time::Instant::now());
                 sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind.with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
                 let ncpu = sys.cpus().len();
-                let list = top_programs(sys, &proc_gpu, ncpu, window.is_some());
+                // a GPU's own memory, or for one that shares system memory, the system's
+                let sys_mb = sys.total_memory() as f64 / 1_048_576.0;
+                let caps: HashMap<usize, f64> = gs.iter().map(|g| (g.device, g.mem_total_mb.unwrap_or(sys_mb))).collect();
+                let list = top_programs(sys, &proc_gpu, ncpu, window.is_some(), &caps);
                 let mut s = shared();
                 s.status.top = list;
                 s.status.top_ts_ns = ts;
@@ -846,7 +856,14 @@ mod tests {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
         let mut sys = sysinfo::System::new().expect("process table");
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_memory().with_exe(UpdateKind::OnlyIfNotSet));
-        let t = top_programs(&sys, &HashMap::new(), 4, false);
+        let t = top_programs(&sys, &HashMap::new(), 4, false, &HashMap::new());
+        // an impossible per-process reading (above the device's capacity) becomes unknown
+        let mut pg = HashMap::new();
+        let me = sys.processes().keys().next().expect("a process").as_u32();
+        pg.insert(me, vec![ProcGpu { device: 0, util_pct: 1.0, dedicated_mb: Some(766_617.0) }]);
+        let caps = HashMap::from([(0, 12_000.0)]);
+        let odd = top_programs(&sys, &pg, 4, false, &caps);
+        assert!(odd.iter().flat_map(|p| &p.gpu).all(|g| g.dedicated_mb.is_none_or(|m| m <= 12_600.0)));
         assert!(!t.is_empty() && t.len() <= TOP_MAX);
         // CPU is unknown after one reading, never 0
         assert!(t.iter().all(|p| p.cpu_pct.is_none() && p.processes >= 1));

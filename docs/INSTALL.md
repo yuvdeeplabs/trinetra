@@ -12,6 +12,24 @@ What each platform supports and how it was validated: [`COMPATIBILITY.md`](COMPA
 | Linux x64 (Ubuntu 24.04 and similar) | `Trinetra_0.4.0-rc.1_amd64.deb`, `Trinetra_0.4.0-rc.1_amd64.AppImage` | Beta: collectors validated on a real machine; desktop session not yet tested |
 | macOS 12+ | `Trinetra_0.4.0-rc.1_aarch64.dmg` (Apple Silicon), `Trinetra_0.4.0-rc.1_x64.dmg` (Intel) | Experimental: CI virtual machines only (Intel build not launched); not signed or notarized |
 
+## v0.5.0-rc.1 (release candidate, Windows, not published)
+
+Built locally from `experimental/ai-observability`; not on the releases page until the owner approves.
+New in it: Now with warning lamps and an Instruments layout, Mosaic (which programs hold the
+processor, memory, GPUs and network), Pulse up to 14 days as heat strips with a Rhythm view, the
+desktop widget's lamps, and AI observability, which is included but stays off until you turn it on
+(AI page). Resource and network monitoring start immediately.
+
+- **Install:** install Npcap first (below), then run `Trinetra_0.5.0-rc.1_x64-setup.exe`. Same
+  per-user install as v0.4, no administrator rights.
+- **Upgrade from v0.4.0-rc.1:** run the installer over it. It replaces the app in place; history,
+  accounting and preferences in `%LOCALAPPDATA%\app.trinetra.desktop` are kept. Close Trinetra from
+  the tray first (*Quit*), or the installer asks to.
+- **Uninstall:** as below. Resource and AI history (`ai.sqlite`) stays in the same data folder.
+- **Build it yourself:** with the Npcap SDK's `Lib\x64` on `LIB`,
+  `cd desktop && npm install && npx tauri build --features ai` → `target\release\bundle\nsis\`.
+  Without `--features ai` you get a build that behaves exactly like v0.4 (network only).
+
 ## Verify the download
 
 Every file is listed in `SHA256SUMS.txt` on the release page.
