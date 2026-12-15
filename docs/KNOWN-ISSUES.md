@@ -5,7 +5,7 @@ list below still applies. Additional for v0.5.0-rc.1:
 
 | Area | Status |
 |---|---|
-| **Now page rendering cost (experimental "three eyes" design)** | Open, deferred to the consolidated performance pass after design approval. Measured on Windows: Now about 15 % of one core (WebView2 about 12 %, mostly the GPU process), against 3.7 % for the previous Monitor page; Halo 3.6–5 %. No running animations were found. Removing the chart glow, the frosted top bar, the dial transitions or the detail panel's shadow didn't change it. Cause not yet found. |
+| **Now page rendering cost (experimental "three eyes" design)** | Resolved in rc.2. Cause: each dial's 0.6 s fill transition restarted on every 2 s sample, so the page re-rendered about a third of the time (186 style recalculations in 10 s; now 5). Mosaic had the same kind of defect: its tiles animated position and size whenever the totals changed (110 layouts in 10 s; now 5). Both now update without animating. |
 | **Platforms** | Windows: **tested** on one laptop (RTX 4080 Laptop + Radeon 780M). Linux, macOS (Apple Silicon): **supported**, CI builds, lints and runs the unit tests; never run on a real desktop. macOS Intel: compile check only. |
 | **Unfocused window** | Animations drop to 8 fps when the window is visible but not in front (River 22.7 → 12.6 % of one core, measured by simulating loss of focus in the page). Data refresh continues every 2 s, so Bindu costs about the same (≈ 15 %) focused or not. Minimized or covered: nothing is drawn. |
 | **Per-process GPU memory** | Windows' per-process counter can report impossible values (766,617 MB on a 12 GB card was seen). Readings above the device's capacity are shown as unknown. |

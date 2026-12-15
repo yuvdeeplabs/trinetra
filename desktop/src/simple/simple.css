@@ -149,7 +149,7 @@ button.sm-paused { border: 1px solid rgba(238, 194, 126, 0.35); background: rgba
 .ey-dial.on { background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 14%, transparent), transparent); }
 .ey-dial svg { width: 84px; height: 84px; }
 .ey-dial-track { fill: none; stroke: rgba(233, 237, 244, 0.08); stroke-width: 4; stroke-linecap: round; }
-.ey-dial-fill { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; opacity: 0.55; transition: stroke-dasharray 0.6s ease, opacity 0.25s; }
+.ey-dial-fill { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; opacity: 0.55; } /* no transition: it re-rendered the dials for 0.6 s of every 2 s sample */
 .ey-dial.on .ey-dial-fill { opacity: 1; filter: drop-shadow(0 0 5px var(--c)); }
 .ey-dial-ai { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linejoin: round; opacity: 0.6; }
 .ey-dial.on .ey-dial-ai { opacity: 1; filter: drop-shadow(0 0 5px var(--c)); }
