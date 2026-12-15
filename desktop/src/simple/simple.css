@@ -220,7 +220,7 @@ button.sm-paused { border: 1px solid rgba(238, 194, 126, 0.35); background: rgba
 .ey-dial-val.long { font-size: 12.5px; top: 43px; }
 /* over Bindu: name and lenses together at the top left, clear of Bindu's own panel */
 .ey-lensbar.floating { justify-content: flex-start; gap: 28px; right: auto; }
-.ey-lensbar.inpage { max-width: none; padding: 0 0 14px; }
+.ey-lensbar.inpage { max-width: none; width: 100%; align-self: stretch; margin: 0; padding: 0 0 14px; }
 
 /* ---------- Settings, Timeline and the shared pieces, in the same language ---------- */
 .sm-scrim { background: rgba(2, 3, 8, 0.55); backdrop-filter: blur(2px); }
