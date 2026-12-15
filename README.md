@@ -192,9 +192,9 @@ Full steps, upgrading and uninstalling: [docs/INSTALL.md](docs/INSTALL.md).
 - Packet payloads are stored only in a full capture that you start, with a warning each time.
 - The interface never runs as root or administrator. Capture uses Npcap on Windows, two small
   group-restricted helpers on Linux, and the `access_bpf` group on macOS.
-- On Windows, Microsoft's WebView2 runtime contacts Microsoft servers at startup on its own
-  ([WebView2Feedback#5760](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5760)).
-  Trinetra shows that traffic like any other.
+- Local-first describes Trinetra's own code. On Windows, Microsoft's WebView2 runtime, which draws the
+  interface, contacts Microsoft servers on its own while a window is open
+  ([what is known](docs/PRIVACY.md#microsoft-webview2-windows)). Trinetra shows that traffic like any other.
 
 Details: [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/CAPTURE.md](docs/CAPTURE.md).
 

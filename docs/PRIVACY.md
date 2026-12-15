@@ -24,6 +24,9 @@ no advertising, and it sends nothing about your traffic to the project or to any
 - **Bandwidth accounting** (`accounting.sqlite`): byte totals per network interface from the
   system's counters, per 5 minutes, hour, day and month. No addresses, sites or app names.
   Recording can be switched off in *History → Bandwidth → Recording settings*.
+- **Resource history** (`ai.sqlite`, v0.5 builds): processor, memory, GPU and network readings per
+  minute, kept 14 days. AI activity is added only if you turn AI observability on; prompts and
+  responses are not recorded.
 - **Settings**: the retention period is kept in the history file; interface preferences in the
   app's local web storage on this computer.
 - Live connection details are kept in memory only while the app runs.
@@ -38,7 +41,7 @@ the app.
 
 ## What leaves your computer
 
-Only when you click for it:
+Trinetra's own code sends something only when you click for it:
 
 | Action | Sent to | What is sent |
 |---|---|---|
@@ -55,10 +58,39 @@ Trinetra does not resolve host names over the network; it only reads DNS answers
 already received. IP-to-ASN and country information comes from the bundled offline DB-IP Lite
 database.
 
-**Windows:** the Microsoft Edge WebView2 runtime that draws the interface contacts Microsoft
-servers on its own at startup
+### Microsoft WebView2 (Windows)
+
+The table covers Trinetra's own code. On Windows the interface is drawn by Microsoft's WebView2
+runtime, a Windows component that makes connections of its own, so Trinetra **as a whole is not
+connection-free**. Checked on December 15, 2026 with runtime 159.0.4402.55 and v0.5.0-rc.2:
+
+**Observed**
+- About 3 seconds after a window opens, the runtime's browser process opens two HTTPS connections to
+  `substrate.office.com` (Microsoft 365), and keeps them while the window is open. One session of
+  under a minute sent about 9 KB and received about 17 KB.
+- rc.1 made the same two connections. With every window closed, the runtime exits and no connection is left.
+- Trinetra's pages loaded only from the app itself (`tauri.localhost`). The Microsoft connections don't
+  appear in the runtime's own network log, so they aren't requests from Trinetra's pages.
+- The runtime also looks up the name `wpad`, the automatic proxy discovery of Windows.
+
+**Not known:** what the connections carry (they are encrypted and Trinetra doesn't intercept them) and
+why they are made. Others report the same from apps that show only local content, with no answer from Microsoft so far
 ([WebView2Feedback#5760](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5760)).
-Trinetra does not request this, and shows that traffic like any other.
+
+**What Microsoft documents** ([data and privacy in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy),
+[WebView2 policies](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-webview-policies)):
+
+| Control | Who sets it | What it covers |
+|---|---|---|
+| Windows *Settings > Privacy & security > Diagnostics & feedback* | You | Optional WebView2 diagnostic data. Required data is collected either way. |
+| SmartScreen | The app | Trinetra's windows load only its own pages, and it starts WebView2 with SmartScreen off (the default of Tauri, the app framework), as in every version so far. Windows' own SmartScreen is not affected. |
+| Crash reports | The app | WebView2 sends its own crash dumps to Microsoft by default. Trinetra doesn't change that. |
+| `ExperimentationAndConfigurationServiceControl` | An administrator | Contact with Microsoft's configuration service, which was not seen here. Microsoft advises against turning it off. |
+
+We found no documented setting that turns off all of the runtime's connections, or these two in particular.
+Trinetra already passes switches that reduce background traffic (`--disable-background-networking`,
+`--disable-component-update`, `--disable-sync` and others); they don't stop these. Undocumented
+switches reported elsewhere are not used. Trinetra shows this traffic like any other, marked as its own.
 
 ## Privileges
 

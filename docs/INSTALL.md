@@ -20,7 +20,8 @@ behind the gear and tools in the "⋯" menu; Halo shows the last hour, day or we
 Installs over rc.1 or v0.4 the same way; history is kept.
 
 - **Installer:** `Trinetra_0.5.0-rc.2_x64-setup.exe`, SHA-256
-  `2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f`. Linux and macOS test builds:
+  `2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f`. Draft release
+  notes: [RELEASE-NOTES-v0.5.0-rc.2.md](RELEASE-NOTES-v0.5.0-rc.2.md). Linux and macOS test builds:
   [VALIDATION-v0.5.md](VALIDATION-v0.5.md).
 
 ## v0.5.0-rc.1 (release candidate, Windows, not published)

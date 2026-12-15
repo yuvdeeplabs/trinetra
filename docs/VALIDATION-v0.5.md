@@ -7,7 +7,7 @@ driver with each result, and mark every item **pass**, **fail** (with what happe
 ## Artifacts
 
 Built by CI from `6b259a9` with the `ai` feature (workflow `build`, run 49456347291; CI keeps them for
-7 days, and there's a local copy in `target/rc2-unix/` with `SHA256SUMS.txt`):
+7 days, until December 22, 2026; the owner keeps a local copy with `SHA256SUMS.txt`):
 
 | Platform | File | SHA-256 |
 |---|---|---|
@@ -46,7 +46,7 @@ analysis are in `experiments/validation/README.md`. Run it three ways: Trinetra 
 its window closed, and with the overlay on:
 
 ```
-./cs2-overhead.ps1 -PresentMon <path>\PresentMon.exe -Trinetra "$env:LOCALAPPDATA\Trinetra RC review\trinetra-rc-review.exe" -Rounds 6 -Seconds 60
+./cs2-overhead.ps1 -PresentMon <path>\PresentMon.exe -Trinetra "$env:LOCALAPPDATA\Trinetra\trinetra.exe" -Rounds 6 -Seconds 60
 ```
 
 For the overlay rounds, turn the overlay on in Settings before starting.
