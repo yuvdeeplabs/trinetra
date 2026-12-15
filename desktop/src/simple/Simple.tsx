@@ -1,9 +1,9 @@
-// The simplified Trinetra shell (AI builds): three destinations (Monitor, History, Explore) and
-// Settings behind a gear. Monitor is the home: pick a resource, see it. History is everything over
-// hours to days. Explore holds the visual views (Bindu, Metro, River, Mosaic, Instruments) and the
-// deeper tools, which Monitor also opens in context ("Connections →", "Agent runs →").
+// Trinetra's shell (AI builds): the three eyes. Now (how the computer is doing; Mosaic and
+// Instruments are its other lenses), Bindu (relationships; Metro is its other lens), River
+// (movement) and Halo (rhythm over time; the timeline strips are its other lens). Tools open in
+// context and from the "⋯" menu; Settings sit behind the gear.
 // App.tsx composes these parts with its page stack; the default export is the fixtures harness.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLive, type LiveState } from "../live/useLive";
 import { CockpitBoard, useConditions } from "../live/Instruments";
 import LongRange, { DETAIL_MAX } from "../pulse/LongRange";
@@ -12,44 +12,42 @@ import { glanceWindows, setOverlay, type GlanceWindows } from "../live/api";
 import { setWidget } from "../glance/platform";
 import { aiSetEnabled, aiStatus, type AiStatus } from "../ai/aiApi";
 import { deleteHistory } from "../api";
+import Halo from "../halo/Halo";
 import Monitor, { type NetMode, type ResId } from "./Monitor";
 import "../live/live.css";
 import "../live/cockpit.css";
 import "../pulse/pulse.css";
+import "./eye.css";
 import "./simple.css";
 
-export type Tab = "monitor" | "timeline" | "explore";
-export const TABS: { id: Tab; label: string }[] = [
-  { id: "monitor", label: "Monitor" },
-  { id: "timeline", label: "History" },
-  { id: "explore", label: "Explore" },
-];
-
-export interface Experience {
-  /** the app section it opens */
-  id: string;
-  name: string;
+export type Tab = "now" | "bindu" | "river" | "halo";
+interface Dest {
+  id: Tab;
+  label: string;
   what: string;
   glyph: string;
-  tint: string;
+  /** the lenses of this destination: [section, name] */
+  lenses: [string, string][];
 }
-
-export const VIEWS: Experience[] = [
-  { id: "bindu", name: "Bindu", what: "Your apps and everything they talk to, as one living eye.", glyph: "M2 12c4-6.5 16-6.5 20 0-4 6.5-16 6.5-20 0zM12 8.5c1.2 1 1.2 6 0 7-1.2-1-1.2-6 0-7z", tint: "#d6b04c" },
-  { id: "metro", name: "Metro", what: "Your network as a transit map: apps, services and the lines between them.", glyph: "M5 6a2 2 0 1 0 0 .1M19 18a2 2 0 1 0 0 .1M5 6h7l4 12h3M12 6v12", tint: "#5fb4d9" },
-  { id: "river", name: "River", what: "Traffic flowing past, one lane per app.", glyph: "M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0", tint: "#62c4a8" },
-  { id: "mosaic", name: "Mosaic", what: "Who holds your CPU, memory and graphics, drawn by area.", glyph: "M3 3h10v11H3zM15 3h6v6h-6zM15 11h6v10h-6zM3 16h10v5H3z", tint: "#a48cf0" },
-  { id: "instruments", name: "Instruments", what: "Gauges and warning lights, cockpit style.", glyph: "M4 15a8 8 0 0 1 16 0M12 15l4-5M3 19h18", tint: "#e0a072" },
+export const DESTS: Dest[] = [
+  { id: "now", label: "Now", what: "How your computer is doing", glyph: "M4 15a8 8 0 0 1 16 0M12 15l4-5", lenses: [["monitor", "Overview"], ["mosaic", "Mosaic"], ["instruments", "Instruments"]] },
+  { id: "bindu", label: "Bindu", what: "Who talks to whom", glyph: "M2 12c4-6.5 16-6.5 20 0-4 6.5-16 6.5-20 0zM12 8.5c1.2 1 1.2 6 0 7-1.2-1-1.2-6 0-7z", lenses: [["bindu", "Bindu"], ["metro", "Metro"]] },
+  { id: "river", label: "River", what: "Traffic as it flows", glyph: "M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0", lenses: [["river", "River"]] },
+  { id: "halo", label: "Halo", what: "The rhythm of your days", glyph: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8", lenses: [["halo", "Halo"], ["timeline", "Timeline"]] },
 ];
-export const TOOLS: Experience[] = [
-  { id: "connections", name: "Connections", what: "Every app, service and country your computer reached.", glyph: "M4 6h16M4 12h16M4 18h10", tint: "" },
-  { id: "traces", name: "Agent runs", what: "Each AI agent task, step by step, on one timeline.", glyph: "M4 5h9M7 9h10M10 13h6M8 17h12M4 5v14", tint: "" },
-  { id: "ai", name: "AI details", what: "AI services reached, models in use, and how each value is known.", glyph: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z", tint: "" },
-  { id: "atlas", name: "Address lookup", what: "Who owns an address or domain, and where it is registered.", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18", tint: "" },
-  { id: "lab", name: "Packet inspector", what: "Real packet headers, decoded, for one app or address.", glyph: "M9 3h6M10 3v6l-5 10a1 1 0 0 0 1 2h12a1 1 0 0 0 1-2l-5-10V3", tint: "" },
+/** The destination a page belongs to (null: a tool, opened over whatever was there) */
+export const destOf = (section: string): Tab | null => DESTS.find((d) => d.lenses.some(([k]) => k === section) || (d.id === "now" && section === "now") || (d.id === "halo" && section === "pulse"))?.id ?? null;
+
+export const TOOLS: { id: string; name: string; what: string }[] = [
+  { id: "connections", name: "Connections", what: "Every app, service and country reached" },
+  { id: "traces", name: "Agent runs", what: "Each AI agent task, step by step" },
+  { id: "ai", name: "AI details", what: "Services, models and how each value is known" },
+  { id: "atlas", name: "Address lookup", what: "Who owns an address or domain" },
+  { id: "lab", name: "Packet inspector", what: "Real packet headers, decoded" },
+  { id: "history", name: "Data used", what: "How much each app sent and received" },
 ];
 /** Page names for the back link */
-export const PAGE_NAMES: Record<string, string> = Object.fromEntries([...VIEWS, ...TOOLS].map((x) => [x.id, x.name]));
+export const PAGE_NAMES: Record<string, string> = Object.fromEntries([...TOOLS.map((t) => [t.id, t.name]), ...DESTS.flatMap((d) => d.lenses)]);
 
 export const Glyph = ({ d, size = 22 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -59,80 +57,113 @@ export const Glyph = ({ d, size = 22 }: { d: string; size?: number }) => (
 
 const GEAR = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
 
-export function TopBar({ tab, onTab, paused, onResume, onSettings }: { tab: Tab | null; onTab: (t: Tab) => void; paused: boolean; onResume: () => void; onSettings: () => void }) {
+/** Trinetra's mark: three eyes, the middle one open */
+const Mark = () => (
+  <svg width="22" height="14" viewBox="0 0 44 28" aria-hidden="true" className="ey-mark">
+    <circle cx="7" cy="14" r="3" />
+    <circle cx="37" cy="14" r="3" />
+    <path d="M12 14c4-8 16-8 20 0-4 8-16 8-20 0z" fill="none" strokeWidth="2" />
+    <circle cx="22" cy="14" r="2.6" className="ey-mark-bindu" />
+  </svg>
+);
+
+export function TopBar({ tab, onTab, paused, onResume, onSettings, onTool }: { tab: Tab | null; onTab: (t: Tab) => void; paused: boolean; onResume: () => void; onSettings: () => void; onTool: (id: string) => void }) {
+  const [menu, setMenu] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      const i = ["1", "2", "3"].indexOf(e.key);
+      const i = ["1", "2", "3", "4"].indexOf(e.key);
       if (i >= 0) {
         e.preventDefault();
-        onTab(TABS[i].id);
+        onTab(DESTS[i].id);
       }
     };
+    const out = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false);
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
+    window.addEventListener("mousedown", out);
+    return () => {
+      window.removeEventListener("keydown", k);
+      window.removeEventListener("mousedown", out);
+    };
   }, [onTab]);
   return (
     <header className="sm-top">
       <span className="sm-brand">
-        <Glyph d="M2 12c4-6.5 16-6.5 20 0-4 6.5-16 6.5-20 0zM12 8.5c1.2 1 1.2 6 0 7-1.2-1-1.2-6 0-7z" size={18} />
+        <Mark />
         Trinetra
       </span>
-      <nav className="sm-tabs" aria-label="Trinetra">
-        {TABS.map((t, i) => (
-          <button key={t.id} aria-current={tab === t.id ? "page" : undefined} className={tab === t.id ? "on" : ""} onClick={() => onTab(t.id)} title={`${t.label} (Ctrl+${i + 1})`}>
-            {t.label}
+      <nav className="ey-nav" aria-label="Trinetra">
+        {DESTS.map((d, i) => (
+          <button key={d.id} aria-current={tab === d.id ? "page" : undefined} className={tab === d.id ? "on" : ""} onClick={() => onTab(d.id)} title={`${d.what} (Ctrl+${i + 1})`}>
+            <Glyph d={d.glyph} size={16} />
+            {d.label}
           </button>
         ))}
       </nav>
-      <span className="sm-right">
+      <span className="sm-right" ref={box}>
         {paused && (
           <button className="sm-paused" onClick={onResume} title="Network monitoring is paused. Click to resume.">
             Network paused · Resume
           </button>
         )}
-        <button className="sm-gear" onClick={onSettings} aria-label="Settings" title="Settings">
-          <Glyph d={GEAR} size={19} />
+        <button className="sm-gear" aria-label="Tools" aria-expanded={menu} aria-haspopup="menu" title="Tools" onClick={() => setMenu(!menu)}>
+          <Glyph d="M5 12h.01M12 12h.01M19 12h.01" size={20} />
         </button>
+        <button className="sm-gear" onClick={onSettings} aria-label="Settings" title="Settings">
+          <Glyph d={GEAR} size={18} />
+        </button>
+        {menu && (
+          <div className="ey-menu" role="menu" aria-label="Tools">
+            <p className="ey-caps">Tools</p>
+            {TOOLS.map((t) => (
+              <button
+                key={t.id}
+                role="menuitem"
+                onClick={() => {
+                  setMenu(false);
+                  onTool(t.id);
+                }}
+              >
+                <span>{t.name}</span>
+                <span className="ey-menu-what">{t.what}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </span>
     </header>
   );
 }
 
-export function Explore({ onOpen }: { onOpen: (id: string) => void }) {
+/** The lenses of a destination, with what it shows in plain words */
+export function LensBar({ tab, section, onLens, floating }: { tab: Tab; section: string; onLens: (section: string) => void; floating?: boolean }) {
+  const d = DESTS.find((x) => x.id === tab)!;
   return (
-    <div className="sm-explore">
+    <div className={"ey-lensbar" + (floating ? " floating" : "")}>
+      <p className="ey-what">{d.what}</p>
+      {d.lenses.length > 1 && (
+        <div className="ey-lenses" role="group" aria-label={`${d.label} views`}>
+          {d.lenses.map(([k, name]) => (
+            <button key={k} aria-pressed={section === k || (k === "monitor" && section === "now")} onClick={() => onLens(k)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Halo, the third eye, as a page */
+export function HaloPage({ onDetail }: { onDetail: (r: { from: number; to: number }) => void }) {
+  return (
+    <div className="ey-halo">
       <h1 className="sr-only" tabIndex={-1}>
-        Explore
+        Halo
       </h1>
-      <section>
-        <h2 className="sm-h">Views</h2>
-        <div className="sm-cards">
-          {VIEWS.map((v) => (
-            <button key={v.id} className="sm-card" onClick={() => onOpen(v.id)} style={{ "--tint": v.tint } as React.CSSProperties}>
-              <span className="sm-cart">
-                <Glyph d={v.glyph} size={40} />
-              </span>
-              <span className="sm-cname">{v.name}</span>
-              <span className="sm-cwhat">{v.what}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <h2 className="sm-h">Tools</h2>
-        <div className="sm-tools">
-          {TOOLS.map((v) => (
-            <button key={v.id} className="sm-tool" onClick={() => onOpen(v.id)}>
-              <Glyph d={v.glyph} />
-              <span>
-                <span className="sm-cname">{v.name}</span>
-                <span className="sm-cwhat">{v.what}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
+      <Halo onDetail={onDetail} />
     </div>
   );
 }
@@ -145,6 +176,7 @@ const RANGES: [string, number][] = [
 ];
 
 /** History: the long-range timeline; a range of 6 hours or less opens the detailed timeline */
+/** Halo's other lens: every measure as a strip over 24 hours to 14 days */
 export function Timeline({ onDetail, onUsage }: { onDetail: (r: { from: number; to: number }) => void; onUsage: () => void }) {
   const [span, setSpan] = useState(DAY);
   const [win, setWin] = useState(() => ({ from: Date.now() - DAY, to: Date.now() }));
@@ -157,7 +189,7 @@ export function Timeline({ onDetail, onUsage }: { onDetail: (r: { from: number; 
   return (
     <div className="sm-history">
       <h1 className="sr-only" tabIndex={-1}>
-        History
+        Timeline
       </h1>
       <div className="sm-hbar">
         <p className="sm-muted">Everything this computer did, on one timeline. Brighter means busier. Drag across a stretch to look closer.</p>
@@ -299,38 +331,45 @@ export function Settings({ onClose, paused, setPaused, live, open }: { onClose: 
 
 /** Fixtures harness: the shell with the pages that have fixtures */
 export default function Simple({ appName, render }: { appName: (id: string) => string; render: (id: string) => ReactNode }) {
-  const [tab, setTab] = useState<Tab>("monitor");
+  const [section, setSection] = useState("monitor");
+  const [tool, setTool] = useState<string | null>(null);
   const [sel, setSel] = useState<ResId>("cpu");
-  const [open, setOpen] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const [paused, setPausedState] = useState(false);
   const s = useLive(2000, 120_000, true);
   const conditions = useConditions(s);
   const net: NetMode = paused ? { state: "paused", resume: () => setPausedState(false) } : { state: "on" };
-  const go = (t: Tab) => {
-    setTab(t);
-    setOpen(null);
+  const tab = destOf(section) ?? "now";
+  const go = (sec: string) => {
+    setSection(sec);
+    setTool(null);
   };
+  const page = tool ? (
+    <div className="sm-embed">
+      <button className="back" onClick={() => setTool(null)}>
+        ‹ Back
+      </button>
+      {render(tool)}
+    </div>
+  ) : section === "monitor" ? (
+    <Monitor s={s} conditions={conditions} appName={appName} sel={sel} setSel={setSel} onOpen={setTool} net={net} />
+  ) : section === "instruments" ? (
+    <InstrumentsPage s={s} appName={appName} />
+  ) : section === "halo" ? (
+    <HaloPage onDetail={() => setTool("pulse")} />
+  ) : section === "timeline" ? (
+    <Timeline onDetail={() => setTool("pulse")} onUsage={() => setTool("history")} />
+  ) : (
+    <div className="sm-embed">{render(section)}</div>
+  );
   return (
     <div className="sm-app">
-      <TopBar tab={tab} onTab={go} paused={paused} onResume={() => setPausedState(false)} onSettings={() => setSettings(true)} />
+      <TopBar tab={tool ? null : tab} onTab={(t) => go(DESTS.find((d) => d.id === t)!.lenses[0][0])} paused={paused} onResume={() => setPausedState(false)} onSettings={() => setSettings(true)} onTool={setTool} />
       <main className="sm-main">
-        {open ? (
-          <div className="sm-embed">
-            <button className="sm-link" onClick={() => setOpen(null)}>
-              ‹ Back
-            </button>
-            {open === "instruments" ? <InstrumentsPage s={s} appName={appName} /> : render(open)}
-          </div>
-        ) : tab === "monitor" ? (
-          <Monitor s={s} conditions={conditions} appName={appName} sel={sel} setSel={setSel} onOpen={setOpen} net={net} />
-        ) : tab === "timeline" ? (
-          <Timeline onDetail={() => setOpen("pulse")} onUsage={() => setOpen("history")} />
-        ) : (
-          <Explore onOpen={setOpen} />
-        )}
+        {!tool && <LensBar tab={tab} section={section} onLens={go} />}
+        {page}
       </main>
-      {settings && <Settings onClose={() => setSettings(false)} paused={paused} setPaused={setPausedState} live={s} open={setOpen} />}
+      {settings && <Settings onClose={() => setSettings(false)} paused={paused} setPaused={setPausedState} live={s} open={setTool} />}
     </div>
   );
 }

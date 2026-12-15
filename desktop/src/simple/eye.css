@@ -1,0 +1,27 @@
+/* Trinetra's design language, taken from Bindu: a deep void, light only where something is
+   happening, gold tracked capitals for names, the display face for numbers, circles over boxes.
+   Motion: none that repeats; colour changes ease in 0.25 s; reduced motion turns that off. */
+:root {
+  --void: #05070d;
+  --ey-ink: #e9edf4;
+  --ey-ink-2: #8f9bb0;
+  --ey-ink-3: #5d677a;
+  --ey-line: rgba(233, 237, 244, 0.07);
+  --ey-gold: #eec27e;
+  --ey-glass: rgba(18, 24, 40, 0.55);
+}
+.ey-caps { font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ey-gold); opacity: 0.9; margin: 0; }
+.ey-muted { color: var(--ey-ink-2); font-size: 12.5px; }
+.ey-link { border: 0; background: none; padding: 0; color: var(--ey-gold); font-size: 13px; cursor: pointer; opacity: 0.9; }
+.ey-link:hover { opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+.ey-x { border: 0; background: none; color: var(--ey-ink-2); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.ey-x:hover { color: var(--ey-ink); }
+.ey-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--ey-line); }
+.ey-seg button { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; padding: 5px 13px; border-radius: 999px; font-size: 12.5px; color: var(--ey-ink-2); cursor: pointer; transition: color 0.25s, background 0.25s; }
+.ey-seg button:hover { color: var(--ey-ink); }
+.ey-seg button[aria-pressed="true"] { background: rgba(238, 194, 126, 0.1); color: var(--ey-ink); box-shadow: inset 0 0 0 1px rgba(238, 194, 126, 0.35); }
+.ey-seg button i { width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--ey-gold)); opacity: 0.55; }
+.ey-seg button[aria-pressed="true"] i { opacity: 1; box-shadow: 0 0 8px var(--c, var(--ey-gold)); }
+.ey-check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ey-ink-2); cursor: pointer; }
+.ey-check input { accent-color: var(--ey-gold); }
+@media (prefers-reduced-motion: reduce) { .ey-seg button { transition: none; } }

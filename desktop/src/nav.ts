@@ -5,9 +5,9 @@ import type { Target } from "./ui/target";
 
 export type Section =
   | "monitor" // Monitor: pick a resource, see it (AI builds; their home)
-  | "timeline" // History: everything over hours to 14 days (AI builds)
-  | "explore" // Explore: the visual views and the deeper tools (AI builds)
+  | "timeline" // Halo's Timeline lens: every measure as a strip, hours to 14 days (AI builds)
   | "instruments" // gauges and warning lamps (AI builds)
+  | "halo" // Halo: the rhythm of the computer as a clock face (AI builds)
   | "connections" // apps, services and countries reached, as one tool (AI builds)
   | "traces" // Waterfall: agent execution traces (AI builds)
   | "now" // Now: the live system (AI builds; their default home screen)

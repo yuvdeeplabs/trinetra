@@ -64,9 +64,9 @@ export default function Welcome({ snapshot, onDone, simple = false }: { snapshot
 
       {step === 2 && simple && (
         <p className="lead">
-          <b>Monitor</b> shows what your computer is doing right now: CPU, memory, graphics, network and AI. <b>History</b>{" "}
-          shows the last 14 days. <b>Explore</b> has visual views and deeper tools. Whatever Trinetra can’t measure is
-          marked “Not available”, never shown as zero.
+          <b>Now</b> shows how your computer is doing: CPU, memory, graphics, network and AI. <b>Bindu</b> shows who
+          talks to whom, <b>River</b> traffic as it flows, and <b>Halo</b> the rhythm of your last two weeks. Whatever
+          Trinetra can’t measure is marked “Not available”, never shown as zero.
         </p>
       )}
       {step === 2 && !simple && (

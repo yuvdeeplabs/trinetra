@@ -1,0 +1,41 @@
+.halo { display: flex; flex-direction: column; gap: 18px; color: var(--ey-ink); }
+.halo-controls { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+.halo-right { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.halo-stage { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: center; }
+.halo-svg { width: 100%; max-height: calc(100vh - 210px); min-height: 360px; display: block; cursor: crosshair; outline: none; }
+.halo-svg:focus-visible { filter: drop-shadow(0 0 0.5px var(--ey-gold)); }
+.halo-scale { fill: none; stroke: var(--ey-line); stroke-width: 1; stroke-dasharray: 1 5; }
+.halo-tick { stroke: var(--ey-ink-3); stroke-width: 1; }
+.halo-sep { stroke: rgba(233, 237, 244, 0.05); stroke-width: 1; }
+.halo-label { fill: var(--ey-ink-3); font-size: 12px; letter-spacing: 0.06em; }
+.halo-label.strong { fill: var(--ey-ink-2); }
+.halo-ring { fill: none; stroke: rgba(233, 237, 244, 0.22); stroke-width: 1.5; }
+.halo-ring.gap { stroke: rgba(233, 237, 244, 0.22); stroke-dasharray: 1.5 4.5; stroke-width: 1.2; }
+.halo-marks line { stroke: var(--c); stroke-linecap: round; }
+.halo-marks.bloom { opacity: 0.55; }
+.halo-marks.prev line { stroke: var(--ey-ink-2); }
+.halo-zero { fill: var(--c); opacity: 0.55; }
+.halo-marks.prev .halo-zero { fill: var(--ey-ink-2); }
+.halo-sel { fill: none; stroke: var(--ey-gold); stroke-width: 3; stroke-linecap: round; }
+.halo-hand { stroke: var(--ey-gold); stroke-width: 1.4; opacity: 0.85; }
+.halo-hand-dot { fill: var(--ey-gold); }
+.halo-caps { fill: var(--ey-gold); font-size: 11.5px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+.halo-big { fill: var(--ey-ink); font-family: var(--display); font-size: 52px; font-weight: 300; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.halo-sub { fill: var(--ey-ink-2); font-size: 13px; }
+.halo-side { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+.halo-key { display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--ey-ink-2); line-height: 1.5; }
+.halo-key ul { list-style: none; padding: 0; margin: 2px 0; display: flex; flex-direction: column; gap: 7px; }
+.halo-key li { display: flex; align-items: center; gap: 10px; }
+.k-mark { width: 3px; height: 14px; border-radius: 2px; box-shadow: 0 0 6px currentColor; }
+.k-zero { width: 3px; height: 3px; border-radius: 50%; background: var(--ey-ink-2); margin: 0 0 0 0; }
+.k-gap { width: 18px; border-top: 1.5px dotted rgba(233, 237, 244, 0.45); }
+.k-prev { width: 3px; height: 9px; border-radius: 2px; opacity: 0.35; filter: grayscale(1); }
+.halo-card { display: flex; flex-direction: column; gap: 2px; padding: 16px 18px; border-radius: 16px; background: var(--ey-glass); border: 1px solid var(--ey-line); backdrop-filter: blur(8px); }
+.halo-card header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.halo-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--ey-line); font-size: 13px; color: var(--ey-ink-2); }
+.halo-row b { font-weight: 500; color: var(--ey-ink); font-variant-numeric: tabular-nums; }
+.halo-row b.na { color: var(--ey-ink-3); font-weight: 400; }
+.halo-card .ey-link { margin-top: 12px; align-self: flex-start; }
+@media (max-width: 900px) {
+  .halo-stage { grid-template-columns: 1fr; }
+}

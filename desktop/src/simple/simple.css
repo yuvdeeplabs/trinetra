@@ -130,3 +130,91 @@ button.sm-paused { border: 1px solid rgba(238, 194, 126, 0.35); background: rgba
 .sm-homeback { margin: 14px 0 0 24px; }
 .sm-connseg { align-self: flex-start; }
 .sm-floatback { position: absolute; top: 12px; left: 16px; z-index: 5; background: rgba(10, 14, 24, 0.7); border-radius: 8px; padding: 4px 10px; }
+
+/* ================= the designed object: Bindu's language across the app ================= */
+.sm-app { --navy: #0a0e18; --navy-raised: #0f1526; --navy-hover: #161e34; --divider: var(--ey-line);
+  background: radial-gradient(1100px 520px at 50% -8%, #111a30 0%, rgba(5, 7, 13, 0) 70%), var(--void); }
+.sm-top { border-bottom: 1px solid var(--ey-line); background: rgba(5, 7, 13, 0.4); backdrop-filter: blur(10px); }
+
+/* ---------- Now ---------- */
+.ey-now { max-width: 1120px; margin: 0 auto; padding: 30px 36px 48px; display: flex; flex-direction: column; gap: 26px; }
+.ey-hero { display: flex; flex-direction: column; gap: 8px; }
+.ey-headline { font-family: var(--display); font-size: 34px; font-weight: 300; letter-spacing: -0.015em; color: var(--ey-ink); }
+.ey-state { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6fd3a0; box-shadow: 0 0 10px #6fd3a0; margin-right: 10px; vertical-align: 1px; }
+.ey-state.caut { background: var(--ey-gold); box-shadow: 0 0 10px var(--ey-gold); }
+.ey-state.warn { background: #f08a7a; box-shadow: 0 0 10px #f08a7a; }
+.ey-dials { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; }
+.ey-dial { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px 12px; border: 0; border-radius: 18px; background: none; cursor: pointer; color: var(--ey-ink-2); transition: background 0.25s; }
+.ey-dial:hover { background: rgba(255, 255, 255, 0.025); }
+.ey-dial.on { background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 14%, transparent), transparent); }
+.ey-dial svg { width: 84px; height: 84px; }
+.ey-dial-track { fill: none; stroke: rgba(233, 237, 244, 0.08); stroke-width: 4; stroke-linecap: round; }
+.ey-dial-fill { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; opacity: 0.55; transition: stroke-dasharray 0.6s ease, opacity 0.25s; }
+.ey-dial.on .ey-dial-fill { opacity: 1; filter: drop-shadow(0 0 5px var(--c)); }
+.ey-dial-ai { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linejoin: round; opacity: 0.6; }
+.ey-dial.on .ey-dial-ai { opacity: 1; filter: drop-shadow(0 0 5px var(--c)); }
+.ey-dial-val { position: absolute; top: 40px; left: 0; right: 0; text-align: center; font-family: var(--display); font-size: 17px; font-weight: 400; color: var(--ey-ink); font-variant-numeric: tabular-nums; }
+.ey-dial-name { font-size: 13px; font-weight: 600; color: var(--ey-ink-2); margin-top: 2px; }
+.ey-dial.on .ey-dial-name { color: var(--ey-ink); }
+.ey-dial-sub { font-size: 11.5px; color: var(--ey-ink-3); white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+.ey-dial:focus-visible { outline: 1.5px solid var(--ey-gold); outline-offset: -2px; }
+
+.ey-detail { max-width: none; padding: 26px 30px 30px; border-radius: 22px; background: linear-gradient(180deg, rgba(20, 27, 46, 0.55), rgba(10, 14, 24, 0.35)); border: 1px solid var(--ey-line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35); }
+.ey-detail .sm-head h2 { font-size: 24px; }
+.ey-detail .sm-big { font-size: 46px; font-weight: 200; }
+.ey-detail .sm-cap { text-transform: uppercase; letter-spacing: 0.14em; font-size: 10.5px; color: var(--ey-gold); opacity: 0.85; }
+.ey-detail .lchart svg { border-radius: 10px; background: radial-gradient(120% 140% at 50% 120%, rgba(255, 255, 255, 0.03), transparent 60%); }
+.ey-detail .lchart path:not(.grid):not(.cross) { filter: drop-shadow(0 0 4px rgba(120, 190, 230, 0.25)); }
+.ey-detail .sm-stats { background: none; border: 0; border-top: 1px solid var(--ey-line); border-bottom: 1px solid var(--ey-line); border-radius: 0; gap: 0; }
+.ey-detail .sm-stat { background: none; padding: 14px 4px; }
+.ey-detail .sm-stat + .sm-stat { border-left: 1px solid var(--ey-line); padding-left: 18px; }
+.ey-detail .sm-slabel { text-transform: uppercase; letter-spacing: 0.12em; font-size: 10.5px; color: var(--ey-ink-3); }
+.ey-detail .sm-svalue { font-family: var(--display); font-size: 21px; font-weight: 300; }
+.ey-detail .sm-users h3 { color: var(--ey-gold); opacity: 0.85; letter-spacing: 0.16em; font-size: 11px; }
+.ey-detail .sm-users li { border-bottom-color: var(--ey-line); }
+.ey-detail .sm-ubar { height: 3px; }
+.ey-detail .sm-ubar i { box-shadow: 0 0 8px currentColor; }
+.ey-detail .sm-link, .sm-more .sm-link { color: var(--ey-gold); }
+.ey-detail .sm-notice { background: rgba(255, 255, 255, 0.02); }
+@media (prefers-reduced-motion: reduce) { .ey-dial, .ey-dial-fill { transition: none; } }
+@media (max-width: 760px) {
+  .ey-now { padding: 20px 16px; }
+  .ey-headline { font-size: 26px; }
+  .ey-dials { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* ---------- the shell: mark, eyes, lenses, tools ---------- */
+.sm-right { position: relative; }
+.ey-mark circle { fill: var(--ey-ink-3); }
+.ey-mark path { stroke: var(--ey-gold); }
+.ey-mark .ey-mark-bindu { fill: var(--ey-gold); filter: drop-shadow(0 0 3px var(--ey-gold)); }
+.ey-nav { display: inline-flex; gap: 4px; }
+.ey-nav button { position: relative; display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 8px 16px; border-radius: 10px; font-size: 13.5px; color: var(--ey-ink-2); cursor: pointer; transition: color 0.25s; }
+.ey-nav button svg { opacity: 0.7; }
+.ey-nav button:hover { color: var(--ey-ink); }
+.ey-nav button.on { color: var(--ey-ink); }
+.ey-nav button.on svg { color: var(--ey-gold); opacity: 1; filter: drop-shadow(0 0 4px rgba(238, 194, 126, 0.6)); }
+.ey-nav button.on::after { content: ""; position: absolute; left: 22%; right: 22%; bottom: -9px; height: 2px; border-radius: 2px; background: var(--ey-gold); box-shadow: 0 0 10px var(--ey-gold); }
+.ey-lensbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; max-width: 1180px; margin: 0 auto; padding: 18px 36px 0; }
+.ey-lensbar.floating { position: absolute; top: 0; left: 0; right: 0; z-index: 6; max-width: none; padding: 14px 20px; pointer-events: none; }
+.ey-lensbar.floating > * { pointer-events: auto; }
+.ey-what { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ey-ink-3); margin: 0; }
+.ey-lenses { display: inline-flex; gap: 18px; }
+.ey-lenses button { border: 0; background: none; padding: 4px 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ey-ink-3); cursor: pointer; border-bottom: 1px solid transparent; transition: color 0.25s; }
+.ey-lenses button:hover { color: var(--ey-ink-2); }
+.ey-lenses button[aria-pressed="true"] { color: var(--ey-gold); border-bottom-color: rgba(238, 194, 126, 0.6); }
+.ey-menu { position: absolute; top: 42px; right: 40px; z-index: 40; width: 300px; padding: 12px 8px 8px; border-radius: 16px; background: rgba(14, 19, 33, 0.96); border: 1px solid var(--ey-line); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); backdrop-filter: blur(12px); }
+.ey-menu .ey-caps { padding: 0 10px 6px; }
+.ey-menu button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 10px; text-align: left; cursor: pointer; color: var(--ey-ink); font-size: 13.5px; }
+.ey-menu button:hover, .ey-menu button:focus-visible { background: rgba(255, 255, 255, 0.05); }
+.ey-menu-what { font-size: 12px; color: var(--ey-ink-3); }
+.ey-halo { max-width: 1180px; margin: 0 auto; padding: 18px 36px 40px; }
+.sm-history, .sm-instruments { max-width: 1180px; margin: 0 auto; }
+.sm-embed { max-width: 1240px; margin: 0 auto; }
+@media (max-width: 760px) {
+  .ey-nav button { padding: 8px 10px; }
+  .ey-nav button svg { display: none; }
+  .ey-lensbar { padding: 14px 16px 0; }
+  .ey-what { display: none; }
+}
+.ey-dial-val.long { font-size: 12.5px; top: 43px; }

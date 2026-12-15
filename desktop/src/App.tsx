@@ -23,7 +23,7 @@ import Pulse from "./pulse/Pulse";
 import { useLive } from "./live/useLive";
 import { useConditions } from "./live/Instruments";
 import Monitor, { type NetMode, type ResId } from "./simple/Monitor";
-import { Explore, InstrumentsPage, PAGE_NAMES, Settings, Timeline, TopBar, type Tab } from "./simple/Simple";
+import { DESTS, destOf, HaloPage, InstrumentsPage, LensBar, PAGE_NAMES, Settings, Timeline, TopBar } from "./simple/Simple";
 import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
 import FocusBar from "./ui/FocusBar";
@@ -101,11 +101,9 @@ function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string
   );
 }
 
-const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Monitor", timeline: "History", explore: "Explore", connections: "Connections", instruments: "Instruments", now: "Monitor" };
-/** Pages of the simplified shell that draw their own full-width layout */
-const HOMES = new Set<Section>(["monitor", "timeline", "explore", "instruments"]);
-/** The top-bar destination a page belongs to */
-const tabOf = (root: Section): Tab | null => (root === "monitor" ? "monitor" : root === "timeline" || root === "history" || root === "pulse" ? "timeline" : root === "about" ? null : "explore");
+const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Now", now: "Now", connections: "Connections", halo: "Halo", timeline: "Timeline" };
+/** Pages of the shell that draw their own full-width layout */
+const HOMES = new Set<Section>(["monitor", "now", "timeline", "halo", "instruments"]);
 
 /** Monitor with its live feed; the selected resource is remembered between visits */
 function MonitorPage({ snapshot, appName, onOpen, onResume }: { snapshot: NowSnapshot; appName: (id: string) => string; onOpen: (where: string) => void; onResume: () => void }) {
@@ -251,11 +249,11 @@ export default function App() {
   useEffect(() => {
     const off = listen<Section>("navigate", (e) => {
       const to = e.payload;
-      // AI builds: the widget's "now" is Monitor; a view opens over Explore, so Back leads there
+      // AI builds: the widget's "now" is Now's overview; a tool opens over Now, so Back leads there
       if (!aiRef.current) setStack([{ section: to }]);
       else if (to === "now" || to === "monitor") setStack([{ section: "monitor" }]);
-      else if (tabOf(to) === "explore" && to !== "explore") setStack([{ section: "explore" }, { section: to }]);
-      else setStack([{ section: to }]);
+      else if (destOf(to)) setStack([{ section: to }]);
+      else setStack([{ section: "monitor" }, { section: to }]);
     });
     return () => {
       off.then((f) => f());
@@ -321,6 +319,9 @@ export default function App() {
 
   let page;
   const immersive = onboarded && !!snapshot && top.section === "bindu";
+  // the destination of the page at the bottom of the stack, and whether its lenses are showing
+  const dest = aiBuilt ? destOf(stack[0].section) : null;
+  const lensTop = !!dest && stack.length === 1 && onboarded && !!snapshot;
   if (!onboarded) {
     page = (
       <Welcome
@@ -383,6 +384,15 @@ export default function App() {
     page = <AI />;
   } else if ((top.section === "monitor" || top.section === "now") && aiBuilt) {
     page = <MonitorPage snapshot={snapshot} appName={appName} onResume={resume} onOpen={(w) => (w.startsWith("app:") ? openApp(w.slice(4)) : nav.push({ section: w as Section }))} />;
+  } else if (top.section === "halo" && aiBuilt) {
+    page = (
+      <HaloPage
+        onDetail={(r) => {
+          focusApi.set({ range: r });
+          nav.push({ section: "pulse" });
+        }}
+      />
+    );
   } else if (top.section === "timeline" && aiBuilt) {
     page = (
       <Timeline
@@ -391,15 +401,6 @@ export default function App() {
           nav.push({ section: "pulse" });
         }}
         onUsage={() => nav.push({ section: "history" })}
-      />
-    );
-  } else if (top.section === "explore" && aiBuilt) {
-    page = (
-      <Explore
-        onOpen={(id) => {
-          focusApi.clear();
-          nav.push({ section: id as Section });
-        }}
       />
     );
   } else if (top.section === "instruments" && aiBuilt) {
@@ -425,18 +426,23 @@ export default function App() {
           <div className="sm-app">
             {onboarded && (
               <TopBar
-                tab={tabOf(stack[0].section)}
+                tab={dest}
                 onTab={(t) => {
-                  // a destination starts fresh: no selection carried from elsewhere
+                  // a destination starts fresh at its first lens: no selection carried from elsewhere
                   focusApi.clear();
-                  setStack([{ section: t }]);
+                  setStack([{ section: DESTS.find((d) => d.id === t)!.lenses[0][0] as Section }]);
                 }}
                 paused={!!snapshot?.paused}
                 onResume={resume}
                 onSettings={() => setSettings(true)}
+                onTool={(id) => {
+                  focusApi.clear();
+                  setStack((st) => [st[0], { section: id as Section }]);
+                }}
               />
             )}
             <main className={home ? "sm-main" : immersive ? "content immersive sm-main" : "content sm-main"} ref={content}>
+              {lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} onLens={(k) => setStack([{ section: k as Section }])} />}
               {home ? (
                 <>
                   {stack.length > 1 && (
@@ -476,7 +482,7 @@ export default function App() {
                 setPaused={(v) => setPaused(v).then(() => fetchNow().then(setSnapshot))}
                 open={(sec) => {
                   setSettings(false);
-                  setStack(sec === "history" ? [{ section: "timeline" }, { section: "history" }] : [{ section: sec }]);
+                  setStack(sec === "about" || sec === "history" ? [{ section: stack[0].section }, { section: sec }] : [{ section: sec }]);
                 }}
               />
             )}

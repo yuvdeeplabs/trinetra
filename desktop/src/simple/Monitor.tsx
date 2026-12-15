@@ -1,6 +1,6 @@
-// Monitor: pick a resource on the left (CPU, Memory, each GPU, Network, AI), see it on the right:
-// the current value, one large graph, a few supporting numbers and the programs using it.
-// Modelled on Task Manager's Performance tab. Unknown values say so; they are never drawn as 0.
+// Now: how the computer is doing, in one sentence; a row of dials (CPU, Memory, each graphics chip
+// by name, Network, AI) to pick from; the chosen one large: its value, its last two minutes, the
+// few numbers that matter and the programs using it. Unknown values say so; never drawn as 0.
 import { useMemo, useState, type ReactNode } from "react";
 import Chart from "../live/Chart";
 import type { LiveState } from "../live/useLive";
@@ -20,6 +20,8 @@ interface Res {
   color: string;
   spark: [number, number | null][];
   sparkMax?: number;
+  /** how full the dial is (0..1); null: no dial (unknown, or not a level) */
+  frac: number | null;
 }
 
 /** A GPU's everyday name ("RTX 4080", "Radeon 780M"); a second identical card gets "(2)" */
@@ -64,7 +66,7 @@ function useResources(s: LiveState, net: NetMode): Res[] {
   return useMemo(() => {
     if (!l) return [];
     const out: Res[] = [];
-    out.push({ id: "cpu", name: "CPU", sub: l.cpuTempC != null ? `${Math.round(l.cpuTempC)} °C` : "", value: pctText(l.cpuPct), color: COLOR.cpu, spark: s.sys.map((p) => [p[0], p[1]]), sparkMax: 100 });
+    out.push({ id: "cpu", name: "CPU", sub: l.cpuTempC != null ? `${Math.round(l.cpuTempC)} °C` : "", value: pctText(l.cpuPct), color: COLOR.cpu, spark: s.sys.map((p) => [p[0], p[1]]), sparkMax: 100, frac: l.cpuPct == null ? null : l.cpuPct / 100 });
     const memPct = (mb: number | null) => (mb == null || !l.memTotalMb ? null : (mb / l.memTotalMb) * 100);
     out.push({
       id: "mem",
@@ -74,22 +76,24 @@ function useResources(s: LiveState, net: NetMode): Res[] {
       color: COLOR.mem,
       spark: s.sys.map((p) => [p[0], memPct(p[2])]),
       sparkMax: 100,
+      frac: memPct(l.memUsedMb) == null ? null : memPct(l.memUsedMb)! / 100,
     });
     const names = l.gpus.map((g) => g.name);
     l.gpus.forEach((g, i) => {
       const n = gpuName(names, i);
-      out.push({ id: `gpu${i}`, name: n.name, sub: `${n.vendor ? n.vendor + " · " : ""}${gpuKind(g)}`, value: pctText(g.latest?.util_pct), color: COLOR.gpu, spark: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), sparkMax: 100 });
+      out.push({ id: `gpu${i}`, name: n.name, sub: `${n.vendor ? n.vendor + " · " : ""}${gpuKind(g)}`, value: pctText(g.latest?.util_pct), color: COLOR.gpu, spark: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), sparkMax: 100, frac: g.latest?.util_pct == null ? null : g.latest.util_pct / 100 });
     });
     out.push({
       id: "net",
       name: "Network",
       sub: net.state === "paused" ? "Paused" : net.state === "off" ? "Not available" : s.rateIn == null ? "" : `↓ ${rate(s.rateIn)}  ↑ ${rate(s.rateOut)}`,
-      value: "",
+      value: net.state === "paused" ? "Paused" : net.state === "off" || s.rateIn == null ? "—" : rate(s.rateIn + (s.rateOut ?? 0)),
+      frac: net.state !== "on" || s.rateIn == null ? null : Math.max(0, Math.min(1, Math.log(Math.max(1, s.rateIn + (s.rateOut ?? 0)) / 500) / Math.log(1e4))),
       color: COLOR.net,
       spark: net.state === "on" ? s.net.map((p) => [p[0], p[1] + p[2]]) : [],
     });
     const n = new Set(l.aiProcesses.map((p) => p.name.replace(/\.exe$/i, ""))).size;
-    out.push({ id: "ai", name: "AI", sub: n ? `${n} program${n === 1 ? "" : "s"} running` : "Nothing running", value: "", color: COLOR.ai, spark: [] });
+    out.push({ id: "ai", name: "AI", sub: n ? `${n} program${n === 1 ? "" : "s"} running` : "Nothing running", value: String(n), color: COLOR.ai, spark: [], frac: null });
     return out;
   }, [l, s.sys, s.gpu, s.net, s.rateIn, s.rateOut, net.state]);
 }
@@ -332,44 +336,67 @@ function plainWords(c: Condition, s: LiveState): string {
   }
 }
 
+/** One dial: a ring that fills with the value, lit only when chosen */
+function Dial({ r, on, onPick, onKey }: { r: Res; on: boolean; onPick: () => void; onKey: (e: React.KeyboardEvent) => void }) {
+  const R = 30;
+  const L = 2 * Math.PI * R * 0.8; // the dial is 80 % of a circle, open at the bottom
+  const k = r.frac == null ? 0 : Math.max(0, Math.min(1, r.frac));
+  return (
+    <button role="tab" aria-selected={on} tabIndex={on ? 0 : -1} className={"ey-dial" + (on ? " on" : "")} onClick={onPick} onKeyDown={onKey} style={{ "--c": r.color } as React.CSSProperties} title={`${r.name}${r.sub ? ` · ${r.sub}` : ""}`}>
+      <svg viewBox="0 0 80 80" aria-hidden="true">
+        <circle cx="40" cy="40" r={R} className="ey-dial-track" strokeDasharray={`${L} 999`} transform="rotate(126 40 40)" />
+        {r.frac != null && <circle cx="40" cy="40" r={R} className="ey-dial-fill" strokeDasharray={`${Math.max(0.001, k * L)} 999`} transform="rotate(126 40 40)" />}
+        {r.id === "ai" && <path d="M40 27l2.6 7.4L50 37l-7.4 2.6L40 47l-2.6-7.4L30 37l7.4-2.6z" className="ey-dial-ai" />}
+      </svg>
+      <span className={"ey-dial-val" + (r.value.length > 5 ? " long" : "")}>{r.id === "ai" ? "" : r.value}</span>
+      <span className="ey-dial-name">{r.name}</span>
+      <span className="ey-dial-sub">{r.id === "ai" ? r.sub : r.id === "net" ? r.sub || "\u00a0" : r.sub || "\u00a0"}</span>
+    </button>
+  );
+}
+
 export default function Monitor({ s, conditions, appName, onOpen, sel, setSel, net = { state: "on" } }: { s: LiveState; conditions: Condition[]; appName: (id: string) => string; onOpen: (where: string) => void; sel: ResId; setSel: (r: ResId) => void; net?: NetMode }) {
   const list = useResources(s, net);
   const lit = conditions.filter((c) => c.state === "caut" || c.state === "warn");
   if (!s.live) return <div className="sm-empty">Starting…</div>;
   const move = (e: React.KeyboardEvent, i: number) => {
-    const j = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : -1;
+    const j = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : -1;
     if (j < 0 || j >= list.length) return;
     e.preventDefault();
     setSel(list[j].id);
     (e.currentTarget.parentElement?.children[j] as HTMLElement | undefined)?.focus();
   };
+  const level = lit.some((c) => c.state === "warn") ? "warn" : lit.length ? "caut" : "";
+  const headline = lit.length ? lit.map((c) => plainWords(c, s)).join(" · ") : quietLine(s);
   return (
-    <div className="sm-monitor">
-      <aside className="sm-list">
-        <p className={"sm-status" + (lit.some((c) => c.state === "warn") ? " warn" : lit.length ? " caut" : "")} role="status">
-          <i aria-hidden="true" />
-          {lit.length ? lit.map((c) => plainWords(c, s)).join(" · ") : "Everything looks normal"}
+    <div className="ey-now">
+      <header className="ey-hero">
+        <p className="ey-caps">
+          <span className={"ey-state " + level} aria-hidden="true" />
+          {lit.length ? "Needs a look" : "Right now"}
         </p>
-        <div role="tablist" aria-orientation="vertical" aria-label="Resources">
-          {list.map((r, i) => (
-            <button key={r.id} role="tab" aria-selected={sel === r.id} tabIndex={sel === r.id ? 0 : -1} className={"sm-res" + (sel === r.id ? " on" : "")} onClick={() => setSel(r.id)} onKeyDown={(e) => move(e, i)}>
-              {r.spark.length > 1 ? <Spark points={r.spark} color={r.color} max={r.sparkMax} now={s.live!.nowMs} /> : (
-                <span className="sm-spark sm-spark-none" aria-hidden="true" style={{ color: r.color }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></svg>
-                </span>
-              )}
-              <span className="sm-rtext">
-                <span className="sm-rname">{r.name}</span>
-                <span className="sm-rsub">{r.sub}</span>
-              </span>
-              <span className="sm-rval">{r.value}</span>
-            </button>
-          ))}
-        </div>
-      </aside>
-      <section className="sm-detail" role="tabpanel">
+        <h2 className="ey-headline" role="status">
+          {headline}
+        </h2>
+      </header>
+      <div className="ey-dials" role="tablist" aria-label="Resources">
+        {list.map((r, i) => (
+          <Dial key={r.id} r={r} on={sel === r.id} onPick={() => setSel(r.id)} onKey={(e) => move(e, i)} />
+        ))}
+      </div>
+      <section className="ey-detail sm-detail" role="tabpanel">
         <Detail id={list.some((r) => r.id === sel) ? sel : "cpu"} s={s} appName={appName} onOpen={onOpen} net={net} />
       </section>
     </div>
   );
+}
+
+/** When nothing is lit: what the computer is mostly doing, in plain words */
+function quietLine(s: LiveState): string {
+  const l = s.live!;
+  const busiestGpu = l.gpus.map((g, i) => [i, g.latest?.util_pct ?? 0] as const).sort((a, b) => b[1] - a[1])[0];
+  if (busiestGpu && busiestGpu[1] >= 50) return `${gpuName(l.gpus.map((g) => g.name), busiestGpu[0]).name} is working hard`;
+  if ((l.cpuPct ?? 0) >= 50) return "The CPU is busy";
+  if ((s.rateIn ?? 0) + (s.rateOut ?? 0) >= 2e6) return "A lot of network traffic";
+  return "Your computer is calm";
 }

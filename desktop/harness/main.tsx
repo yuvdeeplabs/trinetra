@@ -154,6 +154,10 @@ if (view === "simple") {
       </FocusContext.Provider>
     </NavContext.Provider>,
   );
+} else if (view === "halo") {
+  const { default: Halo } = await import("../src/halo/Halo");
+  document.body.style.background = "#05070d";
+  root.render(<div style={{ padding: 28 }}><Halo onDetail={() => {}} /></div>);
 } else if (view === "now") {
   const { default: Now } = await import("../src/live/Now");
   root.render(<Shell><Now appName={(id) => id} /></Shell>);
