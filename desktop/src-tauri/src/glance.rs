@@ -972,6 +972,9 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
     let g = app.state::<Glance>();
     let s = lock(&g.settings).clone();
     let hk = lock(&g.hotkey);
+    // one guard each: temporaries in this struct expression live until its end, so locking the same
+    // mutex twice inside it deadlocked this thread (and left the hotkey locks held)
+    let ohk = lock(&g.overlay_hotkey);
     GlanceSettings {
         hotkey: s.hotkey,
         default_hotkey: settings::DEFAULT_HOTKEY,
@@ -987,8 +990,8 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
         overlay_monitor: s.overlay_monitor,
         overlay_offset: s.overlay_offset,
         overlay_hotkey: s.overlay_hotkey,
-        overlay_hotkey_active: lock(&g.overlay_hotkey).active.is_some(),
-        overlay_hotkey_error: lock(&g.overlay_hotkey).error.clone(),
+        overlay_hotkey_active: ohk.active.is_some(),
+        overlay_hotkey_error: ohk.error.clone(),
         default_overlay_hotkey: settings::DEFAULT_OVERLAY_HOTKEY,
         overlay_hide_over_trinetra: s.overlay_hide_over_trinetra,
         live_windows: cfg!(feature = "ai"),
