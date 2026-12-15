@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [dev/v0.4, main]
   workflow_dispatch:
+    inputs:
+      features:
+        description: "Cargo features for the desktop app (e.g. ai, for experimental test artifacts); empty for the shipped build"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -85,7 +90,7 @@ jobs:
         working-directory: desktop
         run: |
           npm ci
-          npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+          npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ inputs.features && format('--features {0}', inputs.features) || '' }}
       - name: Portable build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
