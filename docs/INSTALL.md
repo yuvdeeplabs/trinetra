@@ -14,13 +14,14 @@ What each platform supports and how it was validated: [`COMPATIBILITY.md`](COMPA
 
 ## v0.5.0-rc.2 (release candidate, Windows, not published)
 
-Built locally from `experimental/ai-observability` (`c731289`); not on the releases page until
+Built locally from `experimental/ai-observability` (`6b259a9`); not on the releases page until
 the owner approves. A redesigned app: four destinations (Now, Bindu, River, Halo) with Settings
 behind the gear and tools in the "⋯" menu; Halo shows the last hour, day or week as a clock face.
 Installs over rc.1 or v0.4 the same way; history is kept.
 
 - **Installer:** `Trinetra_0.5.0-rc.2_x64-setup.exe`, SHA-256
-  `946489d4e1bba0af10870a51d172e066a9cb862a4b451aad73994939f20d39f6`.
+  `2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f`. Linux and macOS test builds:
+  [VALIDATION-v0.5.md](VALIDATION-v0.5.md).
 
 ## v0.5.0-rc.1 (release candidate, Windows, not published)
 

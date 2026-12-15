@@ -1,18 +1,35 @@
 # Known issues and limitations (v0.5.0-rc.2, not published)
 
-Built locally from `experimental/ai-observability` (`c731289`, docs `c40a471`); not released. Everything in the v0.4
+Built locally from `experimental/ai-observability` (`6b259a9`); not released. Everything in the v0.4
 list below still applies. Additional for v0.5.0-rc.2:
+
+## Acceptance results (Windows, one laptop: RTX 4080 Laptop + Radeon 780M)
+
+| Test | Result |
+|---|---|
+| **Installer** | Run on the isolated review variant (same source, separate name, identifier and binary), with a copy of real v0.4 history. Upgrade v0.4.0-rc.1 → rc.2 and rc.1 → rc.2: history (20 periods, same first period), stored preferences, hotkey, overlay position and the AI switch were kept. Same-version reinstall: OK. Uninstall: app folder, uninstall entry and Start menu shortcut removed, no autostart entry left, data folder kept. The real installer wasn't run, because it would replace the owner's installation. |
+| **Defect found and fixed** | `glance_settings` deadlocked on the overlay hotkey lock (since rc.1, `5624b0c`): Settings couldn't load the widget and overlay state, and hotkey changes could block. Fixed in `6b259a9`; a scan of the whole codebase found no other statement locking the same mutex twice. |
+| **Widget and overlay** | Switched from Settings in the real app. The widget shows live values and reopens after a restart. The overlay shows one line, is always on top, click-through and never takes focus. Both are closed again. |
+| **AI tracking off** | After switching off and restarting: AI not running; resource samples every 2 s while watched; network monitoring running (15 apps, live rates). |
+| **Local-only** | Trinetra's code made no external connection, and no AI service is needed (AI tracking works on local capture and the local receiver). |
+| **Idle, all windows closed** | 1.7–2.1 % of one core, about 64 MB private memory; WebView2 processes exit. Resource sampling slows to 10 s. |
+| **Overlay only (as during a game)** | 3.4–3.7 % of one core; 3D engine 0.04 %. |
+| **Pages** | Now 4.4 %, Mosaic 5.3 %, Halo 2.7 % of one core with the window open. |
+| **CI** | `ai-experimental` green on Windows, Linux and macOS for `6b259a9`. Linux and macOS `ai` builds made for manual testing ([VALIDATION-v0.5.md](VALIDATION-v0.5.md)). |
+
+## Open limitations
 
 | Area | Status |
 |---|---|
-| **Linux and macOS** | **Supported, not tested:** CI builds, lints and runs the unit tests on Linux and macOS (Apple Silicon) for every commit. The rc.2 interface (Now, Bindu, River, Halo, Mosaic, Settings) has never been run on a real Linux or macOS desktop. macOS Intel: never launched. |
-| **Gaming benchmarks** | Not performed. The overlay's and background sampler's effect on game frame rates and frame times is unmeasured for any build. |
-| **Hardware** | Tested on one Windows laptop only (RTX 4080 Laptop + Radeon 780M). No desktop GPU, Intel GPU, Apple Silicon GPU or CPU-only system has been run. |
-| **Desktop widget and in-game overlay switches (Settings)** | Wired to the same commands as before, and checked in the fixtures harness only. They weren't switched in the real app, so as not to open windows on the owner's desktop. |
-| **Measured cost (Windows, window visible)** | Now 4.4 %, Mosaic 5.3 %, Halo 2.7 % of one core (app plus WebView2); app private memory about 66 MB. Resource sampling is every 2 s while a live view is open, 10 s otherwise (Halo reads stored history). |
-| **Halo on a new install** | Draws only the time Trinetra has recorded; unrecorded time is a dotted ring, never zero, so a fresh install shows a mostly dotted face. |
+| **Game performance** | **Not measured.** The CS2 benchmark needs PresentMon and an administrator terminal (steps in [VALIDATION-v0.5.md](VALIDATION-v0.5.md)). Only Trinetra's own cost while a game would run is measured (above), not its effect on frame rate or frame times. |
+| **Linux and macOS** | **Supported, not tested.** CI builds, lints and runs unit tests on every commit. The macOS app starts on a CI machine and shows Welcome. On Linux, CI only shows the process staying alive: the virtual display has no window manager and the screenshot is blank, as it was for v0.4. Never run on a real desktop; macOS Intel never launched. |
+| **WebView2 connections to Microsoft** | Microsoft's WebView2 runtime process (part of Windows, not Trinetra's code) keeps two HTTPS connections to a Microsoft address (52.96.0.0/14) while a Trinetra window is open, even with Tauri's defaults (SmartScreen off). Very likely the same in v0.4 (same WebView2 configuration); not yet examined. Owner decision: accept and document, or investigate WebView2 options before release. |
+| **Overlay shortcut on this laptop** | Another application already holds Ctrl+Alt+Shift+O, so the shortcut isn't registered. Trinetra says so in Widget and overlay options. The Settings text still names the default shortcut. |
+| **Network pause** | Not kept across restarts, as in every version: monitoring resumes when Trinetra starts. |
+| **Hardware** | One Windows laptop only; no desktop, Intel or Apple GPU, and no CPU-only system. |
+| **Long-running stability** | No 8-hour idle soak for rc.2 (`experiments/validation/idle-soak.ps1`). |
 | **Narrow windows** | Long Mosaic selector names are cut short (full name on hover). |
-| **Installer** | rc.2's installer was built but not run through the isolated upgrade test again (rc.1's test covers the same installer configuration). The rc.2 review variant was installed and run. |
+| **Halo on a new install** | Mostly a dotted ring until Trinetra has recorded some history. Correct, but it looks empty at first. |
 
 ## Carried over from v0.5.0-rc.1
 
