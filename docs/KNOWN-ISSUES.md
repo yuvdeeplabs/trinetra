@@ -1,7 +1,20 @@
-# Known issues and limitations (v0.5.0-rc.1, not published)
+# Known issues and limitations (v0.5.0-rc.2, not published)
 
-Built locally from `experimental/ai-observability` (`361b2e4`); not released. Everything in the v0.4
-list below still applies. Additional for v0.5.0-rc.1:
+Built locally from `experimental/ai-observability` (`c731289`, docs `c40a471`); not released. Everything in the v0.4
+list below still applies. Additional for v0.5.0-rc.2:
+
+| Area | Status |
+|---|---|
+| **Linux and macOS** | **Supported, not tested:** CI builds, lints and runs the unit tests on Linux and macOS (Apple Silicon) for every commit. The rc.2 interface (Now, Bindu, River, Halo, Mosaic, Settings) has never been run on a real Linux or macOS desktop. macOS Intel: never launched. |
+| **Gaming benchmarks** | Not performed. The overlay's and background sampler's effect on game frame rates and frame times is unmeasured for any build. |
+| **Hardware** | Tested on one Windows laptop only (RTX 4080 Laptop + Radeon 780M). No desktop GPU, Intel GPU, Apple Silicon GPU or CPU-only system has been run. |
+| **Desktop widget and in-game overlay switches (Settings)** | Wired to the same commands as before, and checked in the fixtures harness only. They weren't switched in the real app, so as not to open windows on the owner's desktop. |
+| **Measured cost (Windows, window visible)** | Now 4.4 %, Mosaic 5.3 %, Halo 2.7 % of one core (app plus WebView2); app private memory about 66 MB. Resource sampling is every 2 s while a live view is open, 10 s otherwise (Halo reads stored history). |
+| **Halo on a new install** | Draws only the time Trinetra has recorded; unrecorded time is a dotted ring, never zero, so a fresh install shows a mostly dotted face. |
+| **Narrow windows** | Long Mosaic selector names are cut short (full name on hover). |
+| **Installer** | rc.2's installer was built but not run through the isolated upgrade test again (rc.1's test covers the same installer configuration). The rc.2 review variant was installed and run. |
+
+## Carried over from v0.5.0-rc.1
 
 | Area | Status |
 |---|---|
