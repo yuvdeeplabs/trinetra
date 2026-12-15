@@ -218,3 +218,33 @@ button.sm-paused { border: 1px solid rgba(238, 194, 126, 0.35); background: rgba
   .ey-what { display: none; }
 }
 .ey-dial-val.long { font-size: 12.5px; top: 43px; }
+/* over Bindu: name and lenses together at the top left, clear of Bindu's own panel */
+.ey-lensbar.floating { justify-content: flex-start; gap: 28px; right: auto; }
+.ey-lensbar.inpage { max-width: none; padding: 0 0 14px; }
+
+/* ---------- Settings, Timeline and the shared pieces, in the same language ---------- */
+.sm-scrim { background: rgba(2, 3, 8, 0.55); backdrop-filter: blur(2px); }
+.sm-settings { background: linear-gradient(180deg, #0f1528, #090d18); border-left: 1px solid var(--ey-line); padding: 22px 26px; box-shadow: -30px 0 80px rgba(0, 0, 0, 0.5); }
+.sm-settings h2 { font-weight: 300; font-size: 24px; letter-spacing: -0.01em; }
+.sm-settings h3 { color: var(--ey-gold); opacity: 0.85; letter-spacing: 0.16em; font-size: 11px; margin-top: 26px; }
+.sm-settings .sm-row { border-bottom-color: var(--ey-line); padding: 12px 0; }
+.sm-settings .sm-rowh { color: var(--ey-ink-3); }
+.sm-settings .sm-link, .sm-settings a, .sm-about button { color: var(--ey-gold); }
+/* switches */
+.sm-row input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; width: 36px; height: 20px; border-radius: 999px; background: rgba(233, 237, 244, 0.1); border: 1px solid var(--ey-line); cursor: pointer; transition: background 0.25s; }
+.sm-row input[type="checkbox"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ey-ink-2); transition: transform 0.25s, background 0.25s; }
+.sm-row input[type="checkbox"]:checked { background: rgba(238, 194, 126, 0.25); border-color: rgba(238, 194, 126, 0.5); }
+.sm-row input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--ey-gold); box-shadow: 0 0 8px var(--ey-gold); }
+.sm-row input[type="checkbox"]:focus-visible { outline: 1.5px solid var(--ey-gold); outline-offset: 2px; }
+.sm-row input[type="checkbox"]:disabled { opacity: 0.4; cursor: default; }
+.sm-btn { border-color: var(--ey-line); border-radius: 999px; padding: 6px 14px; }
+.sm-btn:hover { border-color: rgba(238, 194, 126, 0.4); }
+.sm-app .spx-surface { border-color: var(--ey-line); border-radius: 18px; }
+.sm-app .spx-seg { background: rgba(255, 255, 255, 0.035); border-color: var(--ey-line); border-radius: 999px; padding: 3px; }
+.sm-app .spx-seg button { border-radius: 999px; }
+.sm-app .sm-history .seg, .sm-app .sm-history [role="group"] { border-radius: 999px; }
+.sm-upick:hover { color: var(--ey-gold); }
+.sm-app .back { color: var(--ey-gold); }
+@media (prefers-reduced-motion: reduce) { .sm-row input[type="checkbox"], .sm-row input[type="checkbox"]::after { transition: none; } }
+.sm-app .spx-panel { background: linear-gradient(180deg, rgba(20, 27, 46, 0.55), rgba(10, 14, 24, 0.35)); border-color: var(--ey-line); border-radius: 18px; padding: 16px 18px; }
+.sm-app .spx-panel .caps { color: var(--ey-gold); opacity: 0.85; letter-spacing: 0.16em; font-size: 11px; }

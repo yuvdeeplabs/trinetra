@@ -119,7 +119,7 @@ function MonitorPage({ snapshot, appName, onOpen, onResume }: { snapshot: NowSna
   return (
     <>
       <h1 className="sr-only" tabIndex={-1}>
-        Monitor
+        Now
       </h1>
       <GapNotice s={snapshot} />
       <Monitor s={s} conditions={conditions} appName={appName} onOpen={onOpen} sel={sel} setSel={setSel} net={net} />
@@ -318,10 +318,12 @@ export default function App() {
             : (NAV.find((s) => s.id === f.section)?.label ?? HOME_NAMES[f.section] ?? PAGE_NAMES[f.section] ?? f.section);
 
   let page;
+  const lensBar = (inPage?: boolean) => lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} inPage={inPage} onLens={(k) => setStack([{ section: k as Section }])} />;
   const immersive = onboarded && !!snapshot && top.section === "bindu";
   // the destination of the page at the bottom of the stack, and whether its lenses are showing
   const dest = aiBuilt ? destOf(stack[0].section) : null;
-  const lensTop = !!dest && stack.length === 1 && onboarded && !!snapshot;
+  // (a destination with a single lens, River, has nothing to switch: its page names itself)
+  const lensTop = !!dest && stack.length === 1 && onboarded && !!snapshot && DESTS.find((d) => d.id === dest)!.lenses.length > 1;
   if (!onboarded) {
     page = (
       <Welcome
@@ -442,9 +444,9 @@ export default function App() {
               />
             )}
             <main className={home ? "sm-main" : immersive ? "content immersive sm-main" : "content sm-main"} ref={content}>
-              {lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} onLens={(k) => setStack([{ section: k as Section }])} />}
               {home ? (
                 <>
+                  {lensBar()}
                   {stack.length > 1 && (
                     <button type="button" className="back sm-homeback" onClick={back}>
                       <span aria-hidden="true">‹ </span>
@@ -455,6 +457,7 @@ export default function App() {
                 </>
               ) : immersive ? (
                 <>
+                  {lensBar()}
                   {stack.length > 1 && (
                     <button type="button" className="back sm-floatback" onClick={back}>
                       <span aria-hidden="true">‹ </span>
@@ -465,6 +468,7 @@ export default function App() {
                 </>
               ) : (
                 <div className="page">
+                  {lensBar(true)}
                   {stack.length > 1 && (
                     <button type="button" className="back" onClick={back}>
                       <span aria-hidden="true">‹ </span>

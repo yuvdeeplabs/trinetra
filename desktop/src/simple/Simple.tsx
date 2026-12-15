@@ -138,10 +138,10 @@ export function TopBar({ tab, onTab, paused, onResume, onSettings, onTool }: { t
 }
 
 /** The lenses of a destination, with what it shows in plain words */
-export function LensBar({ tab, section, onLens, floating }: { tab: Tab; section: string; onLens: (section: string) => void; floating?: boolean }) {
+export function LensBar({ tab, section, onLens, floating, inPage }: { tab: Tab; section: string; onLens: (section: string) => void; floating?: boolean; inPage?: boolean }) {
   const d = DESTS.find((x) => x.id === tab)!;
   return (
-    <div className={"ey-lensbar" + (floating ? " floating" : "")}>
+    <div className={"ey-lensbar" + (floating ? " floating" : "") + (inPage ? " inpage" : "")}>
       <p className="ey-what">{d.what}</p>
       {d.lenses.length > 1 && (
         <div className="ey-lenses" role="group" aria-label={`${d.label} views`}>
