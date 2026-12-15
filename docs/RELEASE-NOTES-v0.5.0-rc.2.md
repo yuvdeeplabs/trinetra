@@ -1,58 +1,84 @@
-# Trinetra v0.5.0-rc.2 (Windows pre-release): draft notes
+**Trinetra is a universal, local-first system observatory.** It shows what your computer is doing,
+who is using it and what it is talking to: processor, memory, graphics cards, network and, if you
+choose, AI activity, in one place and on your own machine.
 
-**Draft, not published.** A pre-release for Windows 10/11 x64, built from `6b259a9` on
-`experimental/ai-observability`. v0.2.0 stays the stable *Latest* release and v0.4.0-rc.1 the public beta.
+> **Experimental pre-release, Windows 10/11 x64 only.** For people who want to try what is next and
+> report what breaks. The stable release is still
+> [v0.2.0](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0).
+> The installer is not code-signed, and games, Linux and macOS have not been validated (see below).
 
-Trinetra now watches the whole computer, not only its network: processor, memory, graphics cards,
-network and, if you turn it on, AI activity.
+## Four ways to look at your computer
+- **Now:** how the computer is doing at this moment. Processor, memory, each graphics card, network
+  and AI on one page, with an Instruments view and the programs using the most.
+- **Bindu:** who talks to whom. Your apps, the services they reach and the networks that carry them,
+  drawn as live light around a central eye.
+- **River:** traffic as it flows, one lane per app, so you can go back to a moment and ask what it was.
+- **Halo:** the rhythm of your days. The last hour, day or week as a clock face.
 
-## New since v0.4.0-rc.1
-- **Four main views:** **Now** (how the computer is doing), **Bindu** (apps, services and networks as
-  live light), **River** (traffic over time) and **Halo** (the last hour, day or week as a clock face).
-  The other tools are in the "⋯" menu, and Settings is behind the gear.
-- **Resource monitoring:** processor, memory and each GPU by name, with temperature and power where
-  Windows exposes them. A reading that isn't available says so and is never shown as zero.
-- **Mosaic:** which programs hold the processor, memory, GPUs and network.
-- **Desktop widget and overlay:** live readings on the desktop, or one click-through line on top of
-  other windows. Both are off until you switch them on.
-- **AI observability, off by default:** which apps use AI services, where inference runs, and what
-  agents report to a receiver on this computer. Prompts and responses are not recorded, and no
-  external AI service is needed.
+## And the closer views
+- **Mosaic** (in Now): which programs hold the processor, memory, graphics cards and network, sized
+  by their share. What can't be attributed is drawn as such.
+- **Metro** (in Bindu): a transit map from apps to services to networks.
+- **Waterfall** (*Agent runs* in the "⋯" menu): an AI agent's task, step by step on its own time axis.
+- **Hardware monitoring:** processor, memory and every graphics card by name, with temperature and
+  power where Windows exposes them. A reading that isn't available says so and is never shown as zero.
+- **Network intelligence:** the app, service, network owner and country behind each connection, address
+  and domain lookup, packet headers decoded, and data used per app. Observed, inferred and unknown
+  are kept apart.
+- **Desktop widget:** live readings that stay on your desktop.
+- **Gaming overlay:** one click-through line of processor, graphics and network readings. It is an
+  ordinary window that injects nothing into the game, so it needs borderless or windowed mode.
 
-## Fixed since v0.5.0-rc.1 (not published)
-- Settings could hang while loading the widget and overlay state, and block shortcut changes.
-- Now and Mosaic redrew continuously between samples.
+## AI observability (experimental, off by default)
+Turn it on in Settings to see which apps use AI services, where inference runs (this computer, your
+network or the cloud) and, for agents that report it, model calls, tokens, costs and steps.
+
+- It works on local capture plus an optional receiver on this computer. No external AI service is needed.
+- Prompts and responses are not recorded.
+- Some of it is inferred from traffic patterns and is labelled that way. Expect gaps and changes
+  between versions.
+- Left off, resource and network monitoring work in full.
 
 ## Install or upgrade
 1. Install [Npcap](https://npcap.com/#download) if you don't have it.
-2. Quit Trinetra from the tray if it is running.
-3. Run `Trinetra_0.5.0-rc.2_x64-setup.exe`. It installs for your account only, over v0.4 or rc.1;
-   history and settings are kept.
+2. If Trinetra is running, quit it from the tray.
+3. Run `Trinetra_0.5.0-rc.2_x64-setup.exe`. It installs for your account only, without administrator
+   rights, over v0.4.0-rc.1 if you have it. History and settings are kept.
 
-**The installer is not code-signed**, so Windows SmartScreen will warn about an unknown publisher.
-Check the download first: `Get-FileHash .\Trinetra_0.5.0-rc.2_x64-setup.exe -Algorithm SHA256`
+**The installer is not code-signed.** Windows SmartScreen will warn about an unknown publisher. Check
+the file before you run it: `Get-FileHash .\Trinetra_0.5.0-rc.2_x64-setup.exe -Algorithm SHA256`
 
 ```
 2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f  Trinetra_0.5.0-rc.2_x64-setup.exe
 ```
 
-## Privacy
-Trinetra is **local-first**: it analyses and stores everything on your computer, with no account,
-cloud service or telemetry of its own, and it makes internet lookups only when you click for them.
-That describes Trinetra's own code, not everything that runs with it. Microsoft's **WebView2 runtime**,
-which draws the windows, connects to Microsoft 365 servers (`substrate.office.com`) by itself when a
-window opens. Trinetra doesn't request this and can't see what is sent. Details:
-[PRIVACY.md](PRIVACY.md#microsoft-webview2-windows).
+## Privacy, stated precisely
+Trinetra's own code has no account, cloud service or telemetry. It analyses and stores everything on
+your computer, and makes internet lookups only when you click for them.
 
-## Tested
-On one Windows 11 laptop (RTX 4080 Laptop and Radeon 780M): the in-place upgrade of a real rc.1
-installation, and upgrades from v0.4.0-rc.1 and rc.1, reinstall and uninstall with an isolated copy.
-With all windows closed, Trinetra used 1.7 to 2.1 % of one processor core and about 64 MB.
+That does not cover everything that runs with it. Microsoft's **WebView2 runtime**, the Windows
+component that draws the interface, connects to Microsoft 365 servers (`substrate.office.com`) by itself
+while a Trinetra window is open. Trinetra doesn't request this. The content is encrypted and its purpose
+is not known, and we found no documented setting that stops it. The connections end when all of
+Trinetra's windows are closed.
+[What was observed, and the controls Microsoft documents](https://github.com/yuvdeeplabs/trinetra/blob/experimental/ai-observability/docs/PRIVACY.md#microsoft-webview2-windows)
 
-## Not tested yet
-- **Games:** the effect on frame rate and frame times has not been measured.
-- **Linux and macOS:** not part of this pre-release. Test builds exist, but have only run on CI machines
-  ([checklist](VALIDATION-v0.5.md)).
-- **Other Windows hardware**, and runs of 8 hours or more.
+## What has been tested
+On one Windows 11 laptop (GeForce RTX 4080 Laptop and Radeon 780M):
+- installing, upgrading from v0.4.0-rc.1 with history and settings kept, reinstalling and uninstalling;
+- the widget and overlay on the desktop;
+- cost with all windows closed: 1.7 to 2.1 % of one processor core and about 64 MB of memory.
 
-Everything else: [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
+## What has not
+- **Games:** the overlay has not been tested in a game, and the effect on frame rate is unmeasured.
+- **Linux and macOS:** no builds are offered yet; native testing is still to be done.
+- **Other Windows hardware**, including Intel graphics and computers without a graphics card.
+- **Long runs** of 8 hours or more.
+
+Processor temperature is not available on Windows without administrator rights.
+[All known issues](https://github.com/yuvdeeplabs/trinetra/blob/experimental/ai-observability/docs/KNOWN-ISSUES.md) ·
+[Report a problem](https://github.com/yuvdeeplabs/trinetra/issues)
+
+Built from [`6b259a9`](https://github.com/yuvdeeplabs/trinetra/commit/6b259a9836ebd1822dfe328f695df4b3358989f1).
+Trinetra is based on [Sniffnet](https://github.com/GyulyVGC/sniffnet) by Giuliano Bellini and
+contributors. MIT License.

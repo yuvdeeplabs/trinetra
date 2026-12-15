@@ -1,6 +1,7 @@
-# Known issues and limitations (v0.5.0-rc.2, not published)
+# Known issues and limitations (v0.5.0-rc.2, experimental pre-release)
 
-Built locally from `experimental/ai-observability` (`6b259a9`); not released. Everything in the v0.4
+[Published](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.2) for Windows on December 15, 2026, built from
+`6b259a9` on `experimental/ai-observability`. Everything in the v0.4
 list below still applies. Additional for v0.5.0-rc.2:
 
 ## Acceptance results (Windows, one laptop: RTX 4080 Laptop + Radeon 780M)

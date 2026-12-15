@@ -12,15 +12,15 @@ What each platform supports and how it was validated: [`COMPATIBILITY.md`](COMPA
 | Linux x64 (Ubuntu 24.04 and similar) | `Trinetra_0.4.0-rc.1_amd64.deb`, `Trinetra_0.4.0-rc.1_amd64.AppImage` | Beta: collectors validated on a real machine; desktop session not yet tested |
 | macOS 12+ | `Trinetra_0.4.0-rc.1_aarch64.dmg` (Apple Silicon), `Trinetra_0.4.0-rc.1_x64.dmg` (Intel) | Experimental: CI virtual machines only (Intel build not launched); not signed or notarized |
 
-## v0.5.0-rc.2 (release candidate, Windows, not published)
+## v0.5.0-rc.2 (experimental pre-release, Windows)
 
-Built locally from `experimental/ai-observability` (`6b259a9`); not on the releases page until
-the owner approves. A redesigned app: four destinations (Now, Bindu, River, Halo) with Settings
+Published as an experimental [pre-release](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.2) on December 15, 2026, built from `6b259a9`
+on `experimental/ai-observability`. A redesigned app: four destinations (Now, Bindu, River, Halo) with Settings
 behind the gear and tools in the "⋯" menu; Halo shows the last hour, day or week as a clock face.
 Installs over rc.1 or v0.4 the same way; history is kept.
 
 - **Installer:** `Trinetra_0.5.0-rc.2_x64-setup.exe`, SHA-256
-  `2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f`. Draft release
+  `2ff2880c0393db2b9780b00cd69109ebd7292ce55c30e6cd0fcd5177c833212f`. Release
   notes: [RELEASE-NOTES-v0.5.0-rc.2.md](RELEASE-NOTES-v0.5.0-rc.2.md). Linux and macOS test builds:
   [VALIDATION-v0.5.md](VALIDATION-v0.5.md).
 
