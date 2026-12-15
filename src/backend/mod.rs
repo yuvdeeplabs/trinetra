@@ -434,7 +434,7 @@ fn acquire_writer_lock_within(dir: &std::path::Path, patience: Duration) -> Resu
 /// when the app is about to exit; capture stops.
 pub fn shutdown() {
     #[cfg(feature = "ai")]
-    let _ = ai::shutdown(std::time::Duration::from_secs(3));
+    let _ = ai::shutdown_all(std::time::Duration::from_secs(3));
     accounting::shutdown();
     #[cfg(target_os = "linux")]
     crate::networking::capture_helper::stop_all();

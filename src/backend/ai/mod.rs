@@ -343,12 +343,43 @@ pub(crate) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Stops every AI thread (capture worker flushes usage, receiver drains its store queue) and waits
-/// up to `timeout`. Returns the names of threads still running when it gave up.
+// Resource monitoring (CPU, memory, GPU sampler and network health probes) has its own stop flag:
+// turning AI observability off must not stop it; only the app's exit does.
+static RES_STOP: AtomicBool = AtomicBool::new(false);
+static RES_THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// True once the app is exiting: resource monitoring threads exit their loops.
+pub(crate) fn resources_stopping() -> bool {
+    RES_STOP.load(Ordering::Relaxed)
+}
+
+/// Spawns a named resource-monitoring thread that only `shutdown_all` stops.
+pub(crate) fn spawn_resource(name: &str, f: impl FnOnce() + Send + 'static) {
+    if let Ok(h) = std::thread::Builder::new().name(name.into()).spawn(f) {
+        RES_THREADS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(h);
+    }
+}
+
+/// Stops every AI observability thread (capture worker flushes usage, receiver drains its store
+/// queue) and waits up to `timeout`; resource monitoring keeps running. Returns the names of
+/// threads still running when it gave up.
 pub fn shutdown(timeout: Duration) -> Vec<String> {
     STOP.store(true, Ordering::Relaxed);
+    join(&THREADS, Instant::now() + timeout)
+}
+
+/// The app is exiting: stops AI observability and resource monitoring, waiting up to `timeout`.
+pub fn shutdown_all(timeout: Duration) -> Vec<String> {
     let deadline = Instant::now() + timeout;
-    let threads: Vec<_> = std::mem::take(&mut *THREADS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    STOP.store(true, Ordering::Relaxed);
+    RES_STOP.store(true, Ordering::Relaxed);
+    let mut late = join(&THREADS, deadline);
+    late.extend(join(&RES_THREADS, deadline));
+    late
+}
+
+fn join(list: &Mutex<Vec<std::thread::JoinHandle<()>>>, deadline: Instant) -> Vec<String> {
+    let threads: Vec<_> = std::mem::take(&mut *list.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     let mut late = vec![];
     for h in threads {
         while !h.is_finished() && Instant::now() < deadline {

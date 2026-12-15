@@ -481,7 +481,7 @@ pub fn start(db: Option<PathBuf>) {
     if STARTED.set(()).is_err() {
         return;
     }
-    super::spawn("ai-hw", move || collect(db));
+    super::spawn_resource("ai-hw", move || collect(db));
 }
 
 #[allow(clippy::too_many_lines)]
@@ -561,7 +561,7 @@ fn collect(db: Option<PathBuf>) {
     loop {
         let slept = std::time::Instant::now();
         // wake early when someone starts watching or AI starts, so the period adapts at once
-        while slept.elapsed() < period && !super::stopping() {
+        while slept.elapsed() < period && !super::resources_stopping() {
             std::thread::sleep(Duration::from_millis(250));
             let n = now_ns();
             let urgent = n - LAST_WATCH.load(Ordering::Relaxed) < WATCH_NS || n - LAST_ACTIVITY.load(Ordering::Relaxed) < ACTIVE_NS;
@@ -569,7 +569,7 @@ fn collect(db: Option<PathBuf>) {
                 break;
             }
         }
-        if super::stopping() {
+        if super::resources_stopping() {
             flush_minutes(store.as_ref(), &mut minute, &names, i64::MAX);
             flush_sys(store.as_ref(), &mut sys_acc, i64::MAX);
             return;

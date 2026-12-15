@@ -7,7 +7,7 @@ import { text } from "./platform";
 const STEPS = ["Welcome", "Seeing network activity", "Ready"];
 
 /** First-run guide: what the app sees, what it needs, and what stays private. */
-export default function Welcome({ snapshot, onDone }: { snapshot: NowSnapshot | null; onDone: () => void }) {
+export default function Welcome({ snapshot, onDone, simple = false }: { snapshot: NowSnapshot | null; onDone: () => void; simple?: boolean }) {
   const [step, setStep] = useState(0);
   const capture = snapshot?.state;
 
@@ -62,7 +62,14 @@ export default function Welcome({ snapshot, onDone }: { snapshot: NowSnapshot | 
         </ul>
       )}
 
-      {step === 2 && (
+      {step === 2 && simple && (
+        <p className="lead">
+          <b>Monitor</b> shows what your computer is doing right now: CPU, memory, graphics, network and AI. <b>History</b>{" "}
+          shows the last 14 days. <b>Explore</b> has visual views and deeper tools. Whatever Trinetra can’t measure is
+          marked “Not available”, never shown as zero.
+        </p>
+      )}
+      {step === 2 && !simple && (
         <p className="lead">
           Network Metro shows where your traffic goes right now; Packet River, Atlas and Packets go deeper. Services are
           named from what the network shows (DNS, TLS and QUIC server names); anything Trinetra can’t confirm is marked

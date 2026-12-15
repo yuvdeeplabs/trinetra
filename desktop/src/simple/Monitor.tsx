@@ -22,6 +22,18 @@ interface Res {
   sparkMax?: number;
 }
 
+/** A GPU's everyday name ("RTX 4080", "Radeon 780M"); a second identical card gets "(2)" */
+export function gpuName(names: string[], i: number): { name: string; vendor: string; kind: string; laptop: boolean } {
+  const parts = names.map(gpuParts);
+  const { model, vendor, form } = parts[i];
+  const twin = parts.filter((p) => p.model === model).length > 1;
+  return { name: twin ? `${model} (${parts.slice(0, i + 1).filter((p) => p.model === model).length})` : model, vendor, kind: "", laptop: form === "laptop" };
+}
+const gpuKind = (g: { vramTotalMb: number | null; latest: { mem_total_mb: number | null } | null }) => (g.vramTotalMb ?? g.latest?.mem_total_mb ? "dedicated" : "integrated");
+
+/** Network monitoring as the app knows it: running, paused by the user, or not available */
+export type NetMode = { state: "on" } | { state: "paused"; resume: () => void } | { state: "off"; why: string };
+
 const pctText = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v)}%`);
 
 function Spark({ points, color, max, now }: { points: [number, number | null][]; color: string; max?: number; now: number }) {
@@ -47,7 +59,7 @@ function Spark({ points, color, max, now }: { points: [number, number | null][];
   );
 }
 
-function useResources(s: LiveState): Res[] {
+function useResources(s: LiveState, net: NetMode): Res[] {
   const l = s.live;
   return useMemo(() => {
     if (!l) return [];
@@ -63,32 +75,35 @@ function useResources(s: LiveState): Res[] {
       spark: s.sys.map((p) => [p[0], memPct(p[2])]),
       sparkMax: 100,
     });
+    const names = l.gpus.map((g) => g.name);
     l.gpus.forEach((g, i) => {
-      const { model } = gpuParts(g.name);
-      out.push({ id: `gpu${i}`, name: `GPU ${i}`, sub: model, value: pctText(g.latest?.util_pct), color: COLOR.gpu, spark: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), sparkMax: 100 });
+      const n = gpuName(names, i);
+      out.push({ id: `gpu${i}`, name: n.name, sub: `${n.vendor ? n.vendor + " · " : ""}${gpuKind(g)}`, value: pctText(g.latest?.util_pct), color: COLOR.gpu, spark: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), sparkMax: 100 });
     });
     out.push({
       id: "net",
       name: "Network",
-      sub: s.rateIn == null ? "" : `↓ ${rate(s.rateIn)}  ↑ ${rate(s.rateOut)}`,
+      sub: net.state === "paused" ? "Paused" : net.state === "off" ? "Not available" : s.rateIn == null ? "" : `↓ ${rate(s.rateIn)}  ↑ ${rate(s.rateOut)}`,
       value: "",
       color: COLOR.net,
-      spark: s.net.map((p) => [p[0], p[1] + p[2]]),
+      spark: net.state === "on" ? s.net.map((p) => [p[0], p[1] + p[2]]) : [],
     });
     const n = new Set(l.aiProcesses.map((p) => p.name.replace(/\.exe$/i, ""))).size;
     out.push({ id: "ai", name: "AI", sub: n ? `${n} program${n === 1 ? "" : "s"} running` : "Nothing running", value: "", color: COLOR.ai, spark: [] });
     return out;
-  }, [l, s.sys, s.gpu, s.net, s.rateIn, s.rateOut]);
+  }, [l, s.sys, s.gpu, s.net, s.rateIn, s.rateOut, net.state]);
 }
 
 /** One line of "Using the most" */
 interface Row {
+  /** set when the row opens a page of its own (network apps) */
+  id?: string;
   name: string;
   value: number;
   text: string;
 }
 
-function Users({ rows, max, color, note }: { rows: Row[]; max: number; color: string; note?: string }) {
+function Users({ rows, max, color, note, onPick }: { rows: Row[]; max: number; color: string; note?: string; onPick?: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, 5);
   return (
@@ -99,8 +114,14 @@ function Users({ rows, max, color, note }: { rows: Row[]; max: number; color: st
       ) : (
         <ul>
           {shown.map((r) => (
-            <li key={r.name}>
-              <span className="sm-uname">{r.name}</span>
+            <li key={r.id ?? r.name}>
+              {r.id && onPick ? (
+                <button className="sm-uname sm-upick" onClick={() => onPick(r.id!)} title={`Open ${r.name}`}>
+                  {r.name}
+                </button>
+              ) : (
+                <span className="sm-uname">{r.name}</span>
+              )}
               <span className="sm-ubar" aria-hidden="true">
                 <i style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: color }} />
               </span>
@@ -134,7 +155,7 @@ const unknown = (why: string) => (
   </span>
 );
 
-function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: (id: string) => string; onOpen: (where: string) => void }) {
+function Detail({ id, s, appName, onOpen, net }: { id: ResId; s: LiveState; appName: (id: string) => string; onOpen: (where: string) => void; net: NetMode }) {
   const l = s.live!;
   const now = l.nowMs;
   const scan = l.topWindowMs > 0 ? "" : "Measuring… CPU per program appears after the next scan (15 s).";
@@ -172,7 +193,8 @@ function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: 
     const i = Number(id.slice(3));
     const g = l.gpus[i];
     const x = g?.latest;
-    const { model, vendor, form } = gpuParts(g.name);
+    const n = gpuName(l.gpus.map((d) => d.name), i);
+    const kind = gpuKind(g);
     const rows = l.topProcesses
       .map((p) => ({ p, d: p.gpu.find((q) => q.device === i) }))
       .filter((r) => r.d && (r.d.util_pct >= 0.5 || (r.d.dedicated_mb ?? 0) >= 50))
@@ -181,23 +203,42 @@ function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: 
     const memTot = x?.mem_total_mb ?? g.vramTotalMb;
     return (
       <>
-        <Head title={`GPU ${i}`} sub={`${vendor} ${model}${form ? ` · ${form}` : ""}`} value={pctText(x?.util_pct)} caption="utilization" />
-        <Chart series={[{ points: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), color: COLOR.gpu, label: "Utilization", area: true }]} now={now} spanMs={SPAN} max={100} height={220} format={(v) => `${Math.round(v)}%`} label={`GPU ${i} use, last 2 minutes`} times />
+        <Head title={`${n.vendor} ${n.name}`.trim()} sub={`${n.laptop ? "Laptop graphics" : "Graphics"}, ${kind === "dedicated" ? "with its own memory" : "sharing system memory"}`} value={pctText(x?.util_pct)} caption="utilization" />
+        <Chart series={[{ points: (s.gpu[i] ?? []).map((p) => [p[0], p[1]]), color: COLOR.gpu, label: "Utilization", area: true }]} now={now} spanMs={SPAN} max={100} height={220} format={(v) => `${Math.round(v)}%`} label={`${n.name} use, last 2 minutes`} times />
         <div className="sm-stats">
-          <Stat label={memTot ? "Dedicated memory" : "Memory"} value={x?.mem_used_mb != null ? `${memText(x.mem_used_mb)}${memTot ? ` of ${memText(memTot)}` : ""}` : unknown("Not reported by this GPU")} />
+          <Stat label={memTot ? "Graphics memory" : "Shared memory in use"} value={x?.mem_used_mb != null ? `${memText(x.mem_used_mb)}${memTot ? ` of ${memText(memTot)}` : ""}` : unknown("Not reported by this GPU")} />
           <Stat label="Temperature" value={x?.temp_c != null ? `${Math.round(x.temp_c)} °C` : unknown("Not reported by this GPU")} />
           <Stat label="Power" value={x?.power_w != null ? `${x.power_w.toFixed(0)} W${x.power_limit_w ? ` of ${x.power_limit_w.toFixed(0)}` : ""}` : unknown("Not reported by this GPU")} />
         </div>
-        <Users rows={rows} max={100} color={COLOR.gpu} note="Percent of this GPU's busiest engine, then its memory." />
+        <Users rows={rows} max={100} color={COLOR.gpu} note="How busy each program keeps this graphics chip, and the memory it holds there." />
+      </>
+    );
+  }
+  if (id === "net" && net.state !== "on") {
+    return (
+      <>
+        <Head title="Network" sub="Wi-Fi and Ethernet" value={net.state === "paused" ? "Paused" : "—"} />
+        <div className="sm-notice">
+          {net.state === "paused" ? (
+            <>
+              <p>Network monitoring is paused. CPU, memory and graphics are still monitored.</p>
+              <button className="sm-btn" onClick={net.resume}>
+                Resume
+              </button>
+            </>
+          ) : (
+            <p>Network monitoring is not available: {net.why}</p>
+          )}
+        </div>
       </>
     );
   }
   if (id === "net") {
     const probe = l.health.probes.find((p) => p.kind === "gateway") ?? l.health.probes[0];
-    const rows = s.topApps.map((a) => ({ name: appName(a.id) || a.name, value: a.rateIn + a.rateOut, text: rate(a.rateIn + a.rateOut) })).filter((r) => r.value > 0);
+    const rows = s.topApps.map((a) => ({ id: a.id, name: appName(a.id) || a.name, value: a.rateIn + a.rateOut, text: rate(a.rateIn + a.rateOut) })).filter((r) => r.value > 0);
     return (
       <>
-        <Head title="Network" sub="All adapters" value={s.rateIn == null ? "—" : rate(s.rateIn + (s.rateOut ?? 0))} caption="download + upload" />
+        <Head title="Network" sub="Wi-Fi and Ethernet" value={s.rateIn == null ? "—" : rate(s.rateIn + (s.rateOut ?? 0))} caption="download + upload" />
         <Chart
           series={[
             { points: s.net.map((p) => [p[0], p[1]]), color: COLOR.net, label: "Download", area: true },
@@ -217,11 +258,11 @@ function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: 
         <div className="sm-stats">
           <Stat label="Download" value={rate(s.rateIn)} />
           <Stat label="Upload" value={rate(s.rateOut)} />
-          <Stat label="Latency to router" value={probe?.rttMs != null ? `${probe.rttMs.toFixed(0)} ms` : unknown(probe?.note ?? "No reply")} />
+          <Stat label="Ping to router" value={probe?.rttMs != null ? `${probe.rttMs.toFixed(0)} ms` : unknown(probe?.note ?? "No reply")} />
           <Stat label="Packet loss" value={probe?.lossPct != null ? `${probe.lossPct.toFixed(probe.lossPct < 1 ? 1 : 0)}%` : "—"} />
         </div>
-        <Users rows={rows} max={rows[0]?.value ?? 1} color={COLOR.net} />
-        <More onOpen={onOpen} items={[["connections", "Connections"], ["places", "Where it goes"], ["packets", "Inspect packets"]]} />
+        <Users rows={rows} max={rows[0]?.value ?? 1} color={COLOR.net} onPick={(id) => onOpen(`app:${id}`)} />
+        <More onOpen={onOpen} items={[["connections", "All connections"], ["river", "Watch traffic flow"], ["lab", "Inspect packets"]]} />
       </>
     );
   }
@@ -244,7 +285,7 @@ function Detail({ id, s, appName, onOpen }: { id: ResId; s: LiveState; appName: 
         <Stat label="Agent tasks running" value={l.ai.observing ? String(running) : <span className="sm-unknown" title="Agent tracking is off. Turn it on in Settings.">Off</span>} />
       </div>
       <Users rows={rows} max={Math.max(10, rows[0]?.value ?? 0)} color={COLOR.ai} note={rows.length ? undefined : "No AI program is running."} />
-      <More onOpen={onOpen} items={[["runs", "Agent runs"], ["ai", "AI details"]]} />
+      <More onOpen={onOpen} items={[["traces", "Agent runs"], ["ai", "AI details"]]} />
     </>
   );
 }
@@ -284,15 +325,15 @@ function plainWords(c: Condition, s: LiveState): string {
     case "cpu": return `CPU is busy (${pctText(l.cpuPct)})`;
     case "cput": return `CPU is hot (${Math.round(l.cpuTempC ?? 0)} °C)`;
     case "mem": return "Memory is nearly full";
-    case "gput": return hot ? `GPU ${hot[0]} is hot (${Math.round(hot[1])} °C)` : "A GPU is hot";
+    case "gput": return hot ? `${gpuName(l.gpus.map((g) => g.name), hot[0]).name} is hot (${Math.round(hot[1])} °C)` : "Graphics are hot";
     case "gw": return "Your router is not responding";
     case "loss": return "Network is losing packets";
     default: return c.why;
   }
 }
 
-export default function Monitor({ s, conditions, appName, onOpen, sel, setSel }: { s: LiveState; conditions: Condition[]; appName: (id: string) => string; onOpen: (where: string) => void; sel: ResId; setSel: (r: ResId) => void }) {
-  const list = useResources(s);
+export default function Monitor({ s, conditions, appName, onOpen, sel, setSel, net = { state: "on" } }: { s: LiveState; conditions: Condition[]; appName: (id: string) => string; onOpen: (where: string) => void; sel: ResId; setSel: (r: ResId) => void; net?: NetMode }) {
+  const list = useResources(s, net);
   const lit = conditions.filter((c) => c.state === "caut" || c.state === "warn");
   if (!s.live) return <div className="sm-empty">Starting…</div>;
   const move = (e: React.KeyboardEvent, i: number) => {
@@ -327,7 +368,7 @@ export default function Monitor({ s, conditions, appName, onOpen, sel, setSel }:
         </div>
       </aside>
       <section className="sm-detail" role="tabpanel">
-        <Detail id={list.some((r) => r.id === sel) ? sel : "cpu"} s={s} appName={appName} onOpen={onOpen} />
+        <Detail id={list.some((r) => r.id === sel) ? sel : "cpu"} s={s} appName={appName} onOpen={onOpen} net={net} />
       </section>
     </div>
   );

@@ -68,6 +68,7 @@ function snapshot(since: number) {
   return s;
 }
 const apps = [["cs2", 2_400_000, 90_000], ["Claude Code", 41_000, 12_000], ["Steam Client WebHelper", 5_200, 900], ["OpenSSH for Windows", 1500, 1500]];
+let aiOn = true, widgetOn = false, overlayOn = true;
 const mock: Record<string, (a: any) => any> = {
   live_snapshot: (a) => snapshot(a.sinceMs ?? 0),
   glance_summary: () => {
@@ -75,12 +76,12 @@ const mock: Record<string, (a: any) => any> = {
     const top = apps.map(([n, i, o], k) => ({ id: String(n), name: n, kind: "app", iconKey: null, rateIn: (i as number) * f * (1 + wave(Date.now(), k) * 0.3), rateOut: (o as number) * f }));
     return { state: "running", message: null, paused: false, interface: "Wi-Fi", rateIn: top.reduce((s, a) => s + a.rateIn, 0), rateOut: top.reduce((s, a) => s + a.rateOut, 0), timeline: Array.from({ length: 60 }, (_, k) => [Math.round(top.reduce((s, a) => s + a.rateIn, 0) * (1 + 0.3 * wave(Date.now() - (59 - k) * 1000, 2))), Math.round(top.reduce((s, a) => s + a.rateOut, 0) * (1 + 0.3 * wave(Date.now() - (59 - k) * 1000, 3)))]) /* SYNTHETIC */, topApps: top, todayIn: 0, todayOut: 0 };
   },
-  glance_settings: () => ({ hotkey: "CommandOrControl+Alt+Shift+T", widget: false, hud: false, overlay: true, overlayCorner: "top-center", overlayMonitor: null, overlayOffset: [0, 0], overlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHotkeyActive: true, overlayHotkeyError: null, defaultOverlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHideOverTrinetra: true, liveWindows: true }),
+  glance_settings: () => ({ hotkey: "CommandOrControl+Alt+Shift+T", widget: widgetOn, hud: false, overlay: overlayOn, overlayCorner: "top-center", overlayMonitor: null, overlayOffset: [0, 0], overlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHotkeyActive: true, overlayHotkeyError: null, defaultOverlayHotkey: "CommandOrControl+Alt+Shift+O", overlayHideOverTrinetra: true, liveWindows: true }),
   live_monitors: () => [{ name: "\\\\.\\DISPLAY1", primary: true, width: 2560, height: 1600 }, { name: "\\\\.\\DISPLAY2", primary: false, width: 1920, height: 1080 }],
   net_health_config: () => cap.health,
   live_fit: () => null,
   ai_pulse: () => pulseNow(),
-  ai_status: () => ({ built: true, enabled: true, running: true, restartNeeded: false, cloudAnswers: false }),
+  ai_status: () => ({ built: true, enabled: aiOn, running: aiOn, restartNeeded: false, cloudAnswers: false }),
   ai_overview: () => ({
     generated_unix: Math.floor(Date.now() / 1000),
     window_secs: 86400,
@@ -93,6 +94,11 @@ const mock: Record<string, (a: any) => any> = {
     notes: [],
   }),
   app_icon: () => null,
+  // settings (the harness only remembers them for the session)
+  ai_set_enabled: (a) => ((aiOn = a.enabled), { built: true, enabled: aiOn, running: aiOn, restartNeeded: false, cloudAnswers: false }),
+  glance_set_widget: (a) => ((widgetOn = a.pinned), true),
+  live_set_overlay: (a) => ((overlayOn = a.visible), undefined),
+  delete_history: () => undefined,
   // SYNTHETIC long-range history (harness/synthHistory.ts): load=busy has incidents, otherwise calm
   pulse_overview: (a) => synthOverview(a.hours ?? 24, a.bins ?? 288, !busy),
   history: () => synthNetHistory(!busy),
@@ -137,10 +143,10 @@ if (view === "simple") {
   const { default: Simple } = await import("../src/simple/Simple");
   const { default: Mosaic } = await import("../src/mosaic/Mosaic");
   const { default: Traces } = await import("../src/pulse/Traces");
-  const { CockpitBoard } = await import("../src/live/Instruments");
+  const { default: Pulse } = await import("../src/pulse/Pulse");
   const nav2 = nav;
-  const render = (id: string, ctx: any) =>
-    id === "mosaic" ? <Mosaic appName={(x) => x} /> : id === "runs" ? <Traces appName={(x) => x} /> : id === "instruments" ? <CockpitBoard s={ctx.s} list={ctx.conditions} /> : <p className="sm-placeholder">The existing {id} page opens here unchanged (not in the fixtures harness).</p>;
+  const render = (id: string) =>
+    id === "mosaic" ? <Mosaic appName={(x) => x} /> : id === "traces" ? <Traces appName={(x) => x} /> : id === "pulse" ? <Pulse appName={(x) => x} /> : <p className="sm-placeholder">The existing {id} page opens here unchanged (not in the fixtures harness).</p>;
   root.render(
     <NavContext.Provider value={nav2}>
       <FocusContext.Provider value={{ focus: EMPTY_FOCUS, set: () => {}, clear: () => {} }}>

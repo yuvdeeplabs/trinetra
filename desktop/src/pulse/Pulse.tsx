@@ -1,6 +1,6 @@
 // Pulse (experimental, AI builds): what the computer did, on one time axis. Agent tasks and steps
 // (reported), network per app (observed) with AI answers (inferred), CPU, memory and each GPU
-// (observed), and a reserved security track. One shared time range and focus (app, task, step)
+// (observed).  One shared time range and focus (app, task, step)
 // that Bindu, River and the AI page also read, so moving between them keeps the selection.
 //
 // Interaction (Perfetto-like): wheel or W/S zoom at the pointer, drag or A/D pan, Shift+drag
@@ -468,7 +468,7 @@ export default function Pulse({ appName }: { appName: (id: string) => string }) 
                   {[tasks.length ? null : "tasks", lanes.length ? null : "agent telemetry", healthSeries.length ? null : "network health checks"].filter(Boolean).length > 0 && (
                     <>Nothing in this range: {[tasks.length ? null : "tasks", lanes.length ? null : "agent telemetry", healthSeries.length ? null : "network health checks"].filter(Boolean).join(", ")}. </>
                   )}
-                  Security: not collected yet. <span className="hatch-key" aria-hidden="true" /> hatched = not sampled, never zero.
+                  <span className="hatch-key" aria-hidden="true" /> hatched = not sampled, never zero.
                 </p>
               </>
             );

@@ -4,6 +4,11 @@ import { createContext, useContext } from "react";
 import type { Target } from "./ui/target";
 
 export type Section =
+  | "monitor" // Monitor: pick a resource, see it (AI builds; their home)
+  | "timeline" // History: everything over hours to 14 days (AI builds)
+  | "explore" // Explore: the visual views and the deeper tools (AI builds)
+  | "instruments" // gauges and warning lamps (AI builds)
+  | "connections" // apps, services and countries reached, as one tool (AI builds)
   | "traces" // Waterfall: agent execution traces (AI builds)
   | "now" // Now: the live system (AI builds; their default home screen)
   | "pulse" // Pulse: everything on one clock, for investigating history (AI builds)

@@ -20,8 +20,10 @@ import Atlas from "./atlas/Atlas";
 import Lab from "./lab/Lab";
 import AI from "./ai/AI";
 import Pulse from "./pulse/Pulse";
-import Now from "./live/Now";
-import { loadPrefs } from "./live/prefs";
+import { useLive } from "./live/useLive";
+import { useConditions } from "./live/Instruments";
+import Monitor, { type NetMode, type ResId } from "./simple/Monitor";
+import { Explore, InstrumentsPage, PAGE_NAMES, Settings, Timeline, TopBar, type Tab } from "./simple/Simple";
 import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
 import FocusBar from "./ui/FocusBar";
@@ -99,8 +101,61 @@ function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string
   );
 }
 
-/** The landing screen the user chose (AI builds). */
-const landing = (): Section => loadPrefs().landing;
+const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Monitor", timeline: "History", explore: "Explore", connections: "Connections", instruments: "Instruments", now: "Monitor" };
+/** Pages of the simplified shell that draw their own full-width layout */
+const HOMES = new Set<Section>(["monitor", "timeline", "explore", "instruments"]);
+/** The top-bar destination a page belongs to */
+const tabOf = (root: Section): Tab | null => (root === "monitor" ? "monitor" : root === "timeline" || root === "history" || root === "pulse" ? "timeline" : root === "about" ? null : "explore");
+
+/** Monitor with its live feed; the selected resource is remembered between visits */
+function MonitorPage({ snapshot, appName, onOpen, onResume }: { snapshot: NowSnapshot; appName: (id: string) => string; onOpen: (where: string) => void; onResume: () => void }) {
+  const s = useLive(2000, 120_000, true);
+  const conditions = useConditions(s);
+  const [sel, setSelState] = useState<ResId>(() => (localStorage.getItem("trinetra.monitor.sel") as ResId | null) ?? "cpu");
+  const setSel = (r: ResId) => {
+    localStorage.setItem("trinetra.monitor.sel", r);
+    setSelState(r);
+  };
+  const net: NetMode =
+    snapshot.state === "failed" ? { state: "off", why: snapshot.message ?? "packet capture is not running." } : snapshot.paused ? { state: "paused", resume: onResume } : { state: "on" };
+  return (
+    <>
+      <h1 className="sr-only" tabIndex={-1}>
+        Monitor
+      </h1>
+      <GapNotice s={snapshot} />
+      <Monitor s={s} conditions={conditions} appName={appName} onOpen={onOpen} sel={sel} setSel={setSel} net={net} />
+    </>
+  );
+}
+
+function InstrumentsLive({ appName, onApp }: { appName: (id: string) => string; onApp: (id: string) => void }) {
+  const s = useLive(2000, 120_000, true);
+  return <InstrumentsPage s={s} appName={appName} onApp={onApp} />;
+}
+
+/** Apps, services and countries reached, as one tool with three views */
+function Connections({ s, icons, appName, onOpenApp, onOpenService }: { s: NowSnapshot; icons: Record<string, string>; appName: (id: string) => string; onOpenApp: (id: string) => void; onOpenService: (name: string) => void }) {
+  const [v, setV] = useState<"apps" | "services" | "networks">("apps");
+  return (
+    <>
+      <div className="sm-seg sm-connseg" role="group" aria-label="Show">
+        {(
+          [
+            ["apps", "Apps"],
+            ["services", "Services"],
+            ["networks", "Countries and networks"],
+          ] as const
+        ).map(([k, t]) => (
+          <button key={k} aria-pressed={v === k} onClick={() => setV(k)}>
+            {t}
+          </button>
+        ))}
+      </div>
+      {v === "apps" ? <AllApps s={s} icons={icons} onOpenApp={onOpenApp} /> : v === "services" ? <ServicesView appName={appName} onOpenService={onOpenService} /> : <Networks appName={appName} />}
+    </>
+  );
+}
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<NowSnapshot | null>(null);
@@ -109,14 +164,20 @@ export default function App() {
   const [stack, setStack] = useState<Frame[]>([{ section: "metro" }]);
   // the AI section exists only in builds that include AI observability
   const [aiBuilt, setAiBuilt] = useState(false);
+  // which shell to draw is known only after the first answer (a network-only build keeps the sidebar)
+  const [shellKnown, setShellKnown] = useState(false);
+  const aiRef = useRef(false);
+  const [settings, setSettings] = useState(false);
   useEffect(() => {
     aiStatus()
       .then((s) => {
         setAiBuilt(s.built);
-        // AI builds open on the user's chosen landing screen, Now by default (unless they already moved)
-        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: landing() }] : st));
+        aiRef.current = s.built;
+        // AI builds open on Monitor (unless the user already moved)
+        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "monitor" }] : st));
       })
-      .catch(() => setAiBuilt(false));
+      .catch(() => setAiBuilt(false))
+      .finally(() => setShellKnown(true));
   }, []);
   const [focus, setFocusState] = useState<Focus>(loadFocus);
   // the shared focus belongs to the observatory (AI builds); elsewhere nothing writes it, so a
@@ -188,7 +249,14 @@ export default function App() {
 
   // Glance (tray, flyout, hotkey) asks the main window to show a section: event "navigate", payload a Section
   useEffect(() => {
-    const off = listen<Section>("navigate", (e) => setStack([{ section: e.payload }]));
+    const off = listen<Section>("navigate", (e) => {
+      const to = e.payload;
+      // AI builds: the widget's "now" is Monitor; a view opens over Explore, so Back leads there
+      if (!aiRef.current) setStack([{ section: to }]);
+      else if (to === "now" || to === "monitor") setStack([{ section: "monitor" }]);
+      else if (tabOf(to) === "explore" && to !== "explore") setStack([{ section: "explore" }, { section: to }]);
+      else setStack([{ section: to }]);
+    });
     return () => {
       off.then((f) => f());
     };
@@ -217,6 +285,9 @@ export default function App() {
     push({ app: id });
   };
   const openService = (name: string) => push({ service: name });
+  const resume = () => {
+    setPaused(false).then(() => fetchNow().then(setSnapshot));
+  };
   const nav: Nav = {
     push: (f) => setStack((s) => [...s, f]),
     go: (section) => setStack([{ section }]),
@@ -246,18 +317,19 @@ export default function App() {
           ? appName(f.app)
           : f.service !== undefined
             ? serviceLabel(f.service)
-            : NAV.find((s) => s.id === f.section)!.label;
+            : (NAV.find((s) => s.id === f.section)?.label ?? HOME_NAMES[f.section] ?? PAGE_NAMES[f.section] ?? f.section);
 
   let page;
   const immersive = onboarded && !!snapshot && top.section === "bindu";
   if (!onboarded) {
     page = (
       <Welcome
+        simple={aiBuilt}
         snapshot={snapshot}
         onDone={() => {
           localStorage.setItem("trinetra.onboarded", "1");
           setOnboarded(true);
-          setStack([{ section: aiBuilt ? landing() : "metro" }]);
+          setStack([{ section: aiBuilt ? "monitor" : "metro" }]);
         }}
       />
     );
@@ -309,8 +381,31 @@ export default function App() {
     page = <History appName={appName} />;
   } else if (top.section === "ai") {
     page = <AI />;
-  } else if (top.section === "now" && aiBuilt) {
-    page = <Now appName={appName} />;
+  } else if ((top.section === "monitor" || top.section === "now") && aiBuilt) {
+    page = <MonitorPage snapshot={snapshot} appName={appName} onResume={resume} onOpen={(w) => (w.startsWith("app:") ? openApp(w.slice(4)) : nav.push({ section: w as Section }))} />;
+  } else if (top.section === "timeline" && aiBuilt) {
+    page = (
+      <Timeline
+        onDetail={(r) => {
+          focusApi.set({ range: r });
+          nav.push({ section: "pulse" });
+        }}
+        onUsage={() => nav.push({ section: "history" })}
+      />
+    );
+  } else if (top.section === "explore" && aiBuilt) {
+    page = (
+      <Explore
+        onOpen={(id) => {
+          focusApi.clear();
+          nav.push({ section: id as Section });
+        }}
+      />
+    );
+  } else if (top.section === "instruments" && aiBuilt) {
+    page = <InstrumentsLive appName={appName} onApp={openApp} />;
+  } else if (top.section === "connections") {
+    page = <Connections s={snapshot} icons={icons} appName={appName} onOpenApp={openApp} onOpenService={openService} />;
   } else if (top.section === "pulse" && aiBuilt) {
     page = <Pulse appName={appName} />;
   } else if (top.section === "mosaic" && aiBuilt) {
@@ -319,6 +414,78 @@ export default function App() {
     page = <Traces appName={appName} />;
   } else {
     page = <Metro snapshot={snapshot} icons={icons} />;
+  }
+
+  if (!shellKnown) return <div className="shell" />;
+  if (aiBuilt) {
+    const home = onboarded && !!snapshot && HOMES.has(top.section) && !top.app && top.service === undefined && !top.intel;
+    return (
+      <NavContext.Provider value={nav}>
+        <FocusContext.Provider value={focusApi}>
+          <div className="sm-app">
+            {onboarded && (
+              <TopBar
+                tab={tabOf(stack[0].section)}
+                onTab={(t) => {
+                  // a destination starts fresh: no selection carried from elsewhere
+                  focusApi.clear();
+                  setStack([{ section: t }]);
+                }}
+                paused={!!snapshot?.paused}
+                onResume={resume}
+                onSettings={() => setSettings(true)}
+              />
+            )}
+            <main className={home ? "sm-main" : immersive ? "content immersive sm-main" : "content sm-main"} ref={content}>
+              {home ? (
+                <>
+                  {stack.length > 1 && (
+                    <button type="button" className="back sm-homeback" onClick={back}>
+                      <span aria-hidden="true">‹ </span>
+                      {label(stack[stack.length - 2])}
+                    </button>
+                  )}
+                  {page}
+                </>
+              ) : immersive ? (
+                <>
+                  {stack.length > 1 && (
+                    <button type="button" className="back sm-floatback" onClick={back}>
+                      <span aria-hidden="true">‹ </span>
+                      {label(stack[stack.length - 2])}
+                    </button>
+                  )}
+                  {page}
+                </>
+              ) : (
+                <div className="page">
+                  {stack.length > 1 && (
+                    <button type="button" className="back" onClick={back}>
+                      <span aria-hidden="true">‹ </span>
+                      {label(stack[stack.length - 2])}
+                    </button>
+                  )}
+                  {page}
+                </div>
+              )}
+            </main>
+            {settings && (
+              <Settings
+                onClose={() => setSettings(false)}
+                paused={snapshot ? snapshot.paused : null}
+                setPaused={(v) => setPaused(v).then(() => fetchNow().then(setSnapshot))}
+                open={(sec) => {
+                  setSettings(false);
+                  setStack(sec === "history" ? [{ section: "timeline" }, { section: "history" }] : [{ section: sec }]);
+                }}
+              />
+            )}
+            <ContextMenuHost />
+            <SearchHost />
+          </div>
+        </FocusContext.Provider>
+      </NavContext.Provider>
+    );
   }
 
   return (

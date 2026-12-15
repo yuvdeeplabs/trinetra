@@ -257,13 +257,12 @@ export default function LongRange({ win: settled, onRange, plain = false }: { wi
       { id: "temp", label: "Temperature", group: "res", ramp: "heat", agg: "max", scale: lin(40, 95), fmt: (v) => `${Math.round(v)} °C`, basis: "hottest CPU or GPU sensor as the drivers report it, maximum; 40 → 95 °C", series: s((b) => b.temp_max_c), why: "loading", before: notSampled },
       { id: "down", label: "Download", group: "net", ramp: "net", agg: "mean", scale: log(1e3, 5e6), fmt: (v) => rate(v), basis: "all monitored interfaces, 5-minute totals; 1 KB/s → 5 MB/s (log)", series: h ? histSeries(h, now, "in") : null, why: histWhy, before: histBefore },
       { id: "up", label: "Upload", group: "net", ramp: "net", agg: "mean", scale: log(1e3, 5e6), fmt: (v) => rate(v), basis: "all monitored interfaces, 5-minute totals; 1 KB/s → 5 MB/s (log)", series: h ? histSeries(h, now, "out") : null, why: histWhy, before: histBefore },
-      { id: "rtt", label: "Latency to router", group: "net", ramp: "heat", agg: "max", scale: log(3, 300), fmt: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`, basis: "health probe round trip to the gateway; 3 → 300 ms (log)", series: s((b) => b.rtt_avg_ms), why: "loading", before: notSampled },
+      { id: "rtt", label: "Ping to router", group: "net", ramp: "heat", agg: "max", scale: log(3, 300), fmt: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`, basis: "health probe round trip to the gateway; 3 → 300 ms (log)", series: s((b) => b.rtt_avg_ms), why: "loading", before: notSampled },
       { id: "loss", label: "Packet loss", group: "net", ramp: "loss", agg: "max", scale: lin(0, 30), fmt: (v) => `${v < 10 && v > 0 ? v.toFixed(1) : Math.round(v)} %`, basis: "health probes lost, all probes; 0 → 30 %", series: s((b) => b.loss_pct), why: "loading", before: notSampled },
       { id: "aicpu", label: "AI programs", group: "ai", ramp: "ai", agg: "mean", scale: lin(0, 15), fmt: (v) => `${v.toFixed(1)} % CPU`, basis: "CPU of recognised AI processes, average; 0 → 15 %", series: s((b) => b.ai_cpu_avg), why: "loading", before: notSampled },
       { id: "calls", label: "AI model calls", group: "ai", ramp: "ai", agg: "mean", scale: (v) => (v > 0 ? 0.45 + Math.min(0.55, v / 8) : 0), fmt: (v) => (v > 0 ? `${v < 1 ? v.toFixed(1) : Math.round(v)} a minute` : "none reported"), basis: "reported by agent telemetry", series: callSeries, why: callWhy },
-      ...(!plain ? [{ id: "sec", label: "Security", group: "sec", ramp: "none" as const, agg: "max" as const, scale: () => 0, fmt: () => "", basis: "reserved", series: null, why: "not collected yet" }] : []),
     ];
-  }, [ov.value, hist.value, hist.error, calls.value, calls.error, callsOn, memTotal, settled.from, settled.to, plain]);
+  }, [ov.value, hist.value, hist.error, calls.value, calls.error, callsOn, memTotal, settled.from, settled.to]);
 
   const layout = useMemo(() => {
     let y = EP_H;

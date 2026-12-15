@@ -229,7 +229,7 @@ pub fn start(dir: Option<PathBuf>) {
         s.period = SLOW;
     }
     let db = dir.map(|d| d.join("ai.sqlite"));
-    super::spawn("net-health", move || run(db.as_deref()));
+    super::spawn_resource("net-health", move || run(db.as_deref()));
 }
 
 /// Per-minute history table.
@@ -256,7 +256,7 @@ fn run(db: Option<&Path>) {
     let mut last_prune = 0i64;
     loop {
         std::thread::sleep(Duration::from_millis(250));
-        if super::stopping() {
+        if super::resources_stopping() {
             flush(store.as_ref(), i64::MAX);
             return;
         }

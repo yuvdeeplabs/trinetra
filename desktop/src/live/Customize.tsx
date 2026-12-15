@@ -73,11 +73,6 @@ export default function Customize({ onClose, live }: { onClose: () => void; live
         </button>
       </header>
       <section>
-        <h3>Start Trinetra on</h3>
-        <Choice<Landing> label="Start on" value={prefs.landing} options={[["now", "Now"], ["mosaic", "Mosaic"], ["pulse", "Pulse"], ["metro", "Metro"]]} onChange={(landing) => update((p) => ({ ...p, landing }))} />
-        <Choice label="This page’s history" value={prefs.now.historyMs} options={[[60_000, "1 min"], [120_000, "2 min"], [300_000, "5 min"], [900_000, "15 min"]]} onChange={(historyMs) => update((p) => ({ ...p, now: { ...p.now, historyMs } }))} />
-      </section>
-      <section>
         <header className="sec-head">
           <h3>Desktop widget</h3>
           <label className="check toggle">
