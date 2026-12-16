@@ -2,12 +2,16 @@
 // click anywhere (Metro, River, Atlas, Lab, a context menu, search) opens the same views.
 import { createContext, useContext } from "react";
 import type { Target } from "./ui/target";
+import type { Preset } from "./usage/model";
 
 export type Section =
   | "monitor" // Monitor: pick a resource, see it (AI builds; their home)
   | "timeline" // Halo's Timeline lens: every measure as a strip, hours to 14 days (AI builds)
   | "instruments" // gauges and warning lamps (AI builds)
   | "halo" // Halo: the rhythm of the computer as a clock face (AI builds)
+  | "tools" // Tools: engineering depth, the fifth destination (AI builds)
+  | "sessions" // Live Sessions: every connection now (AI builds)
+  | "usage" // Usage Explorer: network and AI use over time (AI builds)
   | "connections" // apps, services and countries reached, as one tool (AI builds)
   | "traces" // Waterfall: agent execution traces (AI builds)
   | "now" // Now: the live system (AI builds; their default home screen)
@@ -58,6 +62,8 @@ export interface Frame {
   filter?: TrafficFilter;
   /** Lab: offer to start a targeted capture for `filter` */
   startCapture?: boolean;
+  /** Usage Explorer: what to open on */
+  usage?: Preset;
 }
 
 export interface Nav {

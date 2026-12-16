@@ -26,6 +26,8 @@ pub mod names;
 pub mod packets;
 pub mod quic;
 pub mod services;
+#[cfg(feature = "ai")]
+pub mod sessions;
 
 use async_channel::Receiver;
 use serde::Serialize;

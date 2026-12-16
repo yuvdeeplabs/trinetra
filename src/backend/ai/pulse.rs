@@ -4,6 +4,7 @@
 //! Platform-independent; unknown stays unknown (a gap, never zero).
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use super::graph::{self, GpuPoint, Step};
 use super::{hw, report};
@@ -168,6 +169,8 @@ pub struct OverviewBin {
     pub mem_avg_mb: Option<f64>,
     /// Busiest GPU's average utilization in the bin
     pub gpu_max: Option<f64>,
+    /// Each GPU's average utilization, in the order of [`Overview::gpu_names`]
+    pub gpus: Vec<Option<f64>>,
     pub temp_max_c: Option<f64>,
     pub rtt_avg_ms: Option<f64>,
     pub loss_pct: Option<f64>,
@@ -178,6 +181,8 @@ pub struct Overview {
     pub from_ms: i64,
     pub bin_ms: i64,
     pub bins: Vec<OverviewBin>,
+    /// GPUs with readings in the range, by name
+    pub gpu_names: Vec<String>,
 }
 
 /// The last `hours` (at most 14 days) in `bins` equal bins, from the per-minute history.
@@ -195,7 +200,7 @@ pub fn overview(hours: i64, bins: usize) -> Overview {
     let idx = |t: i64| usize::try_from((t - from) / bin_ms).ok().filter(|k| *k < n);
     // running (sum, count) per bin and field
     let mut acc = vec![[(0.0f64, 0u32); 6]; n];
-    let Some(db) = super::db_path() else { return Overview { from_ms: from, bin_ms, bins: out } };
+    let Some(db) = super::db_path() else { return Overview { from_ms: from, bin_ms, bins: out, gpu_names: vec![] } };
     let (m0, m1) = (from / 60_000, to / 60_000);
     for (m, x) in hw::sys_minutes(&db, m0, m1) {
         if let Some(k) = idx(m * 60_000) {
@@ -226,6 +231,21 @@ pub fn overview(hours: i64, bins: usize) -> Overview {
                 }
             }
     }
+    // each GPU on its own (a computer rarely has more than two; the rows stay bounded anyway)
+    let mut per_gpu: BTreeMap<String, Vec<(f64, u32)>> = BTreeMap::new();
+    if let Ok(c) = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        && let Ok(mut st) = c.prepare("select minute, name, util_avg from hw_minute where minute >= ?1 and minute <= ?2 and name is not null limit 80000")
+    {
+        let rows = st.query_map([m0, m1], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?)));
+        for (m, name, u) in rows.into_iter().flatten().flatten() {
+            // a GPU without utilization readings is still named: its ring is unknown, not missing
+            let a = per_gpu.entry(name).or_insert_with(|| vec![(0.0, 0); n]);
+            if let (Some(k), Some(u)) = (idx(m * 60_000), u) {
+                a[k].0 += u;
+                a[k].1 += 1;
+            }
+        }
+    }
     for (m, probe, sent, lost, rtt, _, _) in super::nethealth::minutes(&db, m0, m1) {
         if let Some(k) = idx(m * 60_000) {
             acc[k][5].0 += f64::from(lost);
@@ -247,7 +267,10 @@ pub fn overview(hours: i64, bins: usize) -> Overview {
         b.rtt_avg_ms = avg(a[4]);
         b.loss_pct = (a[5].1 > 0).then(|| a[5].0 * 100.0 / f64::from(a[5].1));
     }
-    Overview { from_ms: from, bin_ms, bins: out }
+    for (k, b) in out.iter_mut().enumerate() {
+        b.gpus = per_gpu.values().map(|a| (a[k].1 > 0).then(|| a[k].0 / f64::from(a[k].1))).collect();
+    }
+    Overview { from_ms: from, bin_ms, bins: out, gpu_names: per_gpu.into_keys().collect() }
 }
 
 /// Resources only (AI observability is off).

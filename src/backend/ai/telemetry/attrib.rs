@@ -79,6 +79,12 @@ pub struct ModelCall {
     pub inp: u64,
     pub out: u64,
     pub cached: u64,
+    /// Which of (input, output, cached) token counts the record stated: an absent count is stored as
+    /// 0 above and must be shown as unknown
+    pub stated: (bool, bool, bool),
+    /// Input tokens not served from a cache. Claude Code's input count already leaves the cached ones
+    /// out; Codex and the OpenTelemetry convention include them in `inp`.
+    pub new_inp: u64,
     /// None = unknown
     pub cost: Option<f64>,
     /// How the cost was obtained: reported, ESTIMATED, local, unknown (...)
@@ -241,8 +247,15 @@ pub fn model_calls(recs: &[Record]) -> (Vec<ModelCall>, usize, usize) {
             };
         if let Some((ts, te, model, inp, out, cached, cost, how, attempt, ok, qs, ignored)) = c {
             let (billing, billing_detail) = billing(a, &how);
+            let has = |keys: &[&str]| keys.iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null()));
+            let stated = (
+                has(&["input_tokens", "input_token_count", "gen_ai.usage.input_tokens"]),
+                has(&["output_tokens", "output_token_count", "gen_ai.usage.output_tokens"]),
+                has(&["cache_read_tokens", "cached_token_count", "gen_ai.usage.cache_read.input_tokens"]),
+            );
+            let new_inp = if a.contains_key("input_tokens") { inp } else { inp.saturating_sub(cached) };
             calls.push(ModelCall {
-                ts, te, model, inp, out, cached, cost, how, attempt, ok, query_source: qs,
+                ts, te, model, inp, out, cached, stated, new_inp, cost, how, attempt, ok, query_source: qs,
                 span: r.span_id.clone(), parent: r.parent_id.clone(), service: r.service.clone(),
                 prompt: s(a, "prompt.id").or_else(|| s(a, "gen_ai.conversation.id")).map(str::to_owned),
                 billing, billing_detail, provider: provider(a, &r.service),
@@ -600,7 +613,7 @@ mod tests {
 
     fn call(svc: &str, model: &str, ts: i64, te: i64, inp: u64, out: u64) -> ModelCall {
         ModelCall {
-            ts, te, model: Some(model.into()), inp, out, cached: 0, cost: None, how: String::new(), attempt: 1, ok: true,
+            ts, te, model: Some(model.into()), inp, out, cached: 0, stated: (true, true, false), new_inp: inp, cost: None, how: String::new(), attempt: 1, ok: true,
             query_source: None, span: None, parent: None, service: svc.into(), prompt: None, billing: Billing::Unknown,
             billing_detail: String::new(), provider: String::new(), session: None, task: None, agent: String::new(),
             answer: String::new(), after_tools: vec![], ignored_cost: None,

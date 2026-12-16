@@ -1,24 +1,49 @@
 /* Bindu AI mode. Shares Bindu's stage, nodes and panel; these are its additions. */
 .bindu-mode { align-self: flex-start; }
-.bindu-ai .ai-node .bindu-orb { background: radial-gradient(circle, #fff 0 16%, rgba(255, 255, 255, 0.14) 40%, transparent 70%); }
+.bindu-ai .bindu-panel { gap: 12px; }
+.bindu-ai .ai-node .bindu-orb { background: radial-gradient(circle, #fff 0 18%, rgba(255, 255, 255, 0.16) 40%, transparent 70%); }
 .bindu-ai .ai-node.agent .bindu-orb, .bindu-ai .ai-node.app .bindu-orb, .bindu-ai .ai-node.device .bindu-orb {
-  background: radial-gradient(circle, rgba(5, 7, 13, 0.88) 48%, transparent 72%); box-shadow: inset 0 0 0 1px var(--c); }
+  background: radial-gradient(circle, rgba(5, 7, 13, 0.86) 48%, transparent 74%); box-shadow: inset 0 0 0 1px var(--c); }
 .bindu-ai .ai-node.app .bindu-orb { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 50%, transparent); }
-.bindu-ai .ai-node.tool .bindu-orb { border-radius: 2px; transform: rotate(45deg) scale(0.8); background: var(--c); opacity: 0.85; }
-.bindu-ai .ai-node.mcp_server .bindu-orb { border-radius: 3px; background: radial-gradient(circle, #fff 0 16%, transparent 60%); box-shadow: 0 0 0 1px var(--c); }
+.bindu-ai .ai-node.tool .bindu-orb { border-radius: 2px; transform: rotate(45deg) scale(0.72); background: radial-gradient(circle, #fff, var(--c) 80%); }
+.bindu-ai .ai-node.mcp_server .bindu-orb { border-radius: 3px; background: radial-gradient(circle, #fff 0 18%, transparent 60%); box-shadow: 0 0 0 1px var(--c); }
+.bindu-ai .ai-node.more .bindu-orb { background: none; border-radius: 50%; transform: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, transparent), 0 0 0 3px rgba(5, 7, 13, 0.6), 0 0 0 4px color-mix(in srgb, var(--c) 35%, transparent); }
 .bindu-ai .ai-node.focused .bindu-orb, .bindu-ai .ai-node:focus-visible .bindu-orb { box-shadow: 0 0 0 1.5px var(--gold); }
-.ai-glyph { font-size: 13px; color: var(--c); line-height: 1; }
-.ai-node.device .ai-glyph { font-size: 15px; }
+.ai-glyph { font-size: calc(var(--r) * 0.72); color: var(--c); line-height: 1; }
+/* names are shown whole, on one or two lines measured by the layout (aiLayout.ts nameLines) */
+.bindu-ai .ai-node .bindu-label { text-align: center; line-height: 1.25; text-shadow: 0 0 6px var(--void), 0 0 4px var(--void), 0 0 4px var(--void), 0 0 2px var(--void), 0 0 2px var(--void); }
+.bindu-ai .ai-node .bindu-name { max-width: none; overflow: visible; font-size: 12.5px; }
+.bindu-ai .ai-node .bindu-bytes { color: #a7b2c5; }
+.bindu-ai .ai-node.agent .bindu-name { font-weight: 600; }
+.bindu-ai .ai-node.tool .bindu-name, .bindu-ai .ai-node.more .bindu-name, .bindu-ai .ai-node.idle .bindu-name { color: #b9c3d4; }
+.bindu-ai .ai-node.above .bindu-label { top: auto; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); align-items: center; }
+.bindu-ai .ai-node:hover, .bindu-ai .ai-node.focused { z-index: 3; }
 .ai-region { position: absolute; transform: translate(-50%, -50%); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
-  color: rgba(230, 205, 160, 0.6); pointer-events: none; white-space: nowrap; }
+  color: rgba(230, 205, 160, 0.62); pointer-events: none; white-space: nowrap; text-shadow: 0 0 6px var(--void), 0 0 6px var(--void), 0 0 3px var(--void); }
+.ai-evidence { position: absolute; left: 22px; bottom: 15px; display: flex; gap: 18px; font-size: 11.5px; color: var(--text-2); }
+.ai-evidence li { display: flex; align-items: center; }
+.ai-evidence .ai-texture { margin-left: 0; }
+.ai-summary { display: flex; flex-direction: column; gap: 4px; }
+.ai-state { font-family: var(--display); font-weight: 300; font-size: 25px; line-height: 1.15; margin-top: 4px; }
+.ai-say { font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.ai-gap { color: var(--text-2); }
+.ai-gap dd { font-style: italic; }
+.ai-how { display: inline-flex; align-items: center; flex-shrink: 0; align-self: baseline; font-size: 11.5px; color: var(--text-2); }
+.bindu-ai .bindu-partners li span:first-child { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.bindu-ai .bindu-actions { flex-wrap: wrap; gap: 6px 14px; }
+.bindu-ai .bindu-actions .link { white-space: nowrap; }
+.ai-members { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; font-size: 12.5px; }
+.ai-members li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.ai-members .link { text-align: left; overflow-wrap: anywhere; }
 .ai-facts { display: grid; gap: 3px; margin: 4px 0 0; font-size: 12.5px; }
 .ai-facts > div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; }
 .ai-facts dt { color: var(--text-2); }
 .ai-facts dd { margin: 0; overflow-wrap: anywhere; }
 .ai-small { font-size: 11.5px; }
 .ai-tasks ul { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 12.5px; }
-.ai-tasks li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; }
-.ai-task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-tasks li { display: grid; grid-template-columns: 10px 1fr auto; align-items: baseline; gap: 8px; }
+.ai-task-name { overflow-wrap: anywhere; line-height: 1.35; }
+.ai-task-name .mono { display: block; font-size: 11px; }
 .ai-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--text-2); }
 .ai-dot.ok { background: hsl(44 100% 66%); border-color: transparent; }
 .ai-dot.bad { background: hsl(0 75% 62%); border-color: transparent; }
@@ -47,6 +72,15 @@
 .ai-tl-legend { font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .ai-tl-head { box-shadow: none; } }
 
+@media (max-width: 1240px) {
+  .bindu-ai .bindu-legend { display: grid; }
+  .bindu-ai .segmented button { padding-left: 9px; padding-right: 9px; }
+}
+@media (max-width: 900px) {
+  .bindu-ai { grid-template-rows: minmax(0, 1fr); }
+  .bindu-ai .bindu-panel { max-height: none; padding: 26px 14px 18px 4px; }
+}
+
 /* Bindu network mode: AI where it belongs. A small gold spark on apps the AI graph links to AI
    services or agents; their AI relations (with evidence) in the readout. */
 .bindu-ai-mark { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; z-index: 2; pointer-events: none;
@@ -55,3 +89,5 @@
 .bindu-ai-of { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: rgba(238, 194, 126, 0.07); border: 1px solid rgba(238, 194, 126, 0.2); font-size: 12.5px; }
 .bindu-ai-of .caps { color: #eec27e; margin-bottom: 4px; }
 .bindu-ai-of li { margin: 2px 0; }
+/* the AI page frames its summary; here the panel is the frame */
+.bindu-ai .ai-summary { padding: 0; border: 0; background: none; border-radius: 0; }

@@ -1,3 +1,23 @@
+# Known issues and limitations (v0.5.0-rc.3, in development, not released)
+
+Everything in the rc.2 list below still applies. rc.3 adds Harmony (Halo), a redrawn AI Bindu, and Tools
+with Live Sessions and Usage Explorer. It adds queries over data Trinetra already tracked or stored, and
+no new collector.
+
+## Telemetry gaps (what the new views cannot show, and why)
+
+| Gap | Effect today | What it would take |
+|---|---|---|
+| **Protocol is not kept in history** | Usage Explorer has no protocol grouping. Live Sessions filters by protocol now, River for the last 15 minutes. | A protocol dimension in the 5-minute history. |
+| **App, service and network detail is kept 24 hours** (72 at most) | Longer ranges show those periods as not recorded. Interface totals go back months. | Hourly or daily rollups of the same table. |
+| **History stores pairs, not whole connections** | Two of application, service and network can be combined, not all three. | A three-way table, at a storage cost. |
+| **When a connection really began** | Live Sessions says how long Trinetra has *seen* a connection; it may be older. | Connection start times from the operating system. |
+| **AI programs that report nothing** | Their requests, tokens, models and costs are unknown and shown as unknown. Only bytes and inferred answers exist for them. | The program must send OpenTelemetry. |
+| **Codex reports only the end of a request** | No duration for its requests. | A start time in its telemetry. |
+| **Whether any telemetry arrived** | The AI graph has no such flag, so telemetry that holds neither model nor tool calls looks like none. | A "last record received" time per program. |
+| **Time of a relationship** | AI Bindu moves light on a thread when both ends were active in the last minute; the thread itself has no timestamp. | A last-seen time per relationship. |
+| **Which model ran on which GPU** | Drawn only where a process was seen on the GPU; otherwise no line. | Engine-reported placement. |
+
 # Known issues and limitations (v0.5.0-rc.2, experimental pre-release)
 
 [Published](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.2) for Windows on December 15, 2026, built from

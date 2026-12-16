@@ -1,9 +1,9 @@
 // Trinetra's shell (AI builds): the three eyes. Now (how the computer is doing; Mosaic and
 // Instruments are its other lenses), Bindu (relationships; Metro is its other lens), River
-// (movement) and Halo (rhythm over time; the timeline strips are its other lens). Tools open in
-// context and from the "⋯" menu; Settings sit behind the gear.
+// (movement) and Halo (rhythm over time; the timeline strips are its other lens). Tools is the
+// fifth: sessions, packets, agent runs and usage in depth. Settings sit behind the gear.
 // App.tsx composes these parts with its page stack; the default export is the fixtures harness.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLive, type LiveState } from "../live/useLive";
 import { CockpitBoard, useConditions } from "../live/Instruments";
 import LongRange, { DETAIL_MAX } from "../pulse/LongRange";
@@ -13,6 +13,10 @@ import { setWidget } from "../glance/platform";
 import { aiSetEnabled, aiStatus, type AiStatus } from "../ai/aiApi";
 import { deleteHistory } from "../api";
 import Halo from "../halo/Halo";
+import Tools from "../tools/Tools";
+import Sessions from "../tools/Sessions";
+import Explorer from "../usage/Explorer";
+import type { Preset } from "../usage/model";
 import Monitor, { type NetMode, type ResId } from "./Monitor";
 import "../live/live.css";
 import "../live/cockpit.css";
@@ -20,7 +24,7 @@ import "../pulse/pulse.css";
 import "./eye.css";
 import "./simple.css";
 
-export type Tab = "now" | "bindu" | "river" | "halo";
+export type Tab = "now" | "bindu" | "river" | "halo" | "tools";
 interface Dest {
   id: Tab;
   label: string;
@@ -34,20 +38,23 @@ export const DESTS: Dest[] = [
   { id: "bindu", label: "Bindu", what: "Who talks to whom", glyph: "M2 12c4-6.5 16-6.5 20 0-4 6.5-16 6.5-20 0zM12 8.5c1.2 1 1.2 6 0 7-1.2-1-1.2-6 0-7z", lenses: [["bindu", "Bindu"], ["metro", "Metro"]] },
   { id: "river", label: "River", what: "Traffic as it flows", glyph: "M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0", lenses: [["river", "River"]] },
   { id: "halo", label: "Halo", what: "The rhythm of your days", glyph: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8", lenses: [["halo", "Halo"], ["timeline", "Timeline"]] },
+  { id: "tools", label: "Tools", what: "Look closer", glyph: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4", lenses: [["tools", "Tools"]] },
 ];
 /** The destination a page belongs to (null: a tool, opened over whatever was there) */
 export const destOf = (section: string): Tab | null => DESTS.find((d) => d.lenses.some(([k]) => k === section) || (d.id === "now" && section === "now") || (d.id === "halo" && section === "pulse"))?.id ?? null;
 
-export const TOOLS: { id: string; name: string; what: string }[] = [
-  { id: "connections", name: "Connections", what: "Every app, service and country reached" },
-  { id: "traces", name: "Agent runs", what: "Each AI agent task, step by step" },
-  { id: "ai", name: "AI details", what: "Services, models and how each value is known" },
-  { id: "atlas", name: "Address lookup", what: "Who owns an address or domain" },
-  { id: "lab", name: "Packet inspector", what: "Real packet headers, decoded" },
-  { id: "history", name: "Data used", what: "How much each app sent and received" },
-];
 /** Page names for the back link */
-export const PAGE_NAMES: Record<string, string> = Object.fromEntries([...TOOLS.map((t) => [t.id, t.name]), ...DESTS.flatMap((d) => d.lenses)]);
+export const PAGE_NAMES: Record<string, string> = {
+  sessions: "Live Sessions",
+  usage: "Usage Explorer",
+  connections: "Apps, services and countries",
+  traces: "Agent runs",
+  ai: "Services and hardware",
+  atlas: "Address lookup",
+  lab: "Packet Laboratory",
+  history: "Data used",
+  ...Object.fromEntries(DESTS.flatMap((d) => d.lenses)),
+};
 
 export const Glyph = ({ d, size = 22 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -67,26 +74,18 @@ const Mark = () => (
   </svg>
 );
 
-export function TopBar({ tab, onTab, paused, onResume, onSettings, onTool }: { tab: Tab | null; onTab: (t: Tab) => void; paused: boolean; onResume: () => void; onSettings: () => void; onTool: (id: string) => void }) {
-  const [menu, setMenu] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
+export function TopBar({ tab, onTab, paused, onResume, onSettings }: { tab: Tab | null; onTab: (t: Tab) => void; paused: boolean; onResume: () => void; onSettings: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(false);
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      const i = ["1", "2", "3", "4"].indexOf(e.key);
+      const i = ["1", "2", "3", "4", "5"].indexOf(e.key);
       if (i >= 0) {
         e.preventDefault();
         onTab(DESTS[i].id);
       }
     };
-    const out = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false);
     window.addEventListener("keydown", k);
-    window.addEventListener("mousedown", out);
-    return () => {
-      window.removeEventListener("keydown", k);
-      window.removeEventListener("mousedown", out);
-    };
+    return () => window.removeEventListener("keydown", k);
   }, [onTab]);
   return (
     <header className="sm-top">
@@ -102,36 +101,15 @@ export function TopBar({ tab, onTab, paused, onResume, onSettings, onTool }: { t
           </button>
         ))}
       </nav>
-      <span className="sm-right" ref={box}>
+      <span className="sm-right">
         {paused && (
           <button className="sm-paused" onClick={onResume} title="Network monitoring is paused. Click to resume.">
             Network paused · Resume
           </button>
         )}
-        <button className="sm-gear" aria-label="Tools" aria-expanded={menu} aria-haspopup="menu" title="Tools" onClick={() => setMenu(!menu)}>
-          <Glyph d="M5 12h.01M12 12h.01M19 12h.01" size={20} />
-        </button>
         <button className="sm-gear" onClick={onSettings} aria-label="Settings" title="Settings">
           <Glyph d={GEAR} size={18} />
         </button>
-        {menu && (
-          <div className="ey-menu" role="menu" aria-label="Tools">
-            <p className="ey-caps">Tools</p>
-            {TOOLS.map((t) => (
-              <button
-                key={t.id}
-                role="menuitem"
-                onClick={() => {
-                  setMenu(false);
-                  onTool(t.id);
-                }}
-              >
-                <span>{t.name}</span>
-                <span className="ey-menu-what">{t.what}</span>
-              </button>
-            ))}
-          </div>
-        )}
       </span>
     </header>
   );
@@ -331,8 +309,10 @@ export function Settings({ onClose, paused, setPaused, live, open }: { onClose: 
 
 /** Fixtures harness: the shell with the pages that have fixtures */
 export default function Simple({ appName, render }: { appName: (id: string) => string; render: (id: string) => ReactNode }) {
-  const [section, setSection] = useState("monitor");
-  const [tool, setTool] = useState<string | null>(null);
+  const q = new URLSearchParams(location.search);
+  const [section, setSection] = useState(q.get("open") ? "tools" : "monitor");
+  const [tool, setTool] = useState<string | null>(q.get("open") === "tools" ? null : q.get("open"));
+  const [preset, setPreset] = useState<Preset>();
   const [sel, setSel] = useState<ResId>("cpu");
   const [settings, setSettings] = useState(false);
   const [paused, setPausedState] = useState(false);
@@ -349,8 +329,16 @@ export default function Simple({ appName, render }: { appName: (id: string) => s
       <button className="back" onClick={() => setTool(null)}>
         ‹ Back
       </button>
-      {render(tool)}
+      {tool === "sessions" ? <Sessions appName={appName} icon={() => undefined} /> : tool === "usage" ? <Explorer preset={preset} appName={appName} /> : render(tool)}
     </div>
+  ) : section === "tools" ? (
+    <Tools
+      appName={appName}
+      onOpen={(id, p) => {
+        setPreset(p);
+        setTool(id);
+      }}
+    />
   ) : section === "monitor" ? (
     <Monitor s={s} conditions={conditions} appName={appName} sel={sel} setSel={setSel} onOpen={setTool} net={net} />
   ) : section === "instruments" ? (
@@ -364,9 +352,9 @@ export default function Simple({ appName, render }: { appName: (id: string) => s
   );
   return (
     <div className="sm-app">
-      <TopBar tab={tool ? null : tab} onTab={(t) => go(DESTS.find((d) => d.id === t)!.lenses[0][0])} paused={paused} onResume={() => setPausedState(false)} onSettings={() => setSettings(true)} onTool={setTool} />
+      <TopBar tab={tab} onTab={(t) => go(DESTS.find((d) => d.id === t)!.lenses[0][0])} paused={paused} onResume={() => setPausedState(false)} onSettings={() => setSettings(true)} />
       <main className="sm-main">
-        {!tool && <LensBar tab={tab} section={section} onLens={go} />}
+        {!tool && tab !== "tools" && <LensBar tab={tab} section={section} onLens={go} />}
         {page}
       </main>
       {settings && <Settings onClose={() => setSettings(false)} paused={paused} setPaused={setPausedState} live={s} open={setTool} />}

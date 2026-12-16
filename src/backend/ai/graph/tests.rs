@@ -33,6 +33,8 @@ fn call(service: &str, agent: &str, model: &str, task: Option<&str>, inp: u64, o
         inp,
         out,
         cached: 0,
+        stated: (true, true, false),
+        new_inp: inp,
         cost: Some(0.0),
         how: "local ($0 API)".to_owned(),
         attempt: 1,

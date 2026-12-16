@@ -274,6 +274,8 @@ export interface OverviewBin {
   ai_cpu_avg: number | null;
   mem_avg_mb: number | null;
   gpu_max: number | null;
+  /** Each GPU's average use, in the order of PulseOverview.gpu_names */
+  gpus?: (number | null)[];
   temp_max_c: number | null;
   rtt_avg_ms: number | null;
   loss_pct: number | null;
@@ -282,6 +284,7 @@ export interface PulseOverview {
   from_ms: number;
   bin_ms: number;
   bins: OverviewBin[];
+  gpu_names?: string[];
 }
 export const pulseOverview = (hours: number, bins: number) => invoke<PulseOverview>("pulse_overview", { hours, bins });
 export interface Pulse {

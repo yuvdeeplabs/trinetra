@@ -26,6 +26,9 @@ import Monitor, { type NetMode, type ResId } from "./simple/Monitor";
 import { DESTS, destOf, HaloPage, InstrumentsPage, LensBar, PAGE_NAMES, Settings, Timeline, TopBar } from "./simple/Simple";
 import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
+import Tools from "./tools/Tools";
+import Sessions from "./tools/Sessions";
+import Explorer from "./usage/Explorer";
 import FocusBar from "./ui/FocusBar";
 import { FocusContext, loadFocus, saveFocus, type Focus, type FocusApi } from "./focus";
 import { aiStatus } from "./ai/aiApi";
@@ -101,9 +104,9 @@ function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string
   );
 }
 
-const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Now", now: "Now", connections: "Connections", halo: "Halo", timeline: "Timeline" };
+const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Now", now: "Now" };
 /** Pages of the shell that draw their own full-width layout */
-const HOMES = new Set<Section>(["monitor", "now", "timeline", "halo", "instruments"]);
+const HOMES = new Set<Section>(["monitor", "now", "timeline", "halo", "instruments", "tools", "sessions", "usage"]);
 
 /** Monitor with its live feed; the selected resource is remembered between visits */
 function MonitorPage({ snapshot, appName, onOpen, onResume }: { snapshot: NowSnapshot; appName: (id: string) => string; onOpen: (where: string) => void; onResume: () => void }) {
@@ -238,7 +241,7 @@ export default function App() {
   const viewKey = JSON.stringify(top) + stack.length;
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
-    const t = setTimeout(() => content.current?.querySelector<HTMLElement>("h1, h2[tabindex]")?.focus(), 0);
+    const t = setTimeout(() => content.current?.querySelector<HTMLElement>("h1, h2[tabindex]")?.focus(aiRef.current ? { preventScroll: true } : undefined), 0);
     return () => clearTimeout(t);
   }, [viewKey]);
 
@@ -249,11 +252,11 @@ export default function App() {
   useEffect(() => {
     const off = listen<Section>("navigate", (e) => {
       const to = e.payload;
-      // AI builds: the widget's "now" is Now's overview; a tool opens over Now, so Back leads there
+      // AI builds: the widget's "now" is Now's overview; a tool opens over Tools, so Back leads there
       if (!aiRef.current) setStack([{ section: to }]);
       else if (to === "now" || to === "monitor") setStack([{ section: "monitor" }]);
       else if (destOf(to)) setStack([{ section: to }]);
-      else setStack([{ section: "monitor" }, { section: to }]);
+      else setStack([{ section: "tools" }, { section: to }]);
     });
     return () => {
       off.then((f) => f());
@@ -315,7 +318,7 @@ export default function App() {
           ? appName(f.app)
           : f.service !== undefined
             ? serviceLabel(f.service)
-            : (NAV.find((s) => s.id === f.section)?.label ?? HOME_NAMES[f.section] ?? PAGE_NAMES[f.section] ?? f.section);
+            : ((aiBuilt ? (HOME_NAMES[f.section] ?? PAGE_NAMES[f.section]) : undefined) ?? NAV.find((s) => s.id === f.section)?.label ?? f.section);
 
   let page;
   const lensBar = (inPage?: boolean) => lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} inPage={inPage} onLens={(k) => setStack([{ section: k as Section }])} />;
@@ -352,7 +355,7 @@ export default function App() {
   } else if (top.section === "river") {
     page = <River filter={top.filter} />;
   } else if (top.section === "lab") {
-    page = <Lab filter={top.filter} startCapture={top.startCapture} />;
+    page = <Lab filter={top.filter} startCapture={top.startCapture} guided={aiBuilt} />;
   } else if (top.intel) {
     page = <Intel address={top.intel} port={top.port ?? null} appName={appName} />;
   } else if (top.app) {
@@ -405,6 +408,20 @@ export default function App() {
         onUsage={() => nav.push({ section: "history" })}
       />
     );
+  } else if (top.section === "tools" && aiBuilt) {
+    page = (
+      <Tools
+        appName={appName}
+        onOpen={(section, usage) => {
+          focusApi.clear();
+          nav.push({ section, usage });
+        }}
+      />
+    );
+  } else if (top.section === "sessions" && aiBuilt) {
+    page = <Sessions appName={appName} icon={(id) => icons[snapshot.apps.find((a) => a.id === id)?.iconKey ?? ""]} />;
+  } else if (top.section === "usage" && aiBuilt) {
+    page = <Explorer preset={top.usage} appName={appName} />;
   } else if (top.section === "instruments" && aiBuilt) {
     page = <InstrumentsLive appName={appName} onApp={openApp} />;
   } else if (top.section === "connections") {
@@ -437,10 +454,6 @@ export default function App() {
                 paused={!!snapshot?.paused}
                 onResume={resume}
                 onSettings={() => setSettings(true)}
-                onTool={(id) => {
-                  focusApi.clear();
-                  setStack((st) => [st[0], { section: id as Section }]);
-                }}
               />
             )}
             <main className={home ? "sm-main" : immersive ? "content immersive sm-main" : "content sm-main"} ref={content}>

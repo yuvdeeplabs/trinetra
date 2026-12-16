@@ -7,6 +7,7 @@ mod cmd_ai;
 mod lifecycle;
 mod cmd_atlas;
 mod cmd_lab;
+mod cmd_tools;
 mod cmd_ux;
 mod glance;
 
@@ -412,6 +413,12 @@ fn main() {
             cmd_ai::pulse_overview,
             cmd_ai::net_health_config,
             // --- end AI observability ---
+            // --- Tools: Live Sessions, Usage Explorer (cmd_tools) ---
+            cmd_tools::live_sessions,
+            cmd_tools::usage_network,
+            cmd_tools::usage_ai,
+            cmd_tools::tools_save_csv,
+            // --- end Tools ---
         ])
         .build(tauri::generate_context!())
         .map(|app| {

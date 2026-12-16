@@ -42,7 +42,17 @@ export function captureFilterOf(f?: TrafficFilter): string {
 
 type Pane = { kind: "packet"; id: number } | { kind: "flows" } | { kind: "flow"; id: string } | { kind: "files" };
 
-export default function Lab({ filter, startCapture }: { filter?: TrafficFilter; startCapture?: boolean }) {
+/** Plain questions that are display filters underneath */
+const QUESTIONS: [string, string][] = [
+  ["Everything", ""],
+  ["Names looked up", "dns"],
+  ["Secure connections opening", "tls"],
+  ["Sent again", "note == retransmission"],
+  ["Connections refused or reset", "tcp.rst"],
+  ["Damaged packets", "malformed"],
+];
+
+export default function Lab({ filter, startCapture, guided }: { filter?: TrafficFilter; startCapture?: boolean; guided?: boolean }) {
   const initial = useMemo(() => displayFilterOf(filter), [filter]);
   const [draft, setDraft] = useState(initial.filter);
   const [applied, setApplied] = useState(initial.filter);
@@ -128,6 +138,21 @@ export default function Lab({ filter, startCapture }: { filter?: TrafficFilter; 
 
   const mode = status?.mode ?? "everyday";
 
+  const captureForm = (
+    <form
+      className="lab-filter"
+      onSubmit={(e) => {
+        e.preventDefault();
+        act(() => lab.setCaptureFilter(captureDraft.trim() || null), captureDraft.trim() ? "Capture filter set: only matching packets are retained from now on." : "Capture filter removed.");
+      }}
+    >
+      <label htmlFor="lab-capture-filter" className="subtle">Capture filter (BPF)</label>
+      <input id="lab-capture-filter" className="lab-input" value={captureDraft} spellCheck={false} placeholder="e.g. host 192.0.2.1 and tcp port 443" onChange={(e) => setCaptureDraft(e.target.value)} />
+      <button type="submit" className="lab-button">Set</button>
+      <button type="button" className="lab-button" onClick={() => act(async () => { await lab.clear(); setRefresh((r) => r + 1); setSelected(null); }, "Retained headers cleared.")}>Clear retained</button>
+    </form>
+  );
+
   return (
     <div className="lab">
       <header className="page-header">
@@ -167,6 +192,15 @@ export default function Lab({ filter, startCapture }: { filter?: TrafficFilter; 
       )}
 
       <div className="lab-filters">
+        {guided && (
+          <div className="ey-seg lab-questions" role="group" aria-label="Show">
+            {QUESTIONS.map(([t, f]) => (
+              <button key={t} type="button" aria-pressed={applied === f} onClick={() => { setDraft(f); applyFilter(f); }}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
         <form
           className="lab-filter"
           onSubmit={(e) => {
@@ -193,18 +227,14 @@ export default function Lab({ filter, startCapture }: { filter?: TrafficFilter; 
           {initial.unsupported.length > 0 && ` · ${initial.unsupported.join(" and ")} can't be matched per packet; that part of the selection isn't applied.`}
           {(fromUs != null || toUs != null) && ` · Time range ${fromUs != null ? formatTs(fromUs) : "…"} – ${toUs != null ? formatTs(toUs) : "…"}`}
         </p>
-        <form
-          className="lab-filter"
-          onSubmit={(e) => {
-            e.preventDefault();
-            act(() => lab.setCaptureFilter(captureDraft.trim() || null), captureDraft.trim() ? "Capture filter set: only matching packets are retained from now on." : "Capture filter removed.");
-          }}
-        >
-          <label htmlFor="lab-capture-filter" className="subtle">Capture filter (BPF)</label>
-          <input id="lab-capture-filter" className="lab-input" value={captureDraft} spellCheck={false} placeholder="e.g. host 192.0.2.1 and tcp port 443" onChange={(e) => setCaptureDraft(e.target.value)} />
-          <button type="submit" className="lab-button">Set</button>
-          <button type="button" className="lab-button" onClick={() => act(async () => { await lab.clear(); setRefresh((r) => r + 1); setSelected(null); }, "Retained headers cleared.")}>Clear retained</button>
-        </form>
+        {guided && !captureDraft ? (
+          <details className="lab-more">
+            <summary>Keep only some packets, or clear what was kept</summary>
+            {captureForm}
+          </details>
+        ) : (
+          captureForm
+        )}
       </div>
 
       {noEvidence && (

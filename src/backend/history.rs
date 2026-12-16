@@ -582,6 +582,107 @@ fn compact(b: &mut Bucket) {
     shrink(&mut b.service_network, &NetworkKey::default());
 }
 
+/// The two dimensions a usage query is broken down by (history keeps pairs, not connections).
+#[cfg(feature = "ai")]
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Pair {
+    AppService,
+    AppNetwork,
+    ServiceNetwork,
+}
+
+#[cfg(feature = "ai")]
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageCell {
+    pub bin: usize,
+    /// App id, or service (empty: not identified)
+    pub a: String,
+    /// Service, or the network's AS number (empty: unknown)
+    pub b: String,
+    /// The network's organisation
+    pub label: String,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+}
+
+#[cfg(feature = "ai")]
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetUsage {
+    pub cells: Vec<UsageCell>,
+    /// Share of each bin's history periods that were recorded (0: nothing recorded, not "no traffic")
+    pub covered: Vec<f32>,
+    pub retention_hours: u64,
+    pub oldest: Option<u64>,
+}
+
+#[cfg(feature = "ai")]
+impl History {
+    /// Traffic per bin between consecutive `bounds` (unix seconds, ascending) and pair of dimensions.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn usage(&self, pair: Pair, bounds: &[i64]) -> NetUsage {
+        let bins = bounds.len().saturating_sub(1);
+        let mut acc: HashMap<(usize, &str, &str), (&str, Cell)> = HashMap::new();
+        let mut seen = vec![0u32; bins];
+        for b in &self.buckets {
+            let k = bounds.partition_point(|x| *x <= to_i64(b.start));
+            if k == 0 || k > bins {
+                continue;
+            }
+            let bin = k - 1;
+            seen[bin] += 1;
+            let nets = match pair {
+                Pair::AppService => {
+                    for ((app, svc), c) in &b.app_service {
+                        acc.entry((bin, app, svc)).or_insert(("", Cell::default())).1.add(*c);
+                    }
+                    continue;
+                }
+                Pair::AppNetwork => &b.app_network,
+                Pair::ServiceNetwork => &b.service_network,
+            };
+            for ((owner, net), c) in nets {
+                acc.entry((bin, owner, &net.asn)).or_insert((&net.organisation, Cell::default())).1.add(*c);
+            }
+        }
+        let now = to_i64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+        let covered = seen
+            .iter()
+            .zip(bounds.windows(2))
+            .map(|(n, w)| {
+                // a bin still being filled is measured against the time that has passed
+                let len = to_u64((w[1].min(now.max(w[0] + 1)) - w[0]).max(1));
+                (*n as f32 / len.div_ceil(BUCKET_SECS) as f32).min(1.0)
+            })
+            .collect();
+        let mut cells: Vec<UsageCell> = acc
+            .into_iter()
+            .filter(|(_, (_, c))| c.total() > 0)
+            .map(|((bin, a, b), (label, c))| UsageCell {
+                bin,
+                a: a.to_string(),
+                b: b.to_string(),
+                label: label.to_string(),
+                bytes_in: c.bytes_in,
+                bytes_out: c.bytes_out,
+            })
+            .collect();
+        cells.sort_by(|x, y| {
+            let total = |c: &UsageCell| c.bytes_in + c.bytes_out;
+            x.bin.cmp(&y.bin).then_with(|| total(y).cmp(&total(x))).then_with(|| (&x.a, &x.b).cmp(&(&y.a, &y.b)))
+        });
+        NetUsage {
+            cells,
+            covered,
+            retention_hours: self.retention_hours,
+            oldest: self.buckets.front().map(|b| b.start),
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -705,5 +806,27 @@ mod tests {
         assert!(first.app_service.len() <= MAX_PAIRS + 1);
         let total: u64 = first.app_service.values().map(|c| c.bytes_in).sum();
         assert_eq!(total, (1..=(MAX_PAIRS as u64 + 50)).sum::<u64>());
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn usage_bins_pairs_and_says_what_was_not_recorded() {
+        let mut h = History::default();
+        let net = |a: &str| NetworkKey { asn: a.into(), organisation: format!("Org {a}") };
+        let cell = |i, o| Cell { bytes_in: i, bytes_out: o, observed: false };
+        let t = 1_700_000_100;
+        assert_eq!(t % BUCKET_SECS, 0);
+        for (at, app, i) in [(t, "a", 10), (t + 300, "a", 5), (t + 300, "b", 7)] {
+            h.record_total(at, i, 0);
+            h.record(at, app, Some("Svc"), net("1"), cell(i, 1));
+        }
+        let b = [to_i64(t), to_i64(t) + 600, to_i64(t) + 1200];
+        let u = h.usage(Pair::AppNetwork, &b);
+        let rows: Vec<_> = u.cells.iter().map(|c| (c.bin, c.a.as_str(), c.b.as_str(), c.bytes_in, c.bytes_out)).collect();
+        assert_eq!(rows, [(0, "a", "1", 15, 2), (0, "b", "1", 7, 1)]);
+        assert_eq!(u.covered, [1.0, 0.0]);
+        assert_eq!(h.usage(Pair::AppService, &b).cells[0].b, "Svc");
+        assert_eq!(h.usage(Pair::ServiceNetwork, &b).cells.len(), 1);
+        assert!(h.usage(Pair::AppService, &[0, 10]).cells.is_empty());
     }
 }

@@ -11,6 +11,8 @@ import { NavContext, type Nav } from "../src/nav";
 import { FocusContext, EMPTY_FOCUS, type Focus } from "../src/focus";
 import { synthNetHistory, synthOverview } from "./synthHistory";
 import { topProcesses } from "./topProcesses";
+import { aiGraphFixture } from "./aiGraph";
+import { acctFixture, sessionsFixture, usageAiFixture, usageNetworkFixture } from "./tools";
 const q = new URLSearchParams(location.search);
 const view = q.get("view") ?? "now";
 const busy = q.get("load") === "busy";
@@ -81,6 +83,7 @@ const mock: Record<string, (a: any) => any> = {
   net_health_config: () => cap.health,
   live_fit: () => null,
   ai_pulse: () => pulseNow(),
+  ai_graph: () => aiGraphFixture(q.get("graph") ?? "busy"),
   ai_status: () => ({ built: true, enabled: aiOn, running: aiOn, restartNeeded: false, cloudAnswers: false }),
   ai_overview: () => ({
     generated_unix: Math.floor(Date.now() / 1000),
@@ -102,6 +105,13 @@ const mock: Record<string, (a: any) => any> = {
   // SYNTHETIC long-range history (harness/synthHistory.ts): load=busy has incidents, otherwise calm
   pulse_overview: (a) => synthOverview(a.hours ?? 24, a.bins ?? 288, !busy),
   history: () => synthNetHistory(!busy),
+  // SYNTHETIC sessions and usage (harness/tools.ts): ?usage=none has network use but no AI reports
+  live_sessions: () => sessionsFixture(),
+  usage_network: (a) => usageNetworkFixture(a.pair, a.bounds),
+  usage_ai: (a) => usageAiFixture(a.bounds, q.get("usage") === "none"),
+  acct_report: (a) => acctFixture(a.request),
+  tools_save_csv: (a) => (((window as any).__csv = a.csv), `C:\\Users\\you\\Documents\\${a.name}.csv`),
+  lab_status: () => ({ mode: "everyday", interface: "Wi-Fi", captureFilter: null, retainedPackets: 0, retainedBytes: 0, maxPackets: 50000, maxBytes: 1, evicted: 0, oldestUs: null, newestUs: null }),
 };
 (window as any).__TAURI_INTERNALS__ = {
   invoke: async (cmd: string, a: any) => {
@@ -158,6 +168,18 @@ if (view === "simple") {
   const { default: Halo } = await import("../src/halo/Halo");
   document.body.style.background = "#05070d";
   root.render(<div style={{ padding: 28 }}><Halo onDetail={() => {}} /></div>);
+} else if (view === "binduai") {
+  // ?graph=busy|sparse|uninstrumented|zero|crowded
+  const { default: BinduAI } = await import("../src/bindu/BinduAI");
+  root.render(
+    <NavContext.Provider value={nav}>
+      <FocusContext.Provider value={{ focus: EMPTY_FOCUS, set: () => {}, clear: () => {} }}>
+        <main className="content immersive sm-main" style={{ height: "100vh" }}>
+          <BinduAI appName={(x) => x} switcher={null} />
+        </main>
+      </FocusContext.Provider>
+    </NavContext.Provider>,
+  );
 } else if (view === "now") {
   const { default: Now } = await import("../src/live/Now");
   root.render(<Shell><Now appName={(id) => id} /></Shell>);

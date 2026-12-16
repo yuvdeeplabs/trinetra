@@ -119,7 +119,8 @@ export function synthOverview(hours: number, bins: number, calm: boolean) {
   return {
     from_ms: from,
     bin_ms,
-    bins: acc.map((a, k) => ({ t_ms: from + k * bin_ms, cpu_avg: avg(a.cpu), ai_cpu_avg: avg(a.ai), mem_avg_mb: avg(a.mem), gpu_max: avg(a.gpu), temp_max_c: a.temp, rtt_avg_ms: avg(a.rtt), loss_pct: avg(a.loss) })),
+    gpu_names: ["AMD Radeon 780M Graphics", "NVIDIA GeForce RTX 4080 Laptop GPU"],
+    bins: acc.map((a, k) => ({ t_ms: from + k * bin_ms, cpu_avg: avg(a.cpu), ai_cpu_avg: avg(a.ai), mem_avg_mb: avg(a.mem), gpu_max: avg(a.gpu), /* the integrated chip drives the display */ gpus: [avg(a.cpu) == null ? null : 2 + avg(a.cpu)! * 0.22, avg(a.gpu)], temp_max_c: a.temp, rtt_avg_ms: avg(a.rtt), loss_pct: avg(a.loss) })),
   };
 }
 

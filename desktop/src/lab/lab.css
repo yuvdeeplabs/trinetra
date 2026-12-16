@@ -112,3 +112,7 @@
   .lab-main { grid-template-columns: 1fr; }
   .lab-modes { grid-template-columns: 1fr; }
 }
+/* guided (builds with the Tools page): plain questions first, filter languages after */
+.lab-questions { align-self: flex-start; margin-bottom: 4px; }
+.lab-more summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); padding: 4px 0; }
+.lab-more[open] summary { margin-bottom: 6px; }

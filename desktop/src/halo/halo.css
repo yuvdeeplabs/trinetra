@@ -39,3 +39,27 @@
 @media (max-width: 900px) {
   .halo-stage { grid-template-columns: 1fr; }
 }
+/* Harmony: one ring per resource. The face and the hand are separate layers, so pointing at a
+   moment never repaints the marks. */
+.hm-dial { position: relative; }
+.hm-face { cursor: default; will-change: transform; }
+.hm-hand { position: absolute; inset: 0; }
+.hm-track { fill: none; stroke-width: 1.4; opacity: 0.5; }
+.hm-band { fill: none; opacity: 0.055; }
+.hm-gap { fill: none; stroke: rgba(233, 237, 244, 0.26); stroke-width: 1.2; stroke-dasharray: 1.2 5; stroke-linecap: round; }
+.hm-bloom { opacity: 0.35; }
+.hm-sep { stroke: rgba(233, 237, 244, 0.07); stroke-width: 1; }
+.hm-hair { stroke: var(--ey-ink); stroke-width: 1; opacity: 0.75; }
+.hm-dot { stroke: var(--void); stroke-width: 1.6; }
+.hm-when { letter-spacing: 0.1em; text-transform: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.hm-name { fill: var(--ey-ink-2); font-size: 12px; }
+.hm-val { fill: var(--ey-ink); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hm-val.na { fill: var(--ey-ink-3); font-weight: 400; }
+.hm-scales i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.hm-scales b { margin-left: auto; font-weight: 400; color: var(--ey-ink-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hm-k-quiet { width: 18px; border-top: 1.5px solid var(--ey-ink-3); }
+@media (min-width: 901px) and (max-width: 1200px) {
+  .halo-controls { gap: 10px; }
+  .halo-right { gap: 10px; }
+  .halo-controls .ey-seg button { padding: 5px 8px; gap: 6px; }
+}

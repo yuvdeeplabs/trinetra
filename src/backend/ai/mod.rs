@@ -28,6 +28,7 @@ mod loopback;
 pub mod report;
 mod store;
 pub mod telemetry;
+pub mod usage;
 
 use catalog::{AiService, Location};
 use detect::{Answer, Ev, Params, Segment};
@@ -887,6 +888,8 @@ mod tests {
             inp: 100,
             out: 10,
             cached: 0,
+            stated: (true, true, false),
+            new_inp: 100,
             cost: Some(0.0),
             how: "local ($0 API)".into(),
             attempt: 1,
