@@ -8,6 +8,11 @@ on `experimental/ai-observability` behind the `ai` feature (see Branches) and pu
 Windows pre-releases (v0.5.0-rc.2 at `6b259a9`, v0.5.0-rc.3 at `9ab994c`).
 v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Latest. Never move or delete release tags.
 
+**Direction (owner, December 16, 2026):** system-level observation comes first, for AI as for networking;
+application telemetry is optional enrichment and no per-app configuration is required. Read
+`docs/ai/PRODUCT-DIRECTION.md`, then `docs/ai/SYSTEM-OBSERVATION-PLAN.md` (section 9: where to resume).
+Phase 0 is not started and waits for the owner. A built-in VPN is out of scope.
+
 ## Branches
 - `main`: the public beta. Changes only through a reviewed pull request.
 - `dev/v0.4`: maintenance of the beta. **Features are frozen:** real-world validation

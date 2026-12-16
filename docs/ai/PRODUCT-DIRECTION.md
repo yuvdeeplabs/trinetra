@@ -1,5 +1,29 @@
 # Trinetra product direction
 
+## Current direction, December 16, 2026: system-level observation first (owner)
+
+This takes precedence over everything below, which is kept as history.
+
+- **Trinetra is a universal, system-level observatory** across networking, AI, compute, system events and
+  eventually security. None is the centre.
+- **System-level observation is the primary mechanism**, for AI as it already is for networking. Application
+  telemetry, including OpenTelemetry, is optional enrichment. **No per-app configuration is ever required.**
+- **Native collectors:** ETW on Windows, eBPF on Linux, supported system instrumentation on macOS.
+- **Persistent background services** that collect independently of the desktop interface.
+- **Platforms:** Windows desktops and servers, Linux desktops and headless servers, macOS.
+- **Automatic discovery** of processes, AI workloads, inference engines, connections, compute, GPU use and
+  system events.
+- **Tokens** come from accessible runtime counters and inference metrics, always shown as measured, estimated
+  or unavailable.
+- **Sources:** several authenticated Trinetra installations will eventually communicate, encrypted, over the
+  existing network and consolidate their observations.
+- **A built-in VPN is out of scope.**
+- **Permissions** are handled once, by installation and onboarding.
+- **Unchanged:** local-first, bounded resource use, existing network features, and no prompts, credentials or
+  private content by default.
+
+Audit, platform matrix, phases, limits and open decisions: [SYSTEM-OBSERVATION-PLAN.md](SYSTEM-OBSERVATION-PLAN.md).
+
 ## Revision, December 13, 2026: a universal system observatory
 
 The owner corrected the framing: Trinetra is neither network-first nor AI-first. Networking, AI,
