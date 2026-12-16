@@ -119,6 +119,10 @@ Bindu's grammar stays: this computer is the eye at the centre, things sit on orb
 distance, threads of light are real relationships, line texture is evidence, nothing is
 invented. The AI mode re-reads the orbits:
 
+**Superseded in rc.3 (owner, December 16):** in AI mode a ring is where something runs. Centre: this
+computer. First ring: its apps and agents. Second: its models, engines, GPUs and tools. Past the bright
+edge: the cloud and your network. On the edge: place not known. The table below is the earlier proposal.
+
 | Orbit | Network mode today | AI mode |
 |---|---|---|
 | Inner | apps | **agents and AI apps** (Claude Code, an IDE, a Python script), with their tools and MCP servers as small satellites |

@@ -96,7 +96,7 @@ function busy(): Graph {
   const apF = b.app("firefox", 380, 5_400_000, 610_000);
   const opus = b.node("model:claude-opus-5-5", "model", "claude-opus-5-5", 4, { calls: 150 + k, failed: 2, tokens_in: 2_200_000 + k * 9000, tokens_out: 91_000 });
   const haiku = b.node("model:claude-haiku-5-5", "model", "claude-haiku-5-5", 190, { calls: 38, failed: 0, tokens_in: 400_000, tokens_out: 11_000 });
-  const gpt = b.node("model:gpt-5.5-codex", "model", "gpt-5.5-codex", 2400, { calls: 41, failed: 1, tokens_in: 520_000, tokens_out: 21_000 });
+  const gpt = b.node("model:gpt-5.5-codex", "model", "gpt-5.5-codex", 2400, { calls: 41, failed: 1, tokens_in: 520_000, tokens_out: 21_000, cost: [plan(41, null, 41)] });
   const qwen = b.node("model:qwen-local:latest", "model", "qwen-local:latest", 900, { calls: 18, failed: 0, tokens_in: 120_000, tokens_out: 5_300 });
   b.nodes.get(qwen)!.facts.push({ label: "Runs", value: "on a local or private-network engine", evidence: "reported", basis: "the agent used a custom endpoint for a non-cloud model" });
   const anth = b.service("cloud", "Anthropic API", "Anthropic", 4, 8_900_000 + k * 60_000, 31_000_000 + k * 190_000, "observed", 96);

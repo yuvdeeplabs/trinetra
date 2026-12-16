@@ -1,7 +1,7 @@
-// Bindu, AI mode: the same eye, orbits and light as network Bindu, for the AI on and around this
-// computer. Radius is logical distance from you: who asks (agents, apps), what they use (models,
-// tools), where it runs (cloud above, your network to the right, this computer's engines and GPUs
-// below, MCP servers to the left). Placement is in aiLayout.ts, light in aiDraw.ts.
+// Bindu, AI mode: the same eye and light as network Bindu, for the AI on and around this computer.
+// A ring is where something runs: this computer at the centre, its apps and agents, its models,
+// engines, GPUs and tools, then across its edge the cloud and your network. What runs at a place
+// that isn't known sits on the edge itself. Placement is in aiLayout.ts, light in aiDraw.ts.
 //
 // A thread is a relationship in the engine's AI graph and nothing else; its texture says how it is
 // known. What isn't known is written as not reported, never as zero. A task can be replayed.
@@ -18,7 +18,7 @@ import { aiGraph, aiReplay, type CostKind, type Evidence, type GEdge, type GNode
 import { budgetWatch, canvasDpr, paced, useLighterDrawing, useMotion } from "../cosmos/perf";
 import { drawEye, useSize } from "./Bindu";
 import { colourOf, DASH, drawDevices, drawField, drawPulses, drawReplay, levelOf, pulsesOf, STEP_COLOUR, unknownCost, type Scene } from "./aiDraw";
-import { fold, layout, REGION_NAME, type ANode, type Places } from "./aiLayout";
+import { EYE_HALF, eyeSizeOf, fold, layout, placeModels, REGION_NAME, regionOf, type ANode, type Places } from "./aiLayout";
 import "./ai.css";
 
 const WINDOWS = [
@@ -134,7 +134,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
   const watch = useMemo(() => budgetWatch(40), []);
 
   const nodes = useMemo(
-    () => (graph?.nodes ?? []).filter((n) => n.kind !== "place").map((n) => (n.kind === "app" ? { ...n, label: appName(n.label) || n.label } : n)),
+    () => placeModels(graph?.nodes ?? [], graph?.edges ?? []).filter((n) => n.kind !== "place").map((n) => (n.kind === "app" ? { ...n, label: appName(n.label) || n.label } : n)),
     [graph, appName],
   );
   const edges = useMemo(() => graph?.edges ?? [], [graph]);
@@ -237,8 +237,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
     ? replay.steps.filter((s) => s.kind !== "turn" && s.kind !== "outcome" && clock >= s.start_ms && clock <= Math.max(s.end_ms, s.start_ms + 500 * rate))
     : [];
   const open = replay ? (active.length ? 0.55 + 0.15 * Math.min(3, active.length) : 0.12) : life.recent ? Math.min(1, 0.2 + 0.25 * life.recent) : 0.06;
-  const inner = G ? [...G.orbits.values()][0] : null;
-  const eyeSize = inner ? Math.min(420, Math.max(200, Math.min(inner.rx, inner.ry) * 2.3)) : 220;
+  const eyeSize = G ? eyeSizeOf(G.orbits.get(0)!) : 220;
   const still = !motion || lighter || (!replay && life.recent === 0);
   useEffect(() => {
     const c = eyeCanvas.current;
@@ -330,8 +329,13 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
             {G && (
               <canvas ref={eyeCanvas} className="bindu-eye" aria-hidden="true" style={{ width: eyeSize, height: eyeSize, left: G.cx - eyeSize / 2, top: G.cy - eyeSize / 2 }} />
             )}
+            {G && (
+              <span className="ai-here" style={{ left: G.cx, top: G.cy + eyeSize * EYE_HALF + 13 }}>
+                This computer
+              </span>
+            )}
             {G?.regions.map((r) => (
-              <span key={r.id} className="ai-region" style={{ left: r.x, top: r.y }} aria-hidden="true">
+              <span key={r.id} className={`ai-region ${r.id}`} style={{ left: r.x, top: r.y }} aria-hidden="true">
                 {REGION_NAME[r.id]}
               </span>
             ))}
@@ -552,12 +556,15 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
         )}
 
         <dl className="bindu-legend">
-          <dt>Orbits</dt>
-          <dd>Closest to the eye: who asks. Then what they use. Outside: where it runs.</dd>
+          <dt>Rings</dt>
+          <dd>
+            A ring is where something runs, not how far away or how fast it is. Centre: this computer. First ring: its apps and agents. Second: its models, engines, GPUs and tools. Past the bright line: the cloud and your network.
+            {shown.nodes.some((n) => regionOf(n) === "edge") && " On the line: where it runs isn't known."}
+          </dd>
           <dt>Light</dt>
           <dd>
             A thread is a known relationship. Light moves along it when both ends were active in the last minute.
-            {nodes.some((n) => n.kind === "agent" || n.kind === "app") && " Rays from the eye: each agent's or app's share of activity."}
+            {nodes.some((n) => n.kind === "agent" || n.kind === "app") && " Rays from the centre: each agent's or app's share of activity."}
             {nodes.some((n) => unknownCost(n.metrics.cost)) && " Dotted petal: part of the cost is unknown."}
             {nodes.some((n) => n.metrics.verified) && " Stars: tasks that passed an independent check."}
             {devices.length > 0 && " Ring on a GPU: use of the whole device."}
@@ -675,7 +682,11 @@ function gapsOf(n: GNode, edges: GEdge[]): [string, string][] {
     gaps.push(["Which model", !into("served_by") && "not reported"]);
     gaps.push(["Hardware", !out("runs_on") && !n.facts.some((f) => f.label === "GPU") && (n.location === "local" ? "not seen on a GPU" : "not visible from here")]);
   }
-  if (n.kind === "model") gaps.push(["Served by", !out("served_by") && "not known"]);
+  if (n.kind === "model") {
+    gaps.push(["Served by", !out("served_by") && "not known"]);
+    gaps.push(["Runs on", !n.location && !n.facts.some((f) => f.label === "Runs") && "not known"]);
+  }
+  if (n.kind === "mcp_server") gaps.push(["Runs on", "not reported"]);
   if (n.kind === "device") gaps.push(["AI on it", !into("runs_on") && "no AI process seen using it"]);
   return gaps.filter((g): g is [string, string] => !!g[1]);
 }

@@ -16,7 +16,7 @@ export const DASH: Record<Evidence, number[]> = {
 };
 
 const hsl = (h: number, s: number, l: number, a: number) => `hsl(${Math.round((((h % 1) + 1) % 1) * 360)} ${Math.round(s * 100)}% ${Math.round(l * 100)}% / ${a})`;
-const REGION_TINT: Record<RegionId, string> = { cloud: "206 80% 74%", remote: "276 70% 74%", local: "34 85% 68%", mcp: "166 60% 62%" };
+const REGION_TINT: Record<RegionId, string> = { apps: "34 60% 70%", compute: "34 85% 68%", tools: "186 60% 68%", edge: "40 20% 75%", cloud: "206 80% 74%", remote: "276 70% 74%" };
 export function colourOf(n: GNode, a: number): string {
   switch (n.kind) {
     case "agent":
@@ -94,23 +94,43 @@ export function drawField(ctx: CanvasRenderingContext2D, s: Scene) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const dimOf = (id: string, off: number) => (focus && !focus.has(id) ? off : 1);
 
-  // orbits; the outer one carries the colour of each region
-  ctx.lineWidth = 1;
-  for (const [o, { rx, ry }] of G.orbits) {
-    ctx.strokeStyle = `rgba(160, 180, 230, ${o === 2 ? 0.05 : 0.09})`;
+  // this computer: a warm disc with a bright edge; outside it is elsewhere
+  const edge = G.orbits.get(2)!;
+  const oval = (rx: number, ry: number, a0 = 0, a1 = TAU) => {
     ctx.beginPath();
-    ctx.ellipse(G.cx, G.cy, rx, ry, 0, 0, TAU);
+    ctx.ellipse(G.cx, G.cy, rx, ry, 0, a0, a1);
+  };
+  ctx.save();
+  ctx.translate(G.cx, G.cy);
+  ctx.scale(edge.rx, edge.ry);
+  const disc = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  disc.addColorStop(0, "rgba(238, 180, 110, 0.075)");
+  disc.addColorStop(0.7, "rgba(238, 180, 110, 0.04)");
+  disc.addColorStop(1, "rgba(238, 180, 110, 0.085)");
+  ctx.fillStyle = disc;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = "rgba(238, 194, 126, 0.5)";
+  ctx.lineWidth = 1.4;
+  oval(edge.rx, edge.ry);
+  ctx.stroke();
+  // the rings, and on them the arc of each region
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(160, 180, 230, 0.08)";
+  for (const [o, { rx, ry }] of G.orbits) {
+    if (o === 2) continue;
+    oval(rx, ry);
     ctx.stroke();
   }
-  const outer = G.orbits.get(2);
-  if (outer)
-    for (const r of G.regions) {
-      ctx.strokeStyle = `hsl(${REGION_TINT[r.id]} / 0.2)`;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.ellipse(G.cx, G.cy, outer.rx, outer.ry, 0, r.a0 + 0.06, r.a1 - 0.06);
-      ctx.stroke();
-    }
+  for (const r of G.regions) {
+    const o = r.id === "cloud" || r.id === "remote" ? G.orbits.get(3) : r.id === "compute" || r.id === "tools" ? G.orbits.get(1) : undefined;
+    if (!o) continue;
+    ctx.strokeStyle = `hsl(${REGION_TINT[r.id]} / 0.2)`;
+    oval(o.rx, o.ry, r.a0 + 0.06, r.a1 - 0.06);
+    ctx.stroke();
+  }
 
   ctx.globalCompositeOperation = "lighter";
   ctx.lineCap = "round";
