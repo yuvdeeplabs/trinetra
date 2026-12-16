@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.4.0-rc.1"><strong>Download the public beta (v0.4.0-rc.1)</strong></a>
   · <a href="https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0">Stable v0.2.0</a>
+  · <a href="https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.3">Experimental v0.5.0-rc.3 (Windows)</a>
   · <a href="docs/KNOWN-ISSUES.md">Known issues</a>
   · <a href="docs/VALIDATION-v0.4.md">Help validate it</a>
 </p>
@@ -18,7 +19,9 @@ which applications on your computer are talking to the network, what services th
 which networks own the addresses on the other end. It keeps a lasting record of how much data
 each interface moves. It also turns the same live data into slow, generative artwork.
 
-Everything is analysed on your computer. There is no account, no telemetry, no cloud service.
+Everything is analysed on your computer. Trinetra has no account, telemetry or cloud service of its own;
+on Windows, Microsoft's WebView2 runtime connects to Microsoft while a window is open
+([details](docs/PRIVACY.md#microsoft-webview2-windows)).
 
 ![Bindu: live traffic as light around the third eye](docs/screenshots/bindu.gif)
 
@@ -31,6 +34,18 @@ Fastly) next to everyday desktop traffic.*
 **v0.4.0-rc.1 is a public beta.** Features are frozen while it is validated on real machines.
 **[v0.2.0](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.2.0) remains the stable
 release**, marked *Latest* on GitHub, until that validation is complete.
+
+### Experimental: v0.5.0-rc.3 (Windows)
+
+**[v0.5.0-rc.3](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.3)** is an experimental
+pre-release for Windows 10/11 x64. It widens Trinetra from the network to the whole system: processor,
+memory, graphics cards and, if you turn it on, AI activity. It has a redesigned app (Now, Bindu, River,
+Halo, Tools), a Usage Explorer with 90 days of daily totals, and an AI Bindu whose rings show where
+things run: this computer, your network or the cloud. Tested on one Windows 11 laptop; not tested in
+games, and not offered for Linux or macOS yet.
+[Release notes](docs/RELEASE-NOTES-v0.5.0-rc.3.md) · [Known issues](docs/KNOWN-ISSUES.md)
+
+The rest of this page describes the public beta.
 
 | Platform | Download (v0.4.0-rc.1) | Status |
 |---|---|---|

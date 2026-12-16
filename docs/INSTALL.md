@@ -12,7 +12,18 @@ What each platform supports and how it was validated: [`COMPATIBILITY.md`](COMPA
 | Linux x64 (Ubuntu 24.04 and similar) | `Trinetra_0.4.0-rc.1_amd64.deb`, `Trinetra_0.4.0-rc.1_amd64.AppImage` | Beta: collectors validated on a real machine; desktop session not yet tested |
 | macOS 12+ | `Trinetra_0.4.0-rc.1_aarch64.dmg` (Apple Silicon), `Trinetra_0.4.0-rc.1_x64.dmg` (Intel) | Experimental: CI virtual machines only (Intel build not launched); not signed or notarized |
 
-## v0.5.0-rc.2 (experimental pre-release, Windows)
+## v0.5.0-rc.3 (experimental pre-release, Windows)
+
+Published as an experimental [pre-release](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.3) on December 16, 2026, built from `9ab994c`
+on `experimental/ai-observability`. Adds Tools with Live Sessions and Usage Explorer, 90 days of daily totals,
+Harmony, and an AI Bindu whose rings show where things run. Quit Trinetra from the tray, then run the installer
+over rc.2 or v0.4: history and settings are kept.
+
+- **Installer:** `Trinetra_0.5.0-rc.3_x64-setup.exe`, SHA-256
+  `534ee9b8b2150d381d43282ae26b73e04f76f81df6821b18a168e80a1c796f83`. Release
+  notes: [RELEASE-NOTES-v0.5.0-rc.3.md](RELEASE-NOTES-v0.5.0-rc.3.md).
+
+## v0.5.0-rc.2 (earlier experimental pre-release, Windows)
 
 Published as an experimental [pre-release](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.2) on December 15, 2026, built from `6b259a9`
 on `experimental/ai-observability`. A redesigned app: four destinations (Now, Bindu, River, Halo) with Settings

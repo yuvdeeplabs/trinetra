@@ -3,8 +3,9 @@
 Trinetra is a local-first **universal system observatory** (Rust engine from Sniffnet + Tauri 2 +
 React): networking, AI activity and system resources (CPU, GPU, memory) are first-class capabilities,
 and security will join them; none is the product's centre and they coexist throughout the app.
-Shipped builds (v0.2.0, v0.4 beta) cover networking only; AI and resource observability are developed
-on `experimental/ai-observability` behind the `ai` feature (see Branches).
+Stable v0.2.0 and the v0.4 beta cover networking only; AI and resource observability are developed
+on `experimental/ai-observability` behind the `ai` feature (see Branches) and published as experimental
+Windows pre-releases (v0.5.0-rc.2 at `6b259a9`, v0.5.0-rc.3 at `9ab994c`).
 v0.4.0-rc.1 is published (tag at `19fa250`) as the public beta; v0.2.0 stays Latest. Never move or delete release tags.
 
 ## Branches

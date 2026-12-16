@@ -1,8 +1,30 @@
-# Known issues and limitations (v0.5.0-rc.3, in development, not released)
+# Known issues and limitations (v0.5.0-rc.3, experimental pre-release)
+
+[Published](https://github.com/yuvdeeplabs/trinetra/releases/tag/v0.5.0-rc.3) for Windows on December 16, 2026, built from `9ab994c` on
+`experimental/ai-observability`.
 
 Everything in the rc.2 list below still applies. rc.3 adds Harmony (Halo), a redrawn AI Bindu, and Tools
 with Live Sessions and Usage Explorer. It adds queries over data Trinetra already tracked or stored, and
 no new collector.
+
+## Acceptance results (Windows, one laptop: RTX 4080 Laptop + Radeon 780M)
+
+| Test | Result |
+|---|---|
+| **Real upgrade** | The owner's rc.2 installation upgraded in place after a hash-verified backup. Stored history, preferences, shortcut and the AI switch kept; the stored hours were added to the new daily totals. |
+| **Token counts** | Equal to the figures Claude Code and Codex print themselves. The successful Codex run used a local model; its one cloud request failed at a plan limit and is shown as failed. |
+| **Daily totals** | Equal to the detailed history byte for byte on a copy of real history, and correct across a real midnight. A 90-day query takes about 5 ms. Not yet run for 90 real days. |
+| **CSV export** | Files written through the real save dialog: well formed, and days without a recording are listed as such. |
+| **AI Bindu, live** | A Claude Code run on a local model: agent, tools, model, Ollama and GPU drawn inside this computer, cloud traffic outside it. |
+| **Cost** | Now 6, Mosaic 8, Harmony 3, Live Sessions 6, Usage Explorer 4, AI Bindu 5 to 13 and network Bindu 15 % of one core. All windows closed: 1.8 to 2.2 %, 69 MB. Single 20-second readings on a computer in use. |
+
+## AI Bindu: how a model is placed
+
+A model sits where the service that answered it runs. Without that evidence it is inferred: in the cloud when
+its calls are billed to a plan or a key, on this computer when the agent reports a local or private-network
+engine and no AI engine was seen on your network. Otherwise it sits on the edge, place not known. MCP servers
+always sit there, because agents don't report where they run. A tool is drawn where it is called; what it
+reaches beyond this computer is not reported.
 
 ## Telemetry gaps (what the new views cannot show, and why)
 
