@@ -384,7 +384,7 @@ export default function App() {
   } else if (top.section === "networks") {
     page = <Networks appName={appName} />;
   } else if (top.section === "history") {
-    page = <History appName={appName} />;
+    page = <History appName={appName} daily={aiBuilt} />;
   } else if (top.section === "ai") {
     page = <AI />;
   } else if ((top.section === "monitor" || top.section === "now") && aiBuilt) {

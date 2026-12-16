@@ -74,8 +74,9 @@ pub struct TrafficCell {
     pub provider: String,
     /// `local`, `remote` (your network) or `cloud`
     pub place: String,
-    pub bytes_in: u64,
-    pub bytes_out: u64,
+    /// None: not measured (traffic to an engine on this computer is seen as answers only)
+    pub bytes_in: Option<u64>,
+    pub bytes_out: Option<u64>,
     /// Answers inferred from packet timing
     pub answers: u64,
     /// The service was recognised by name or process at least once (otherwise inferred from a port)
@@ -205,7 +206,8 @@ fn tool_cells(tools: &[attrib::Tool], bounds: &[i64]) -> Vec<ToolCell> {
 fn relevant(c: &Connection, from: i64, to: i64) -> rusqlite::Result<Vec<Record>> {
     let mut st = c.prepare(
         "select kind, ts_ns, end_ns, service, name, span_id, parent_id, session_id, task_id, attrs, status from record
-         where ts_ns >= ?1 and ts_ns < ?2 and kind in ('span', 'event') and (
+         where (ts_ns >= ?1 or name = 'codex.conversation_starts') and ts_ns < ?2 and kind in ('span', 'event') and (
+           name = 'codex.conversation_starts' or
            name in ('claude_code.llm_request', 'api_request', 'claude_code.api_request', 'codex.sse_event', 'claude_code.tool')
            or name like 'chat %' or name like '%tool_result' or attrs like '%gen_ai.operation.name%' or attrs like '%mcp.method.name%')
          order by ts_ns limit ?3",
@@ -249,8 +251,8 @@ fn traffic_cells(c: &Connection, bounds: &[i64]) -> rusqlite::Result<Vec<Traffic
         let Some(bin) = bin_of(bounds, r.get::<_, i64>(0)? * 3600) else { continue };
         let key = (bin, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
         let e = cells.entry(key).or_insert_with_key(fresh);
-        e.bytes_in += u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0);
-        e.bytes_out += u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0);
+        plus(&mut e.bytes_in, u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0));
+        plus(&mut e.bytes_out, u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0));
         e.observed |= r.get::<_, i64>(7)? != 0;
     }
     let mut st = c.prepare("select start_us, app, service, provider, location from answer where start_us >= ?1 and start_us < ?2")?;
@@ -298,7 +300,7 @@ pub fn ai_usage(db: &Path, bounds: &[i64]) -> Result<AiUsage, String> {
         out.calls.truncate(MAX_CELLS);
         out.tools.sort_by_key(|c| std::cmp::Reverse(c.calls));
         out.tools.truncate(MAX_CELLS);
-        out.traffic.sort_by_key(|c| std::cmp::Reverse(c.bytes_in + c.bytes_out));
+        out.traffic.sort_by_key(|c| std::cmp::Reverse(c.bytes_in.unwrap_or(0) + c.bytes_out.unwrap_or(0)));
         out.traffic.truncate(MAX_CELLS);
     }
     Ok(out)
@@ -348,7 +350,7 @@ mod tests {
         // Codex counts the cached tokens inside its input: they must not be added twice
         c.execute(
             "insert into record(kind, ts_ns, service, name, attrs) values ('event', 230000000000, 'codex_exec', 'codex.sse_event', ?1)",
-            [r#"{"event.kind":"response.completed","model":"no-such-model","input_token_count":50,"cached_token_count":40,"output_token_count":3}"#],
+            [r#"{"event.kind":"response.completed","model":"no-such-model","conversation.id":"c1","input_token_count":50,"cached_token_count":40,"output_token_count":3}"#],
         )
         .unwrap();
         // outside the range
@@ -368,6 +370,41 @@ mod tests {
         assert_eq!(u.calls.iter().map(|x| x.calls).sum::<u64>(), 5);
     }
 
+    /// What real runs of Claude Code 2.1 and Codex 0.174 reported (December 15, 2026)
+    #[test]
+    fn real_agents_cache_writes_failures_and_local_providers() {
+        let (p, c) = db("real");
+        let ev = |t: i64, name: &str, attrs: &str| {
+            c.execute("insert into record(kind, ts_ns, service, name, attrs) values ('event', ?1, 'codex_exec', ?2, ?3)", params![t * 1_000_000_000, name, attrs]).unwrap();
+        };
+        let done = |id: &str, model: &str, rest: &str| format!(r#"{{"event.kind":"response.completed","auth_mode":"Chatgpt","conversation.id":"{id}","model":"{model}"{rest}}}"#);
+        let counts = r#","input_token_count":1000,"cached_token_count":400,"output_token_count":10"#;
+        let failed = r#","error.message":"[redacted 174 chars]""#;
+        rec(&c, 110, 900, "claude-code", "claude_code.llm_request", r#"{"model":"claude-haiku-5-5","gen_ai.provider.name":"anthropic","anthropic.custom_base_url":false,"anthropic.provider":"firstParty","input_tokens":2,"output_tokens":95,"cache_read_tokens":15409,"cache_creation_tokens":11697,"cost_usd":0.0025}"#);
+        rec(&c, 111, 900, "claude-code", "claude_code.llm_request", r#"{"model":"qwen3.5:9b","gen_ai.provider.name":"anthropic","anthropic.custom_base_url":true,"anthropic.provider":"firstParty","input_tokens":121,"output_tokens":132,"cache_read_tokens":13474,"cache_creation_tokens":0,"cost_usd":0.01}"#);
+        // the conversation may have started before the range asked for
+        ev(50, "codex.conversation_starts", r#"{"conversation.id":"cloud","provider_name":"OpenAI"}"#);
+        ev(51, "codex.conversation_starts", r#"{"conversation.id":"oss","provider_name":"gpt-oss"}"#);
+        ev(120, "codex.sse_event", &done("cloud", "gpt-6.2-sol", failed));
+        ev(121, "codex.sse_event", &done("cloud", "gpt-6.2-sol", counts));
+        ev(122, "codex.sse_event", &done("oss", "qwen3.5:9b", counts));
+        ev(123, "codex.sse_event", &done("not-seen", "some-model", counts));
+        let u = ai_usage(&p, &[100, 200]).unwrap();
+        let _ = std::fs::remove_file(&p);
+        let of = |app: &str, model: &str| u.calls.iter().find(|x| x.app == app && x.model.as_deref() == Some(model)).unwrap();
+        let x = of("claude-code", "claude-haiku-5-5");
+        assert_eq!((x.inp, x.cached, x.provider.as_str(), x.usd_reported), (Some(11_699), Some(15_409), "anthropic", Some(0.0025)));
+        let x = of("claude-code", "qwen3.5:9b");
+        assert_eq!((x.provider.as_str(), x.place, x.usd_reported, x.usd_unknown), ("local (via Anthropic API)", "local", None, 0));
+        let x = of("codex_exec", "gpt-6.2-sol");
+        assert_eq!((x.calls, x.failed, x.inp, x.inp_unknown, x.usd_unknown, x.place, x.billing), (2, 1, Some(600), 1, 1, "cloud", "subscription"));
+        assert!(x.usd_estimated.is_none_or(|v| v > 0.0), "a failed request has no estimate, not an estimate of zero");
+        let x = of("codex_exec", "qwen3.5:9b");
+        assert_eq!((x.provider.as_str(), x.place, x.billing, x.usd_estimated, x.usd_unknown, x.inp), ("local (via Codex)", "local", "local", None, 0, Some(600)));
+        let x = of("codex_exec", "some-model");
+        assert_eq!((x.provider.as_str(), x.place, x.billing, x.usd_unknown), ("unknown", "unknown", "unknown", 1));
+    }
+
     #[test]
     fn local_calls_have_no_charge_and_tools_keep_outcomes() {
         let (p, c) = db("local");
@@ -382,7 +419,7 @@ mod tests {
         assert_eq!((l.place, l.billing, l.usd_reported, l.usd_unknown, l.ms), ("local", "local", None, 0, Some(1500.0)));
         let t = &u.tools[0];
         assert_eq!((t.calls, t.failed, t.server.as_deref(), t.ms), (1, 1, Some("files"), Some(250.0)));
-        assert_eq!(u.traffic.iter().map(|x| (x.app.as_str(), x.bytes_in, x.answers)).collect::<Vec<_>>(), [("browser", 900, 0), ("ollama-client", 0, 1)]);
+        assert_eq!(u.traffic.iter().map(|x| (x.app.as_str(), x.bytes_in, x.answers)).collect::<Vec<_>>(), [("browser", Some(900), 0), ("ollama-client", None, 1)]);
     }
 
     #[test]

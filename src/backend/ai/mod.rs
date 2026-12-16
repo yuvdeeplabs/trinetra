@@ -558,8 +558,8 @@ pub fn correlate(mut answers: Vec<AnswerRecord>, native: &[telemetry::attrib::Mo
         (a_used[i], n_used[j]) = (true, true);
         let (a, n) = (&mut answers[i], &native[j]);
         a.corroborated_by = Some(n.service.clone());
-        a.tokens_in = Some(n.inp);
-        a.tokens_out = Some(n.out);
+        a.tokens_in = n.known_in();
+        a.tokens_out = n.known_out();
         a.model.clone_from(&n.model);
         a.cost_usd = n.cost;
         a.cost_basis = Some(n.how.clone());

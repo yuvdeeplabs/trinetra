@@ -27,6 +27,9 @@ no advertising, and it sends nothing about your traffic to the project or to any
 - **Resource history** (`ai.sqlite`, v0.5 builds): processor, memory, GPU and network readings per
   minute, kept 14 days. AI activity is added only if you turn AI observability on; prompts and
   responses are not recorded.
+- **Daily totals** (builds with AI observability, since v0.5.0-rc.3): bytes per app, service and network
+  for each day, kept 90 days for the Usage Explorer, whatever the detail retention is. No addresses,
+  connections or packets. *Delete all history* deletes them too.
 - **Settings**: the retention period is kept in the history file; interface preferences in the
   app's local web storage on this computer.
 - Live connection details are kept in memory only while the app runs.

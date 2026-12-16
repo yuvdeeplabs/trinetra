@@ -7,7 +7,7 @@ import { isShown } from "../glance/live";
 import { csv, saveCsv } from "../tools/api";
 import Chart from "./Chart";
 import {
-  add, boundsOf, compact, defaultGran, DIM, filterRows, fmt, GRANS, gransFor, groupRows, load, MEASURES, measureOf, nameOf, NONE, OTHER, rangeOf, seriesOf, usd,
+  add, boundsOf, compact, defaultGran, DIM, finestOf, filterRows, fmt, GRANS, gransFor, groupRows, load, MEASURES, measureOf, nameOf, NONE, OTHER, rangeOf, seriesOf, usd,
   type Data, type DimId, type Group, type Measure, type Metrics, type Preset, type View,
 } from "./model";
 import "./usage.css";
@@ -23,7 +23,8 @@ export function settle(v: View): View {
   const filters = Object.fromEntries(Object.entries(v.filters).filter(([k]) => m.dims.includes(k as DimId))) as View["filters"];
   const group = m.dims.includes(v.group) ? v.group : m.dims[0];
   const r = rangeOf(v);
-  const gran = gransFor(r.to - r.from, m.finest).includes(v.gran) ? v.gran : defaultGran(r.to - r.from, m.finest);
+  const finest = finestOf({ measure: m.id, group, filters }, r.from);
+  const gran = gransFor(r.to - r.from, finest).includes(v.gran) ? v.gran : defaultGran(r.to - r.from, finest);
   return { ...v, measure: m.id, filters, group, gran };
 }
 
@@ -138,12 +139,18 @@ interface Shown {
   v: View;
   m: Measure;
 }
-/** One line per period and name; a value nobody reported is an empty cell */
+/** One line per period and name. A value nobody reported is an empty cell, and a period without any
+ * record is a line of its own with nothing but its recorded share, so neither reads as zero. For AI
+ * the share is stated only where it is none: whether a program reported all along isn't known. */
 function toCsv({ data, rows, groups, v, m }: Shown): string {
   const iso = (t: number) => new Date(t * 1000).toISOString();
-  const span = (i: number) => [iso(data.bounds[i]), iso(data.bounds[i + 1])];
-  const head = ["period_start_utc", "period_end_utc", (v.group === "split" ? m.split!.label : DIM[v.group].label).toLowerCase().replace(/ /g, "_")];
-  if (v.group === "split") return csv([[...head, m.unit === "bytes" ? "bytes" : "tokens"], ...groups.flatMap((g) => g.bins.flatMap((x, i) => (x == null ? [] : [[...span(i), g.key, x]])))]);
+  const span = (i: number) => [iso(data.bounds[i]), iso(data.bounds[i + 1]), v.subject === "network" || data.covered[i] === 0 ? Math.round(data.covered[i] * 100) : null];
+  const blank = (used: Set<number>, values: number) =>
+    data.covered.flatMap((c, i) => (c === 0 && !used.has(i) ? [{ bin: i, line: [...span(i), ...new Array(values + 1).fill(null)] }] : []));
+  const lines = (known: { bin: number; line: (string | number | null)[] }[], values: number) =>
+    [...known, ...blank(new Set(known.map((k) => k.bin)), values)].sort((a, b) => a.bin - b.bin).map((k) => k.line);
+  const head = ["period_start_utc", "period_end_utc", "period_recorded_percent", (v.group === "split" ? m.split!.label : DIM[v.group].label).toLowerCase().replace(/ /g, "_")];
+  if (v.group === "split") return csv([[...head, m.unit === "bytes" ? "bytes" : "tokens"], ...lines(groups.flatMap((g) => g.bins.flatMap((x, i) => (x == null ? [] : [{ bin: i, line: [...span(i), g.key, x] }]))), 1)]);
   const cols = COLUMNS_CSV[m.source];
   const cells = new Map<string, { bin: number; name: string; m: Metrics }>();
   for (const r of rows) {
@@ -154,7 +161,7 @@ function toCsv({ data, rows, groups, v, m }: Shown): string {
     for (const [k] of cols) e.m[k] = add(e.m[k], r.m[k]);
   }
   const sorted = [...cells.values()].sort((a, b) => a.bin - b.bin || a.name.localeCompare(b.name));
-  return csv([[...head, ...cols.map(([, t]) => t)], ...sorted.map((e) => [...span(e.bin), nameOf(e.name), ...cols.map(([k]) => e.m[k])])]);
+  return csv([[...head, ...cols.map(([, t]) => t)], ...lines(sorted.map((e) => ({ bin: e.bin, line: [...span(e.bin), nameOf(e.name), ...cols.map(([k]) => e.m[k])] })), cols.length)]);
 }
 
 export default function Explorer({ preset, appName }: { preset?: Preset; appName: (id: string) => string }) {
@@ -205,11 +212,14 @@ export default function Explorer({ preset, appName }: { preset?: Preset; appName
     });
   }, [cur, s?.id, s?.desc]);
 
-  const finerThan = (span: number) => gransFor(span, m.finest).find((g) => GRANS.findIndex(([x]) => x === g) < GRANS.findIndex(([x]) => x === v.gran));
-  const canZoom = !!data && !stale && v.gran !== m.finest && !!finerThan(data.bounds[1] - data.bounds[0]);
+  const finest = finestOf(v, range.from);
+  const finerThan = (span: number, from: number) => gransFor(span, finestOf(v, from)).find((g) => GRANS.findIndex(([x]) => x === g) < GRANS.findIndex(([x]) => x === v.gran));
+  const canZoom = !!data && !stale && v.gran !== m.finest && !!finerThan(data.bounds[1] - data.bounds[0], data.bounds[data.bounds.length - 2]);
   const closer = (bin: number) => {
     const [from, to] = [data!.bounds[bin], data!.bounds[bin + 1]];
-    up({ hours: null, from, to, gran: finerThan(to - from) ?? v.gran });
+    const gran = finerThan(to - from, from);
+    if (gran) up({ hours: null, from, to, gran });
+    else setMsg("Hours of that day are no longer kept, only its total.");
   };
   const exportCsv = () =>
     cur &&
@@ -275,7 +285,7 @@ export default function Explorer({ preset, appName }: { preset?: Preset; appName
           <span>Range</span>
           <div className="ey-seg" role="group" aria-label="Range">
             {RANGES.map(([t, h]) => (
-              <button key={h} aria-pressed={v.hours === h} onClick={() => up({ hours: h, gran: defaultGran(h * 3600, m.finest) })}>
+              <button key={h} aria-pressed={v.hours === h} onClick={() => up({ hours: h, gran: defaultGran(h * 3600, finestOf(v, Date.now() / 1000 - h * 3600)) })}>
                 {t}
               </button>
             ))}
@@ -313,7 +323,7 @@ export default function Explorer({ preset, appName }: { preset?: Preset; appName
         <label>
           <span>Every</span>
           <select value={v.gran} onChange={(e) => up({ gran: e.target.value as View["gran"] })}>
-            {GRANS.filter(([g]) => gransFor(range.to - range.from, m.finest).includes(g)).map(([g, t]) => (
+            {GRANS.filter(([g]) => gransFor(range.to - range.from, finest).includes(g)).map(([g, t]) => (
               <option key={g} value={g}>
                 {t}
               </option>

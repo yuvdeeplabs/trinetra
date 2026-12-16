@@ -66,14 +66,15 @@ pub fn usage_ai(bounds: Vec<i64>) -> Result<serde_json::Value, String> {
 
 /// Saves a table as CSV where the user chooses; returns the path, or nothing if cancelled.
 #[tauri::command(async)]
-pub fn tools_save_csv(name: String, csv: String) -> Result<Option<String>, String> {
+pub fn tools_save_csv(window: tauri::WebviewWindow, name: String, csv: String) -> Result<Option<String>, String> {
     if csv.len() > MAX_CSV {
         return Err("the table is too large to export".into());
     }
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(60).collect();
-    let Some(path) = rfd::FileDialog::new().set_title("Export as CSV").set_file_name(format!("{safe}.csv")).add_filter("CSV", &["csv"]).save_file() else {
+    let Some(path) = rfd::FileDialog::new().set_parent(&window).set_title("Export as CSV").set_file_name(format!("{safe}.csv")).add_filter("CSV", &["csv"]).save_file() else {
         return Ok(None);
     };
-    std::fs::write(&path, csv).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    // the byte order mark tells Excel the file is UTF-8
+    std::fs::write(&path, format!("\u{feff}{csv}")).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
     Ok(Some(path.display().to_string()))
 }

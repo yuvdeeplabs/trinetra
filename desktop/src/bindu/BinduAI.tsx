@@ -628,7 +628,7 @@ function Summary({ nodes, edges, words }: { nodes: GNode[]; edges: GEdge[]; word
         <p className="subtle">model calls reported</p>
         {calls ? (
           <p className="mono subtle ai-small">
-            {compact(tin ?? 0)} tokens in · {compact(tout ?? 0)} out
+            {tin === null && tout === null ? "tokens not reported" : `${tin === null ? "unknown" : compact(tin)} new tokens in · ${tout === null ? "unknown" : compact(tout)} out`}
           </p>
         ) : (
           <p className="ai-say">Telemetry arrived{tools > 0 && ` with ${plural(tools, "tool call")}`}, and it contains no model call.</p>
@@ -704,7 +704,7 @@ function NodeFacts({ n, gaps }: { n: GNode; gaps: [string, string][] }) {
   const m = n.metrics;
   const rows: [string, string][] = [];
   if (m.calls !== null) rows.push(["Calls", `${m.calls}${m.failed ? ` (${m.failed} failed)` : ""}`]);
-  if (m.tokens_in !== null) rows.push(["Tokens", `${fmtInt(m.tokens_in)} in · ${fmtInt(m.tokens_out)} out (reported)`]);
+  if (m.tokens_in !== null || m.tokens_out !== null) rows.push(["Tokens", `${fmtInt(m.tokens_in)} new in · ${fmtInt(m.tokens_out)} out (reported)`]);
   for (const c of m.cost) rows.push(["Cost", costLine(c)]);
   if (m.busy_ms !== null) rows.push(["Time in calls", `${(m.busy_ms / 1000).toFixed(1)} s (reported)`]);
   if (m.answers !== null) rows.push(["Network answers", `${m.answers} (inferred from packet timing)`]);

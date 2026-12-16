@@ -82,8 +82,8 @@ pub struct ModelCall {
     /// Which of (input, output, cached) token counts the record stated: an absent count is stored as
     /// 0 above and must be shown as unknown
     pub stated: (bool, bool, bool),
-    /// Input tokens not served from a cache. Claude Code's input count already leaves the cached ones
-    /// out; Codex and the OpenTelemetry convention include them in `inp`.
+    /// Input tokens not served from a cache. Claude Code's input count leaves out both the tokens read
+    /// from its cache and those written to it (stated apart, added here); Codex and the OpenTelemetry convention include them in `inp`.
     pub new_inp: u64,
     /// None = unknown
     pub cost: Option<f64>,
@@ -107,6 +107,24 @@ pub struct ModelCall {
     pub after_tools: Vec<String>,
     /// Model the agent priced at a cloud price although it ran locally (ignored)
     pub ignored_cost: Option<f64>,
+}
+
+impl ModelCall {
+    /// Input tokens not served from a cache; None when the program stated no count.
+    #[must_use]
+    pub fn known_in(&self) -> Option<u64> {
+        self.stated.0.then_some(self.new_inp)
+    }
+    /// Output tokens; None when the program stated no count.
+    #[must_use]
+    pub fn known_out(&self) -> Option<u64> {
+        self.stated.1.then_some(self.out)
+    }
+}
+
+/// Sum of the stated counts; None when no call stated one.
+pub fn sum_known<'a>(calls: impl IntoIterator<Item = &'a ModelCall>, f: fn(&ModelCall) -> Option<u64>) -> Option<u64> {
+    calls.into_iter().filter_map(f).reduce(|a, b| a + b)
 }
 
 fn s<'a>(a: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -146,15 +164,30 @@ fn local_model(a: &Map<String, Value>) -> bool {
     truthy(a, "anthropic.custom_base_url") && !txt(a, "model").starts_with("claude")
 }
 
+/// Codex names its model provider once, when a conversation starts.
+const CODEX_START: &str = "codex.conversation_starts";
+/// Codex's built-in provider for models on this computer (`--oss`: Ollama or LM Studio)
+const CODEX_LOCAL: &str = "gpt-oss";
+
+/// Who served a Codex request: the stated provider, else `OpenAI` only for OpenAI's own model names.
+fn codex_provider(a: &Map<String, Value>, starts: &HashMap<&str, &str>) -> Option<String> {
+    let stated = s(a, "conversation.id").and_then(|c| starts.get(c).copied());
+    stated.map(str::to_owned).or_else(|| {
+        let m = txt(a, "model");
+        ((m.starts_with("gpt-") && !m.starts_with("gpt-oss")) || m.starts_with("codex")).then(|| "OpenAI".to_owned())
+    })
+}
+
 fn provider(a: &Map<String, Value>, svc: &str) -> String {
+    // Claude Code calls its provider "anthropic" even when it is pointed at another endpoint
+    if truthy(a, "anthropic.custom_base_url") {
+        return if local_model(a) { "local (via Anthropic API)".into() } else { "custom gateway".into() };
+    }
     if let Some(p) = s(a, "gen_ai.provider.name").or_else(|| s(a, "gen_ai.system")) {
         return p.to_owned();
     }
-    if svc.starts_with("codex") {
-        return "openai".into();
-    }
     if svc == "claude-code" || a.contains_key("anthropic.provider") {
-        return if truthy(a, "anthropic.custom_base_url") { "local (via Anthropic API)".into() } else { "anthropic".into() };
+        return "anthropic".into();
     }
     "unknown".into()
 }
@@ -189,6 +222,27 @@ fn billing(a: &Map<String, Value>, how: &str) -> (Billing, String) {
     (Billing::Unknown, "billing mode not reported".into())
 }
 
+/// Price of a Codex request and how it is known; `counted`: it reported its token counts.
+fn codex_cost(by: Option<&str>, counted: bool, estimate: Option<f64>) -> (Option<f64>, String) {
+    let (cost, how) = match (by, counted, estimate) {
+        (Some(CODEX_LOCAL), ..) => (Some(0.0), "local ($0 API)"),
+        (Some("OpenAI"), true, Some(x)) => (Some(x), "ESTIMATED"),
+        (Some("OpenAI"), true, None) => (None, "unknown (model not in the price table)"),
+        (Some("OpenAI"), false, _) => (None, "unknown (no token counts reported)"),
+        _ => (None, "unknown (another provider's price)"),
+    };
+    (cost, how.to_owned())
+}
+
+/// Billing and provider of a Codex request. The sign-in Codex reports pays for OpenAI's models only.
+fn codex_billing(a: &Map<String, Value>, how: &str, by: Option<String>) -> ((Billing, String), String) {
+    match by {
+        Some(p) if p == "OpenAI" => (billing(a, how), "openai".into()),
+        Some(p) if p == CODEX_LOCAL => (billing(a, how), "local (via Codex)".into()),
+        p => ((Billing::Unknown, "billed by another provider".into()), p.unwrap_or_else(|| "unknown".into())),
+    }
+}
+
 const LOCAL_PROVIDERS: &[&str] = &["ollama", "llama.cpp", "lmstudio", "vllm"];
 const GENAI_OPS: &[&str] = &["chat", "text_completion", "generate_content", "embeddings"];
 
@@ -197,6 +251,8 @@ const GENAI_OPS: &[&str] = &["chat", "text_completion", "generate_content", "emb
 #[must_use]
 pub fn model_calls(recs: &[Record]) -> (Vec<ModelCall>, usize, usize) {
     let has_llm_spans = recs.iter().any(|r| r.kind == "span" && r.name == "claude_code.llm_request");
+    let starts: HashMap<&str, &str> =
+        recs.iter().filter(|r| r.name == CODEX_START).filter_map(|r| Some((s(&r.attrs, "conversation.id")?, s(&r.attrs, "provider_name")?))).collect();
     let mut calls = vec![];
     for r in recs {
         let (a, n) = (&r.attrs, r.name.as_str());
@@ -220,9 +276,12 @@ pub fn model_calls(recs: &[Record]) -> (Vec<ModelCall>, usize, usize) {
                       s(a, "query_source").or_else(|| s(a, "query_source_safe")).map(str::to_owned), ignored))
             } else if n == "codex.sse_event" && s(a, "event.kind") == Some("response.completed") {
                 let (inp, cached, out) = (num(a, "input_token_count"), num(a, "cached_token_count"), num(a, "output_token_count"));
-                let est = estimate(s(a, "model"), inp, cached, out);
-                let how = if est.is_some() { "ESTIMATED".into() } else { "unknown (model not in the price table)".into() };
-                Some((r.ts_ns, r.ts_ns, s(a, "model").map(str::to_owned), inp, out, cached, est, how, 1, true, None, None))
+                // Codex ends a failed request with the same event, an error and no token counts
+                let failed = a.contains_key("error.message");
+                let counted = a.contains_key("input_token_count") && a.contains_key("output_token_count");
+                let by = codex_provider(a, &starts);
+                let (cost, how) = codex_cost(by.as_deref(), counted, estimate(s(a, "model"), inp, cached, out));
+                Some((r.ts_ns, r.ts_ns, s(a, "model").map(str::to_owned), inp, out, cached, cost, how, 1, !failed, None, None))
             } else if r.service == "trinetra-browser" && s(a, "gen_ai.operation.name") == Some("chat") {
                 let model = s(a, "gen_ai.request.model").map_or_else(|| format!("{} (model not visible)", txt(a, "trinetra.app")), str::to_owned);
                 Some((r.ts_ns, te_or, Some(model), 0, 0, 0, None, "unknown (web app: no token counts without reading content)".into(),
@@ -246,19 +305,20 @@ pub fn model_calls(recs: &[Record]) -> (Vec<ModelCall>, usize, usize) {
                 None
             };
         if let Some((ts, te, model, inp, out, cached, cost, how, attempt, ok, qs, ignored)) = c {
-            let (billing, billing_detail) = billing(a, &how);
+            let ((billing, billing_detail), provider) =
+                if n == "codex.sse_event" { codex_billing(a, &how, codex_provider(a, &starts)) } else { (billing(a, &how), provider(a, &r.service)) };
             let has = |keys: &[&str]| keys.iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null()));
             let stated = (
                 has(&["input_tokens", "input_token_count", "gen_ai.usage.input_tokens"]),
                 has(&["output_tokens", "output_token_count", "gen_ai.usage.output_tokens"]),
                 has(&["cache_read_tokens", "cached_token_count", "gen_ai.usage.cache_read.input_tokens"]),
             );
-            let new_inp = if a.contains_key("input_tokens") { inp } else { inp.saturating_sub(cached) };
+            let new_inp = if a.contains_key("input_tokens") { inp + num(a, "cache_creation_tokens") } else { inp.saturating_sub(cached) };
             calls.push(ModelCall {
                 ts, te, model, inp, out, cached, stated, new_inp, cost, how, attempt, ok, query_source: qs,
                 span: r.span_id.clone(), parent: r.parent_id.clone(), service: r.service.clone(),
                 prompt: s(a, "prompt.id").or_else(|| s(a, "gen_ai.conversation.id")).map(str::to_owned),
-                billing, billing_detail, provider: provider(a, &r.service),
+                billing, billing_detail, provider,
                 session: s(a, "session.id").or_else(|| s(a, "gen_ai.conversation.id")).or_else(|| s(a, "conversation.id")).map(str::to_owned),
                 task: r.task_id.clone(), agent: "main".into(), answer: "task".into(), after_tools: vec![], ignored_cost: ignored,
             });
@@ -518,7 +578,7 @@ pub fn attribute(recs: &[Record]) -> Attribution {
             } else {
                 e.unknown_cost += 1;
             }
-            e.inp += c.inp;
+            e.inp += c.new_inp;
             e.out += c.out;
             e.cached += c.cached;
         }

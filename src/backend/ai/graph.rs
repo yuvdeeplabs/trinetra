@@ -359,7 +359,7 @@ pub fn build(i: &Inputs, generated_unix: i64, window_secs: i64) -> Graph {
         b.edge(&caller, &mid, Relation::Calls, Evidence::Reported, "model calls reported by the agent", |e| {
             e.count += 1;
             e.failed += usize::from(!c.ok);
-            e.tokens = Some(e.tokens.unwrap_or(0) + c.inp + c.out);
+            e.tokens = [e.tokens, c.known_in(), c.known_out()].into_iter().flatten().reduce(|a, b| a + b);
             #[allow(clippy::cast_precision_loss)]
             let ms = (c.te - c.ts) as f64 / 1e6;
             e.ms = Some(e.ms.unwrap_or(0.0) + ms);
@@ -411,8 +411,8 @@ pub fn build(i: &Inputs, generated_unix: i64, window_secs: i64) -> Graph {
         if let Some(n) = b.nodes.get_mut(&id) {
             n.metrics.calls = Some(calls.len());
             n.metrics.failed = Some(calls.iter().filter(|c| !c.ok).count());
-            n.metrics.tokens_in = Some(calls.iter().map(|c| c.inp).sum());
-            n.metrics.tokens_out = Some(calls.iter().map(|c| c.out).sum());
+            n.metrics.tokens_in = attrib::sum_known(&calls, attrib::ModelCall::known_in);
+            n.metrics.tokens_out = attrib::sum_known(&calls, attrib::ModelCall::known_out);
             n.metrics.cost = attrib::cost_kinds(&calls);
         }
     }
@@ -706,8 +706,8 @@ pub fn trace_steps(recs: &[telemetry::Record], at: &attrib::Attribution) -> Vec<
             end_ms: c.te / 1_000_000,
             ok: Some(c.ok),
             nodes: vec![agent_id(&c.service, &c.agent), model_id(c.model.as_deref())],
-            tokens_in: Some(c.inp),
-            tokens_out: Some(c.out),
+            tokens_in: c.known_in(),
+            tokens_out: c.known_out(),
             cost_usd: c.cost,
             cost_basis: Some(c.how.clone()),
             evidence: Evidence::Reported,

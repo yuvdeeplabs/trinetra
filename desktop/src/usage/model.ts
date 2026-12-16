@@ -91,9 +91,18 @@ const MAX_BINS = 320;
 const order: Gran[] = ["5min", "hour", "day", "week"];
 
 export const rangeOf = (v: View, now = Date.now() / 1000) => (v.hours != null ? { from: now - v.hours * 3600, to: now } : { from: v.from, to: v.to });
+/** Hours back that network detail finer than a day is kept; the last answer says */
+let detailHours = 24;
+const inDetail = (from: number) => from >= Date.now() / 1000 - (detailHours + 1) * 3600;
+/** The finest period a view can be answered in from `from` on: older app, service and network
+ * history is kept as daily totals */
+export function finestOf(v: Pick<View, "measure" | "group" | "filters">, from: number): Gran {
+  const m = measureOf(v.measure);
+  return m.source === "net" && v.group !== "interface" && v.filters.interface == null && !inDetail(from) ? "day" : m.finest;
+}
 /** Granularities that make sense for a range: enough periods to see a shape, few enough to draw */
 export function gransFor(span: number, finest: Gran): Gran[] {
-  const ok = order.filter((g) => order.indexOf(g) >= order.indexOf(finest) && span / SECS[g] <= MAX_BINS && (span / SECS[g] >= 2 || g === finest));
+  const ok = order.filter((g) => order.indexOf(g) >= order.indexOf(finest) && span / SECS[g] <= MAX_BINS && (span / SECS[g] >= 2 || g === finest || (g === "day" && span >= SECS.day)));
   return ok.length ? ok : ["week"];
 }
 export function defaultGran(span: number, finest: Gran): Gran {
@@ -143,12 +152,18 @@ export async function load(v: View, bounds: number[], appName: (id: string) => s
   if (v.subject === "network") {
     const pair = pairFor(v.group, v.filters);
     const u = await usageNetwork(pair, bounds);
+    detailHours = u.retentionHours;
+    const daily = v.gran === "day" || v.gran === "week";
     const net = (c: { b: string; label: string }) => c.label || (c.b ? `AS${c.b}` : "");
     return {
       bounds,
       covered: u.covered,
       since: u.oldest,
-      notes: [`Detail by application, service and network is kept for ${u.retentionHours} hours. Interface totals go back much further.`],
+      notes: [
+        daily
+          ? `Daily totals by application, service and network are kept for ${u.dailyDays} days; hours and minutes for ${u.retentionHours} hours.`
+          : `Hours and minutes are kept for ${u.retentionHours} hours; older use is kept as daily totals for ${u.dailyDays} days.`,
+      ],
       rows: u.cells.map((c) => ({
         bin: c.bin,
         d: pair === "appService" ? { app: appName(c.a), service: c.b } : pair === "appNetwork" ? { app: appName(c.a), network: net(c) } : { service: c.a, network: net(c) },

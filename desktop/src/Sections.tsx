@@ -266,7 +266,7 @@ export function Networks({ appName }: { appName: (id: string) => string }) {
 
 const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-export function History({ appName }: { appName: (id: string) => string }) {
+export function History({ appName, daily }: { appName: (id: string) => string; /** This build also keeps daily totals */ daily?: boolean }) {
   const [version, setVersion] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const h: HistorySnapshot | undefined = usePoll(fetchHistory, [version], 5000);
@@ -288,7 +288,7 @@ export function History({ appName }: { appName: (id: string) => string }) {
         differently from the bandwidth above, so the two aren’t added together.
       </p>
       <label className="setting">
-        Keep history for{" "}
+        {daily ? "Keep 5-minute detail for" : "Keep history for"}{" "}
         <select
           value={h.retentionHours}
           onChange={(e) => setHistoryRetention(Number(e.target.value)).then(() => setVersion((v) => v + 1))}
@@ -318,6 +318,7 @@ export function History({ appName }: { appName: (id: string) => string }) {
           </button>
         )}
       </label>
+      {daily && <p className="subtle">Daily totals of the same kind are kept for 90 days, for the Usage Explorer. Deleting history deletes them too.</p>}
       {periods.length === 0 ? (
         <p className="subtle">Nothing recorded yet.</p>
       ) : (

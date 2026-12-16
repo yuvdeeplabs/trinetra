@@ -9,14 +9,22 @@ no new collector.
 | Gap | Effect today | What it would take |
 |---|---|---|
 | **Protocol is not kept in history** | Usage Explorer has no protocol grouping. Live Sessions filters by protocol now, River for the last 15 minutes. | A protocol dimension in the 5-minute history. |
-| **App, service and network detail is kept 24 hours** (72 at most) | Longer ranges show those periods as not recorded. Interface totals go back months. | Hourly or daily rollups of the same table. |
+| **Hours and minutes are kept 24 hours** (72 at most) | Older use of apps, services and networks is kept as daily totals for 90 days, so old days can't be opened into hours. Totals start with what the 5-minute history still held when this version first ran: earlier days are not recorded. | Hourly totals, at about ten times the storage. |
 | **History stores pairs, not whole connections** | Two of application, service and network can be combined, not all three. | A three-way table, at a storage cost. |
 | **When a connection really began** | Live Sessions says how long Trinetra has *seen* a connection; it may be older. | Connection start times from the operating system. |
 | **AI programs that report nothing** | Their requests, tokens, models and costs are unknown and shown as unknown. Only bytes and inferred answers exist for them. | The program must send OpenTelemetry. |
-| **Codex reports only the end of a request** | No duration for its requests. | A start time in its telemetry. |
+| **Codex reports only the end of a request** | No duration for its requests. Failed requests carry no token counts and no price. | A start time in its telemetry. |
+| **Claude Code on another endpoint** | A model that isn't a Claude model, on a custom address, is taken to be local. A cloud gateway serving other models would be labelled local too. | The endpoint's address in its telemetry. |
+| **Bytes to an engine on this computer** | Answers of a local engine are seen, its bytes are unknown in AI traffic. | Counting loopback bytes per engine. |
 | **Whether any telemetry arrived** | The AI graph has no such flag, so telemetry that holds neither model nor tool calls looks like none. | A "last record received" time per program. |
 | **Time of a relationship** | AI Bindu moves light on a thread when both ends were active in the last minute; the thread itself has no timestamp. | A last-seen time per relationship. |
 | **Which model ran on which GPU** | Drawn only where a process was seen on the GPU; otherwise no line. | Engine-reported placement. |
+
+## Why Trinetra closed (lifecycle log)
+
+Up to rc.2 the log said only "exit requested with code 0" for every Quit. It now names the source: the tray
+menu, the power button in the tray panel, or a closed window without a tray icon. A sign-out, shutdown or
+installer is recorded as "ended by the system". The panel's power button quits with one click, without asking.
 
 # Known issues and limitations (v0.5.0-rc.2, experimental pre-release)
 

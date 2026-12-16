@@ -30,7 +30,8 @@ const busyAt = (t: number, k: number) => {
 
 export function usageNetworkFixture(pair: Pair, bounds: number[]): NetUsage {
   const now = Date.now() / 1000;
-  const oldest = now - 24 * 3600;
+  const days = bounds[1] - bounds[0] >= 23 * 3600;
+  const oldest = now - (days ? 34 * 24 : 24) * 3600;
   const gap = [now - 9.2 * 3600, now - 7.1 * 3600];
   const cells = new Map<string, NetUsage["cells"][number]>();
   const covered = bounds.slice(0, -1).map((from, bin) => {
@@ -53,7 +54,7 @@ export function usageNetworkFixture(pair: Pair, bounds: number[]): NetUsage {
     }
     return all ? n / all : 0;
   });
-  return { cells: [...cells.values()], covered, retentionHours: 24, oldest: Math.floor(oldest) };
+  return { cells: [...cells.values()], covered, retentionHours: 24, dailyDays: 90, oldest: Math.floor(oldest) };
 }
 
 const CALLS: Pick<CallCell, "app" | "provider" | "model" | "place" | "billing">[] = [

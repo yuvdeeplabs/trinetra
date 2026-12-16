@@ -232,17 +232,14 @@ fn agents(db: &Path, since_unix: i64) -> Result<Agents, String> {
     let truncated = recs.len() > usize::try_from(MAX_RECORDS).unwrap_or(usize::MAX);
     let recs = &recs[..recs.len().min(usize::try_from(MAX_RECORDS).unwrap_or(usize::MAX))];
     let at = attrib::attribute(recs);
-    let tokens = |f: fn(&attrib::ModelCall) -> u64| {
-        let v = (!at.calls.is_empty()).then(|| at.calls.iter().map(f).sum::<u64>());
-        Val::new(v, Evidence::Reported, "sum over model calls reported by agents")
-    };
+    let tokens = |f| Val::new(attrib::sum_known(&at.calls, f), Evidence::Reported, "sum over the model calls that reported a count");
     let tasks = tasks(&store, &at, since_ns, None)?;
     Ok(Agents {
         records: recs.len(),
         truncated,
         model_calls: at.calls.len(),
-        tokens_in: tokens(|c| c.inp),
-        tokens_out: tokens(|c| c.out),
+        tokens_in: tokens(attrib::ModelCall::known_in),
+        tokens_out: tokens(attrib::ModelCall::known_out),
         cost_by_kind: at.cost_by_kind,
         by_agent: at.by_agent,
         by_model: at.by_model,
@@ -285,7 +282,6 @@ pub(crate) fn tasks(store: &telemetry::Store, at: &attrib::Attribution, since_ns
         let ((id, name, agent), (start, end, exit_code), (detail, accepted, argv0)) = row;
         let calls: Vec<&attrib::ModelCall> = at.calls.iter().filter(|c| c.task.as_deref() == Some(id.as_str())).collect();
         let verdict = detail.as_deref().and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok()).and_then(|v| v.get("verdict")?.as_str().map(str::to_owned));
-        let sum = |f: fn(&attrib::ModelCall) -> u64| (!calls.is_empty()).then(|| calls.iter().map(|c| f(c)).sum::<u64>());
         let program = argv0.as_deref().map(|a| {
             let file = a.rsplit(['/', '\\']).next().unwrap_or(a).to_ascii_lowercase();
             file.strip_suffix(".exe").map_or_else(|| file.clone(), str::to_owned)
@@ -300,8 +296,8 @@ pub(crate) fn tasks(store: &telemetry::Store, at: &attrib::Attribution, since_ns
             verdict: Val::new(verdict, Evidence::Observed, "independent check run before and after the task, in a clean copy"),
             accepted: accepted.map(|a| a != 0),
             model_calls: calls.len(),
-            tokens_in: Val::new(sum(|c| c.inp), Evidence::Reported, "reported by the agent"),
-            tokens_out: Val::new(sum(|c| c.out), Evidence::Reported, "reported by the agent"),
+            tokens_in: Val::new(attrib::sum_known(calls.iter().copied(), attrib::ModelCall::known_in), Evidence::Reported, "reported by the agent"),
+            tokens_out: Val::new(attrib::sum_known(calls.iter().copied(), attrib::ModelCall::known_out), Evidence::Reported, "reported by the agent"),
             cost: attrib::cost_kinds(&calls.iter().map(|c| (*c).clone()).collect::<Vec<_>>()),
             id,
         });

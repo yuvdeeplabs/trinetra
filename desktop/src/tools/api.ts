@@ -45,6 +45,8 @@ export interface NetUsage {
   covered: number[];
   retentionHours: number;
   oldest: number | null;
+  /** How long daily totals are kept; periods shorter than a day only go back retentionHours */
+  dailyDays: number;
 }
 export const usageNetwork = (pair: Pair, bounds: number[]) => invoke<NetUsage>("usage_network", { pair, bounds });
 
@@ -87,8 +89,9 @@ export interface TrafficCell {
   service: string;
   provider: string;
   place: "local" | "remote" | "cloud";
-  bytes_in: number;
-  bytes_out: number;
+  /** null: not measured (an engine on this computer is seen as answers only) */
+  bytes_in: number | null;
+  bytes_out: number | null;
   answers: number;
   observed: boolean;
 }

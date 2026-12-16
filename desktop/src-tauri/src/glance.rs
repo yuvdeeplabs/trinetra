@@ -382,7 +382,7 @@ fn on_menu(app: &AppHandle, event: &MenuEvent) {
         "widget" => set_widget(app, !is_open(app, "widget")),
         "overlay" => set_floating(app, "overlay", !is_open(app, "overlay")),
         "quit" => {
-            quit(app);
+            quit(app, "Quit in the tray menu");
             Ok(())
         }
         _ => Ok(()),
@@ -790,7 +790,7 @@ fn watch_main(w: &WebviewWindow) {
         if let WindowEvent::CloseRequested { .. } = e {
             let g = app.state::<Glance>();
             if !g.tray_available.load(Ordering::Relaxed) {
-                quit(&app);
+                quit(&app, "main window closed, and there is no tray icon to stay in");
                 return;
             }
             if !lock(&g.settings).close_notice_shown {
@@ -891,7 +891,12 @@ fn open_main(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn quit(app: &AppHandle) {
+/// `by` says where Quit was chosen, for the lifecycle log.
+fn quit(app: &AppHandle, by: &str) {
+    #[cfg(feature = "ai")]
+    crate::quit_by(by);
+    #[cfg(not(feature = "ai"))]
+    let _ = by;
     let g = app.state::<Glance>();
     g.quitting.store(true, Ordering::Relaxed);
     g.flush();
@@ -1035,7 +1040,7 @@ pub async fn glance_set_hud(app: AppHandle, visible: bool) -> Result<(), String>
 
 #[tauri::command]
 pub fn glance_quit(app: AppHandle) {
-    quit(&app);
+    quit(&app, "Quit button in the tray panel");
 }
 
 /// The flyout and widget pages report their content height; the window is resized to it

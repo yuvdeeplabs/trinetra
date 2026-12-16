@@ -97,6 +97,105 @@ const SCHEMA: &str = "
 /// Added after the first release of the schema; failure means it already exists.
 const MIGRATIONS: &str = "ALTER TABLE apps ADD COLUMN windows INTEGER NOT NULL DEFAULT 0;";
 
+/// Daily totals per app, service and network, built from the finished 5-minute buckets and kept
+/// much longer than they are. Same pairs, same privacy: no connections, no addresses, no packets.
+#[cfg(feature = "ai")]
+mod daily {
+    use super::BUCKET_SECS;
+    use rusqlite::{Connection, OptionalExtension as _, Result, params};
+
+    pub const KEEP_DAYS: i64 = 90;
+    /// Pairs kept per day and kind; the smallest join their owner's "unidentified" row
+    pub const MAX_PAIRS: i64 = 400;
+    const SCHEMA: &str = "
+        CREATE TABLE IF NOT EXISTS daily (
+            day INTEGER NOT NULL, kind TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, org TEXT NOT NULL,
+            bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL, PRIMARY KEY (day, kind, a, b, org)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS daily_days (day INTEGER PRIMARY KEY, periods INTEGER NOT NULL);
+    ";
+
+    /// Creates the tables and takes in what the 5-minute history still holds up to `open`.
+    pub fn open(db: &Connection, open: i64) -> Result<()> {
+        db.execute_batch(SCHEMA)?;
+        let tx = db.unchecked_transaction()?;
+        roll(&tx, open)?;
+        tx.commit()
+    }
+
+    /// Start of the last bucket already counted.
+    pub fn through(db: &Connection) -> i64 {
+        db.query_row("SELECT value FROM meta WHERE key = 'daily_through'", [], |r| r.get::<_, String>(0))
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(-1)
+    }
+
+    /// Start of the local calendar day of a time.
+    fn day_of(db: &Connection, t: i64) -> Result<i64> {
+        db.query_row("SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER)", [t], |r| r.get(0))
+    }
+
+    /// Adds every stored bucket that ended by `before` and was not counted yet. The marker moves in
+    /// the caller's transaction, so a bucket is counted exactly once, also across a crash.
+    pub fn roll(db: &Connection, before: i64) -> Result<()> {
+        let done = through(db);
+        let last = before - super::to_i64(BUCKET_SECS);
+        if last <= done {
+            return Ok(());
+        }
+        db.execute(
+            "INSERT INTO daily (day, kind, a, b, org, bytes_in, bytes_out)
+             SELECT CAST(strftime('%s', start, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER), kind, a, b, org, SUM(bytes_in), SUM(bytes_out)
+             FROM cells WHERE start > ?1 AND start <= ?2 AND bytes_in + bytes_out > 0 GROUP BY 1, 2, 3, 4, 5
+             ON CONFLICT (day, kind, a, b, org) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
+            params![done, last],
+        )?;
+        db.execute(
+            "INSERT INTO daily_days (day, periods)
+             SELECT CAST(strftime('%s', start, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER), COUNT(*)
+             FROM totals WHERE start > ?1 AND start <= ?2 GROUP BY 1
+             ON CONFLICT (day) DO UPDATE SET periods = periods + excluded.periods",
+            params![done, last],
+        )?;
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_through', ?1)", [last.to_string()])?;
+        // once a day: bound the days that ended, forget the old ones
+        let today = day_of(db, before)?;
+        if done < today {
+            let oldest = today - KEEP_DAYS * 86_400;
+            db.execute("DELETE FROM daily WHERE day < ?1", [oldest])?;
+            db.execute("DELETE FROM daily_days WHERE day < ?1", [oldest])?;
+            bound(db, today)?;
+        }
+        Ok(())
+    }
+
+    fn bound(db: &Connection, today: i64) -> Result<()> {
+        let big: Vec<(i64, String)> = db
+            .prepare("SELECT day, kind FROM daily WHERE day < ?1 AND b <> '' GROUP BY day, kind HAVING COUNT(*) > ?2")?
+            .query_map(params![today, MAX_PAIRS], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_>>()?;
+        for (day, kind) in big {
+            let least: i64 = db.query_row(
+                "SELECT bytes_in + bytes_out FROM daily WHERE day = ?1 AND kind = ?2 AND b <> '' ORDER BY 1 DESC LIMIT 1 OFFSET ?3",
+                params![day, kind, MAX_PAIRS - 1],
+                |r| r.get(0),
+            )?;
+            // ties with the last kept pair go too: the cap holds
+            db.execute(
+                "INSERT INTO daily (day, kind, a, b, org, bytes_in, bytes_out)
+                 SELECT day, kind, a, '', '', SUM(bytes_in), SUM(bytes_out) FROM daily
+                 WHERE day = ?1 AND kind = ?2 AND b <> '' AND bytes_in + bytes_out <= ?3 GROUP BY a
+                 ON CONFLICT (day, kind, a, b, org) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
+                params![day, kind, least],
+            )?;
+            db.execute("DELETE FROM daily WHERE day = ?1 AND kind = ?2 AND b <> '' AND bytes_in + bytes_out <= ?3", params![day, kind, least])?;
+        }
+        Ok(())
+    }
+}
+
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
@@ -184,6 +283,11 @@ impl History {
         let db = Connection::open(path).map_err(|e| e.to_string())?;
         db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let _ = db.execute_batch(MIGRATIONS);
+        // before anything expires: periods that ended while Trinetra was closed count too
+        #[cfg(feature = "ai")]
+        if let Err(e) = daily::open(&db, to_i64(now - now % BUCKET_SECS)) {
+            super::diag::event(&format!("daily usage totals: {e}"));
+        }
         let mut h = Self::default();
         if let Ok(v) = db.query_row("SELECT value FROM meta WHERE key = 'retention_hours'", [], |r| r.get::<_, String>(0))
             && let Ok(hours) = v.parse::<u64>()
@@ -270,6 +374,8 @@ impl History {
         self.app_meta.clear();
         if let Some(db) = &self.db {
             let _ = db.execute_batch("DELETE FROM totals; DELETE FROM cells; DELETE FROM apps; VACUUM;");
+            #[cfg(feature = "ai")]
+            let _ = db.execute_batch("DELETE FROM daily; DELETE FROM daily_days; VACUUM;");
         }
     }
 
@@ -302,7 +408,7 @@ impl History {
     }
 
     /// Saves one bucket, replacing what was stored for its start time.
-    fn persist(&self, index: usize) {
+    fn persist(&self, index: usize, closed: bool) {
         let (Some(db), Some(b)) = (&self.db, self.buckets.get(index)) else {
             return;
         };
@@ -327,6 +433,12 @@ impl History {
                     }
                 }
             }
+            #[cfg(feature = "ai")]
+            if closed {
+                daily::roll(&tx, start + to_i64(BUCKET_SECS))?;
+            }
+            #[cfg(not(feature = "ai"))]
+            let _ = closed;
             tx.commit()
         };
         let _ = write();
@@ -335,7 +447,7 @@ impl History {
     /// Saves the open bucket if the last save is older than [`FLUSH_SECS`].
     pub fn flush(&mut self, now: u64, force: bool) {
         if self.db.is_some() && !self.buckets.is_empty() && (force || now.saturating_sub(self.last_flush) >= FLUSH_SECS) {
-            self.persist(self.buckets.len() - 1);
+            self.persist(self.buckets.len() - 1, false);
             self.last_flush = now;
         }
     }
@@ -345,7 +457,7 @@ impl History {
         if self.buckets.back().is_none_or(|b| b.start != start) {
             if let Some(last) = self.buckets.back_mut() {
                 compact(last);
-                self.persist(self.buckets.len() - 1);
+                self.persist(self.buckets.len() - 1, true);
             }
             self.buckets.push_back(Bucket {
                 start,
@@ -616,18 +728,34 @@ pub struct NetUsage {
     pub covered: Vec<f32>,
     pub retention_hours: u64,
     pub oldest: Option<u64>,
+    /// How long daily totals are kept
+    pub daily_days: u32,
 }
 
 #[cfg(feature = "ai")]
 impl History {
     /// Traffic per bin between consecutive `bounds` (unix seconds, ascending) and pair of dimensions.
+    /// Bins of a day or longer read the daily totals; shorter ones the 5-minute history.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn usage(&self, pair: Pair, bounds: &[i64]) -> NetUsage {
         let bins = bounds.len().saturating_sub(1);
         let mut acc: HashMap<(usize, &str, &str), (&str, Cell)> = HashMap::new();
         let mut seen = vec![0u32; bins];
-        for b in &self.buckets {
+        let mut oldest = self.buckets.front().map(|b| b.start);
+        // a calendar day has at least 23 hours
+        let days = bins > 0 && bounds.windows(2).all(|w| w[1] - w[0] >= 23 * 3600);
+        let mut counted = -1;
+        let stored = if days { self.daily(pair, bounds) } else { None };
+        if let Some(d) = &stored {
+            counted = d.through;
+            oldest = oldest.into_iter().chain(d.oldest).min();
+            seen.clone_from(&d.seen);
+            for (bin, a, b, org, c) in &d.rows {
+                acc.entry((*bin, a, b)).or_insert((org, Cell::default())).1.add(*c);
+            }
+        }
+        for b in self.buckets.iter().filter(|b| to_i64(b.start) > counted) {
             let k = bounds.partition_point(|x| *x <= to_i64(b.start));
             if k == 0 || k > bins {
                 continue;
@@ -678,9 +806,63 @@ impl History {
             cells,
             covered,
             retention_hours: self.retention_hours,
-            oldest: self.buckets.front().map(|b| b.start),
+            oldest,
+            daily_days: u32::try_from(daily::KEEP_DAYS).unwrap_or(0),
         }
     }
+
+    fn daily(&self, pair: Pair, bounds: &[i64]) -> Option<Daily> {
+        let db = self.db.as_ref()?;
+        let bins = bounds.len() - 1;
+        // a day belongs to the bin its noon falls in, so clock changes don't move it
+        let bin_of = |day: i64| bounds.partition_point(|x| *x <= day + 43_200).checked_sub(1).filter(|b| *b < bins);
+        let read = || -> rusqlite::Result<Daily> {
+            let range = [bounds[0] - 86_400, bounds[bins]];
+            let mut d = Daily {
+                through: daily::through(db),
+                oldest: db.query_row("SELECT MIN(day) FROM daily_days", [], |r| r.get::<_, Option<i64>>(0))?.map(to_u64),
+                seen: vec![0; bins],
+                rows: vec![],
+            };
+            let mut q = db.prepare("SELECT day, periods FROM daily_days WHERE day >= ?1 AND day < ?2")?;
+            for row in q.query_map(range, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?)))? {
+                let (day, n) = row?;
+                if let Some(bin) = bin_of(day) {
+                    d.seen[bin] += n;
+                }
+            }
+            let kind = match pair {
+                Pair::AppService => "as",
+                Pair::AppNetwork => "an",
+                Pair::ServiceNetwork => "sn",
+            };
+            let mut q = db.prepare("SELECT day, a, b, org, bytes_in, bytes_out FROM daily WHERE day >= ?1 AND day < ?2 AND kind = ?3")?;
+            let rows = q.query_map(params![range[0], range[1], kind], |r| {
+                let cell = Cell { bytes_in: to_u64(r.get(4)?), bytes_out: to_u64(r.get(5)?), observed: false };
+                Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, cell))
+            })?;
+            for row in rows {
+                let (day, first, second, org, cell) = row?;
+                if let Some(bin) = bin_of(day) {
+                    d.rows.push((bin, first, second, org, cell));
+                }
+            }
+            Ok(d)
+        };
+        read().ok()
+    }
+}
+
+/// Daily totals read for one query.
+#[cfg(feature = "ai")]
+struct Daily {
+    /// Start of the last 5-minute bucket they contain
+    through: i64,
+    oldest: Option<u64>,
+    /// Recorded buckets per bin
+    seen: Vec<u32>,
+    /// bin, a, b, organisation, bytes
+    rows: Vec<(usize, String, String, String, Cell)>,
 }
 
 #[cfg(test)]
@@ -828,5 +1010,79 @@ mod tests {
         assert_eq!(h.usage(Pair::AppService, &b).cells[0].b, "Svc");
         assert_eq!(h.usage(Pair::ServiceNetwork, &b).cells.len(), 1);
         assert!(h.usage(Pair::AppService, &[0, 10]).cells.is_empty());
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn daily_totals_outlive_the_detail_and_count_every_byte_once() {
+        const DAY: u64 = 86_400;
+        let path = std::env::temp_dir().join(format!("trinetra-daily-test-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // local midnight, so the test holds in any time zone (no clock change in this week of January)
+        let t0 = {
+            let db = Connection::open_in_memory().unwrap();
+            let q = "SELECT CAST(strftime('%s', 1768300000, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER)";
+            to_u64(db.query_row(q, [], |r| r.get(0)).unwrap())
+        };
+        let bounds: Vec<i64> = (0..=5).map(|d| to_i64(t0 + d * DAY)).collect();
+        let sums = |h: &History, pair| {
+            let u = h.usage(pair, &bounds);
+            let mut v = vec![0u64; 5];
+            u.cells.iter().for_each(|c| v[c.bin] += c.bytes_in + c.bytes_out);
+            v
+        };
+        {
+            let mut h = History::open(&path, t0).unwrap();
+            for (d, bytes) in [(0, 100), (1, 20)] {
+                for k in 0..4 {
+                    let at = t0 + d * DAY + 3600 * 5 + k * BUCKET_SECS;
+                    h.record_total(at, bytes, 1);
+                    h.record(at, "firefox", Some("YouTube"), net("15169"), cell(bytes, 1, true));
+                }
+            }
+            h.flush(t0 + DAY + 3600 * 6, true);
+        }
+        // closed for two days: the last period was never finished, and the detail has expired
+        let mut h = History::open(&path, t0 + 4 * DAY + 60).unwrap();
+        assert!(h.apps(Filter::default()).is_empty());
+        for pair in [Pair::AppService, Pair::AppNetwork, Pair::ServiceNetwork] {
+            assert_eq!(sums(&h, pair), [404, 84, 0, 0, 0]);
+        }
+        // the open period counts as well, and opening again adds nothing twice
+        h.record_total(t0 + 4 * DAY + 70, 7, 0);
+        h.record(t0 + 4 * DAY + 70, "curl", None, net("1"), cell(7, 0, false));
+        assert_eq!(sums(&h, Pair::AppService), [404, 84, 0, 0, 7]);
+        h.flush(t0 + 4 * DAY + 80, true);
+        drop(h);
+        let mut h = History::open(&path, t0 + 4 * DAY + 90).unwrap();
+        assert_eq!(sums(&h, Pair::AppNetwork), [404, 84, 0, 0, 7]);
+        let u = h.usage(Pair::AppService, &bounds);
+        assert!(u.covered[0] > 0.0 && u.covered[2] == 0.0, "a day without Trinetra is not a day without traffic");
+        assert_eq!(u.oldest, Some(t0));
+        // hours of an old day are not made up from its daily total
+        let hours: Vec<i64> = (0..=24).map(|x| to_i64(t0 + x * 3600)).collect();
+        assert!(h.usage(Pair::AppService, &hours).cells.is_empty());
+        // many small pairs are bounded once the day is over, without losing bytes
+        let t = t0 + 4 * DAY;
+        for b in 1..4u64 {
+            for i in 0..300u64 {
+                h.record(t + b * BUCKET_SECS, "app", Some(&format!("s{b}-{i}")), net("1"), cell(i + 1, 0, false));
+            }
+        }
+        let before: u64 = sums(&h, Pair::AppService)[4];
+        h.record(t + DAY + 10, "app", None, net("1"), cell(1, 0, false));
+        h.record(t + DAY + 10 + BUCKET_SECS, "app", None, net("1"), cell(1, 0, false));
+        assert_eq!(sums(&h, Pair::AppService)[4], before);
+        let n: i64 = h.db.as_ref().unwrap().query_row("SELECT COUNT(*) FROM daily WHERE day = ?1 AND kind = 'as'", [to_i64(t)], |r| r.get(0)).unwrap();
+        assert!(n <= daily::MAX_PAIRS + 2, "{n}");
+        // past the limit they go; deleting history deletes them
+        h.record(t + (90 + 2) * DAY, "app", None, net("1"), cell(1, 0, false));
+        h.record(t + (90 + 2) * DAY + BUCKET_SECS, "app", None, net("1"), cell(1, 0, false));
+        assert_eq!(sums(&h, Pair::AppService), [0; 5]);
+        h.delete_all();
+        let left: i64 = h.db.as_ref().unwrap().query_row("SELECT COUNT(*) FROM daily", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
     }
 }

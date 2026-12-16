@@ -141,12 +141,22 @@ fn app_icon(monitor: tauri::State<'_, Monitor>, key: String) -> Option<String> {
 #[cfg(feature = "ai")]
 static LAST_EXIT_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Where Quit was chosen
+#[cfg(feature = "ai")]
+static QUIT_BY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 #[cfg(feature = "ai")]
 fn lifecycle_reason(code: Option<i32>) {
     *LAST_EXIT_REASON.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(match code {
-        Some(c) => format!("exit requested with code {c} (Quit or the system)"),
+        Some(c) => QUIT_BY.get().cloned().unwrap_or_else(|| format!("exit requested with code {c}, not by a Quit button or menu")),
         None => "the last window closed".into(),
     });
+}
+
+/// Notes which Quit was used, before the exit it causes.
+#[cfg(feature = "ai")]
+pub(crate) fn quit_by(by: &str) {
+    let _ = QUIT_BY.set(by.to_owned());
 }
 
 /// Logs a lifecycle problem to the diagnostics log.
@@ -427,7 +437,7 @@ fn main() {
                 #[cfg(feature = "ai")]
                 match &event {
                     tauri::RunEvent::ExitRequested { code, .. } => lifecycle_reason(*code),
-                    tauri::RunEvent::Exit => lifecycle::exit(&LAST_EXIT_REASON.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_else(|| "the app was closed".into())),
+                    tauri::RunEvent::Exit => lifecycle::exit(&LAST_EXIT_REASON.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_else(|| "ended by the system: sign-out, shutdown or an installer".into())),
                     _ => {}
                 }
                 if let tauri::RunEvent::Exit = event {
