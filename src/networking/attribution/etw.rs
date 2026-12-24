@@ -149,6 +149,7 @@ mod tests {
             .flows
             .lock()
             .unwrap()
+            .map
             .iter()
             .filter(|(_, e)| e.process.pid == me)
             .map(|(k, e)| format!("{k:?} closed={}", e.closed))

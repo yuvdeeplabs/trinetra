@@ -118,35 +118,68 @@ const MATCH_WINDOW: Duration = Duration::from_secs(30);
 /// Entries idle for longer are purged.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const RETENTION: Duration = Duration::from_secs(300);
+/// In a table fed only by connect events, an open TCP flow is kept this long without news: a
+/// long-lived connection keeps its owner, and an entry whose close was never seen still goes.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const CONNECT_RETENTION: Duration = Duration::from_secs(24 * 3600);
+/// Hard bound on the table: past it the least recently seen entries go first.
+pub const MAX_FLOWS: usize = 50_000;
+/// Stale entries are purged at most this often (and whenever the table is full).
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const PURGE_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Flows {
+    map: HashMap<FlowKey, FlowEntry>,
+    last_purge: Option<Instant>,
+}
 
 /// Socket activity observed by a platform collector.
 #[derive(Default)]
 pub struct FlowTable {
-    flows: Mutex<HashMap<FlowKey, FlowEntry>>,
+    flows: Mutex<Flows>,
+    /// The collector reports only connections being made (Linux eBPF), not every send and
+    /// receive: an open TCP flow stays attributed until it is closed or its tuple reused
+    connect_only: bool,
 }
 
 impl FlowTable {
+    /// A table fed only by connect (and close) events.
+    #[must_use]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn connect_only() -> Self {
+        Self { connect_only: true, ..Self::default() }
+    }
+
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     /// Record socket activity (send/receive/connect/accept) or a disconnect.
     pub fn record(&self, key: FlowKey, process: Process, closed: bool) {
-        let now = Instant::now();
+        self.record_at(key, process, closed, Instant::now());
+    }
+
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    fn record_at(&self, key: FlowKey, process: Process, closed: bool, now: Instant) {
         let Ok(mut flows) = self.flows.lock() else {
             return;
         };
-        if flows.len() > 50_000 {
-            flows.retain(|_, e| now.duration_since(e.last_seen) < RETENTION);
+        let due = flows.last_purge.is_none_or(|t| now.duration_since(t) >= PURGE_EVERY);
+        if due || flows.map.len() >= MAX_FLOWS {
+            self.purge(&mut flows, now);
         }
-        match flows.get_mut(&key) {
+        match flows.map.get_mut(&key) {
             // same 5-tuple reused by another process after a close: replace
             Some(e) if e.process.pid == process.pid || !e.closed => {
                 e.last_seen = now;
                 e.closed |= closed;
                 if e.process.pid != process.pid {
+                    // a new connection on the same tuple by another process (PID reuse or a
+                    // missed close): the new owner, from now
                     e.process = process;
+                    e.first_seen = now;
                 }
             }
             _ => {
-                flows.insert(
+                flows.map.insert(
                     key,
                     FlowEntry {
                         process,
@@ -159,13 +192,39 @@ impl FlowTable {
         }
     }
 
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    fn purge(&self, flows: &mut Flows, now: Instant) {
+        flows.last_purge = Some(now);
+        let connect_only = self.connect_only;
+        flows.map.retain(|k, e| {
+            let keep = if connect_only && k.tcp && !e.closed { CONNECT_RETENTION } else { RETENTION };
+            now.saturating_duration_since(e.last_seen) < keep
+        });
+        if flows.map.len() >= MAX_FLOWS {
+            // still full of live entries: drop the least recently seen tenth
+            let mut seen: Vec<Instant> = flows.map.values().map(|e| e.last_seen).collect();
+            let cut = MAX_FLOWS / 10;
+            seen.select_nth_unstable(cut);
+            let limit = seen[cut];
+            flows.map.retain(|_, e| e.last_seen > limit);
+        }
+    }
+
     /// Owner of the flow, if kernel activity for these endpoints overlaps `activity` in time.
     pub fn lookup(&self, key: &FlowKey, activity: Instant) -> Option<Process> {
         let flows = self.flows.lock().ok()?;
-        let e = flows.get(key)?;
-        let overlaps =
-            e.last_seen + MATCH_WINDOW >= activity && e.first_seen <= activity + MATCH_WINDOW;
+        let e = flows.map.get(key)?;
+        let started = e.first_seen <= activity + MATCH_WINDOW;
+        // a connect-only collector sees nothing while a connection carries traffic: an open
+        // TCP flow it reported is still that process's
+        let open_connection = self.connect_only && key.tcp && !e.closed;
+        let overlaps = started && (open_connection || e.last_seen + MATCH_WINDOW >= activity);
         overlaps.then(|| e.process.clone())
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.flows.lock().map(|f| f.map.len()).unwrap_or(0)
     }
 }
 
@@ -191,7 +250,7 @@ pub fn collector() -> &'static (Option<Arc<FlowTable>>, CollectorStatus) {
         }
         #[cfg(target_os = "linux")]
         {
-            let table = Arc::new(FlowTable::default());
+            let table = Arc::new(FlowTable::connect_only());
             match ebpf::start(table.clone()) {
                 Ok(()) => (Some(table), CollectorStatus::Active("eBPF (outgoing TCP connections)")),
                 Err(e) => (None, CollectorStatus::Unavailable(e)),
@@ -259,5 +318,56 @@ mod tests {
         t.record(k, proc(1), true);
         t.record(k, proc(2), false);
         assert_eq!(t.lookup(&k, Instant::now()).map(|p| p.pid), Some(2));
+    }
+
+    // --- stabilization rc.4 ---
+
+    fn key(port: u16) -> FlowKey {
+        FlowKey::new(true, "10.0.0.2:40000".parse().unwrap(), SocketAddr::new("93.184.216.34".parse().unwrap(), port))
+    }
+
+    #[test]
+    fn a_long_lived_connection_keeps_its_owner_with_a_connect_only_collector() {
+        let t = FlowTable::connect_only();
+        let t0 = Instant::now();
+        t.record_at(key(443), proc(7), false, t0);
+        let later = t0 + Duration::from_secs(3 * 3600);
+        assert_eq!(t.lookup(&key(443), later).map(|p| p.pid), Some(7), "hours later, still open");
+        // a table that sees every send and receive keeps its 30 s window
+        let w = FlowTable::default();
+        w.record_at(key(443), proc(7), false, t0);
+        assert!(w.lookup(&key(443), later).is_none());
+        // closed: the window applies again
+        t.record_at(key(443), proc(7), true, t0);
+        assert!(t.lookup(&key(443), later).is_none());
+    }
+
+    #[test]
+    fn a_reused_tuple_belongs_to_the_new_process_from_its_connect() {
+        let t = FlowTable::connect_only();
+        let t0 = Instant::now();
+        t.record_at(key(443), proc(7), false, t0);
+        let t1 = t0 + Duration::from_secs(600);
+        t.record_at(key(443), proc(9), false, t1); // PID 7 exited, its tuple reused (no close seen)
+        assert_eq!(t.lookup(&key(443), t1 + Duration::from_secs(5)).map(|p| p.pid), Some(9));
+        assert!(t.lookup(&key(443), t0 + Duration::from_secs(5)).is_none(), "earlier activity is not given to the new owner");
+    }
+
+    #[test]
+    fn the_table_stays_bounded_under_sustained_activity() {
+        let t = FlowTable::connect_only();
+        let t0 = Instant::now();
+        for i in 0..(MAX_FLOWS as u32 + 20_000) {
+            let k = FlowKey::new(
+                true,
+                SocketAddr::new(IpAddr::from((i | 0x0a00_0000).to_be_bytes()), 1000),
+                "1.1.1.1:443".parse().unwrap(),
+            );
+            t.record_at(k, proc(1), false, t0 + Duration::from_millis(u64::from(i)));
+        }
+        assert!(t.len() <= MAX_FLOWS, "{}", t.len());
+        // stale entries go with the periodic purge
+        t.record_at(key(1), proc(1), true, t0 + CONNECT_RETENTION + Duration::from_secs(3600));
+        assert!(t.len() <= 1, "{}", t.len());
     }
 }
