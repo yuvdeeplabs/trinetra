@@ -78,6 +78,11 @@ export function RecordingBar({ status }: { status: LabStatus }) {
         {status.evicted > 0 && `, ${status.evicted.toLocaleString()} older evicted`}
       </span>
       {status.captureFilter && <span>Capture filter <code>{status.captureFilter}</code> ({status.filteredOut.toLocaleString()} skipped)</span>}
+      {status.captureFilterError && (
+        <span className="notice" role="alert">
+          {status.captureFilterError} ({status.filterBlocked.toLocaleString()} discarded)
+        </span>
+      )}
       {status.malformed > 0 && <span>{status.malformed} malformed</span>}
       <span className="subtle">{drops.join(" · ")}</span>
       {status.snapLen != null && (

@@ -618,3 +618,39 @@ fn live_header_mode() {
     assert!(st.retained_packets > 0);
     assert!(count("dns").total + count("tls").total > 0);
 }
+
+// --- stabilization rc.4: the capture filter fails closed ---
+
+fn eth_frame() -> Vec<u8> {
+    // Ethernet + IPv4 + UDP to port 53
+    let mut f = vec![0u8; 14 + 20 + 8];
+    f[12] = 0x08; // IPv4
+    f[14] = 0x45;
+    f[16] = 0;
+    f[17] = 28;
+    f[22] = 64;
+    f[23] = 17; // UDP
+    f[14 + 20 + 2] = 0;
+    f[14 + 20 + 3] = 53;
+    f[14 + 20 + 5] = 8;
+    f
+}
+
+#[test]
+fn a_filter_that_cannot_be_applied_to_an_adapter_discards_its_frames() {
+    let mut cache = None;
+    // compiles for Ethernet, keeps and rejects as asked
+    assert_eq!(super::admit(&mut cache, Some("udp port 53"), DLT_EN10MB, &eth_frame()), super::Admit::Keep);
+    assert_eq!(super::admit(&mut cache, Some("udp port 80"), DLT_EN10MB, &eth_frame()), super::Admit::Keep, "cached per link type until the filter changes");
+    let mut cache = None;
+    assert_eq!(super::admit(&mut cache, Some("udp port 80"), DLT_EN10MB, &eth_frame()), super::Admit::FilteredOut);
+    // the adapter changes to one where the expression means nothing (no Ethernet header):
+    // nothing passes unfiltered
+    let raw = &eth_frame()[14..];
+    let got = super::admit(&mut cache, Some("ether host 00:11:22:33:44:55"), DLT_RAW, raw);
+    assert!(matches!(got, super::Admit::Blocked(_)), "{got:?}");
+    let got = super::admit(&mut cache, Some("ether host 00:11:22:33:44:55"), DLT_RAW, raw);
+    assert!(matches!(got, super::Admit::Blocked(_)), "still blocked, from the cache: {got:?}");
+    // no filter requested: everything is kept
+    assert_eq!(super::admit(&mut None, None, DLT_RAW, raw), super::Admit::Keep);
+}

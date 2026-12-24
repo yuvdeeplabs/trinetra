@@ -93,6 +93,9 @@ struct Control {
     data_dir: Option<PathBuf>,
     capture_filter: Option<String>,
     filter_changed: bool,
+    /// The requested capture filter can't be applied to the frames arriving (e.g. an adapter
+    /// with another link type): they are discarded, never kept unfiltered
+    filter_error: Option<String>,
     recorder: Option<Recorder>,
     /// Last status of a recorder that has stopped (shown until the next start)
     last_recorder: Option<RecorderStatus>,
@@ -103,6 +106,8 @@ struct Counters {
     tapped: AtomicU64,
     queue_dropped: AtomicU64,
     filtered_out: AtomicU64,
+    /// Frames discarded because the requested filter couldn't be applied to them
+    filter_blocked: AtomicU64,
     decoded: AtomicU64,
     malformed: AtomicU64,
     /// Frames the capture handle itself cut short (its snapshot length)
@@ -207,8 +212,38 @@ fn ts_us(h: &PacketHeader) -> i64 {
 }
 
 /// Decoder thread: user-space BPF, decode, ring, and the recorder in full mode.
+/// What the capture filter decides for one frame.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Admit {
+    Keep,
+    FilteredOut,
+    /// The filter can't be applied to this frame's link type: fail closed
+    Blocked(String),
+}
+
+/// The compiled filter for one link type, or why it can't be compiled (kept, so a failing
+/// filter isn't recompiled for every frame).
+pub(crate) type CompiledFilter = Option<(i32, Result<filter::Bpf, String>)>;
+
+/// Applies the requested filter `expression` (if any) to a frame. Never lets a frame through
+/// that the requested filter couldn't judge.
+pub(crate) fn admit(cache: &mut CompiledFilter, expression: Option<&str>, link_type: i32, frame: &[u8]) -> Admit {
+    let Some(e) = expression else { return Admit::Keep };
+    if cache.as_ref().is_none_or(|(lt, _)| *lt != link_type) {
+        *cache = Some((link_type, filter::Bpf::compile(e, link_type)));
+    }
+    match cache.as_ref().map(|(_, r)| r) {
+        Some(Ok(b)) if b.matches(frame) => Admit::Keep,
+        Some(Ok(_)) => Admit::FilteredOut,
+        Some(Err(why)) => Admit::Blocked(format!(
+            "The capture filter can't be applied to this adapter (link type {link_type}): {why}. Its packets are discarded, not kept unfiltered. Change or remove the filter."
+        )),
+        None => Admit::Blocked("The capture filter isn't ready".into()),
+    }
+}
+
 fn worker(rx: &Receiver<Frame>) {
-    let mut bpf: Option<filter::Bpf> = None;
+    let mut bpf: CompiledFilter = None;
     let mut batch: Vec<Frame> = Vec::with_capacity(BATCH);
     loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
@@ -235,15 +270,33 @@ fn worker(rx: &Receiver<Frame>) {
         }
         let mut records = Vec::with_capacity(batch.len());
         let mut control = lock(&lab.control);
+        if expr.0 || expr.1.is_none() {
+            control.filter_error = None;
+        }
         for f in batch.drain(..) {
             lab.queued_bytes.fetch_sub(f.data.len(), Ordering::Relaxed);
             lab.last_link_type.store(f.link_type, Ordering::Relaxed);
-            if let Some(e) = &expr.1 {
-                if bpf.as_ref().is_none_or(|b| b.link_type != f.link_type) {
-                    bpf = filter::Bpf::compile(e, f.link_type).ok();
+            match admit(&mut bpf, expr.1.as_deref(), f.link_type, &f.data) {
+                Admit::Keep => {
+                    if expr.1.is_some() {
+                        control.filter_error = None;
+                    }
                 }
-                if bpf.as_ref().is_some_and(|b| !b.matches(&f.data)) {
+                Admit::FilteredOut => {
                     lab.counters.filtered_out.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                Admit::Blocked(why) => {
+                    lab.counters.filter_blocked.fetch_add(1, Ordering::Relaxed);
+                    // a full-packet recording can't honour the filter: stop it rather than
+                    // write payload the user asked to exclude
+                    if let Some(rec) = control.recorder.as_mut().filter(|r| r.is_recording()) {
+                        rec.stop("Stopped: the capture filter can't be applied to this adapter");
+                    }
+                    if control.filter_error.is_none() {
+                        super::diag::event(&format!("lab: {why}"));
+                    }
+                    control.filter_error = Some(why);
                     continue;
                 }
             }
@@ -287,6 +340,9 @@ pub struct LabStatus {
     pub mode: Mode,
     pub interface: Option<String>,
     pub capture_filter: Option<String>,
+    /// The capture filter can't be applied: matching frames are discarded (fail closed)
+    pub capture_filter_error: Option<String>,
+    pub filter_blocked: u64,
     pub retained_packets: usize,
     pub retained_bytes: usize,
     pub max_packets: usize,
@@ -328,6 +384,8 @@ fn status_inner(interface: Option<String>, dropped: Option<(u64, u64)>) -> LabSt
         mode: Mode::from_u8(lab.mode.load(Ordering::Relaxed)),
         interface,
         capture_filter: c.capture_filter.clone(),
+        capture_filter_error: c.filter_error.clone(),
+        filter_blocked: load(&lab.counters.filter_blocked),
         retained_packets: len,
         retained_bytes: bytes,
         max_packets: ring::MAX_PACKETS,

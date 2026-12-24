@@ -31,6 +31,9 @@ export interface LabStatus {
   mode: Mode;
   interface: string | null;
   captureFilter: string | null;
+  /** The capture filter can't be applied to the adapter: its packets are discarded (fail closed). */
+  captureFilterError: string | null;
+  filterBlocked: number;
   retainedPackets: number;
   retainedBytes: number;
   maxPackets: number;
