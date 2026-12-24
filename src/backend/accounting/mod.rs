@@ -39,7 +39,23 @@ struct Shared {
     /// Flush requests: (requested, completed) sequence numbers. A request is satisfied only by a
     /// flush that started after it, so a request can never be acknowledged without being saved.
     wake: (Mutex<(u64, u64)>, Condvar),
+    /// Monotonic time of the worker's last completed iteration: health is judged from it, so a
+    /// worker that died or hangs is never shown as running.
+    beat: Mutex<Option<std::time::Instant>>,
+    /// Last problems, by stage: a good sample must not hide a failing save.
+    errors: Mutex<Errors>,
 }
+
+#[derive(Default)]
+struct Errors {
+    open: Option<String>,
+    sample: Option<String>,
+    flush: Option<String>,
+    internal: Option<String>,
+}
+
+/// After this long without a completed iteration the worker is reported as stopped.
+const STALL_SECS: u64 = 3 * SAMPLE_SECS + 30;
 
 /// What the collector is doing, for the UI.
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -80,10 +96,19 @@ fn decode(v: &str) -> Option<CounterState> {
 pub fn start(data_dir: Option<PathBuf>) {
     let Some(dir) = data_dir else { return };
     let shared = SHARED.get_or_init(|| {
-        Arc::new(Shared { store: Mutex::new(None), status: Mutex::default(), wake: (Mutex::new((0, 0)), Condvar::new()) })
+        Arc::new(Shared {
+            store: Mutex::new(None),
+            status: Mutex::default(),
+            wake: (Mutex::new((0, 0)), Condvar::new()),
+            beat: Mutex::new(None),
+            errors: Mutex::default(),
+        })
     });
     let shared = Arc::clone(shared);
-    let _ = std::thread::Builder::new().name("accounting".into()).spawn(move || run(&shared, &dir.join("accounting.sqlite")));
+    let worker = Arc::clone(&shared);
+    if let Err(e) = std::thread::Builder::new().name("accounting".into()).spawn(move || run(&worker, &dir.join("accounting.sqlite"))) {
+        lock(&shared.errors).internal = Some(format!("Bandwidth recording couldn't start: {e}"));
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -124,8 +149,25 @@ pub fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 
 #[must_use]
 pub fn status() -> Status {
-    let mut st = SHARED.get().map_or_else(Status::default, |s| lock(&s.status).clone());
+    let Some(shared) = SHARED.get() else { return Status::default() };
+    let mut st = health(shared, std::time::Instant::now());
     st.database_bytes = with_store(|s| s.size_bytes()).unwrap_or(0);
+    st
+}
+
+/// The status as the UI should see it: running only while the worker keeps completing
+/// iterations, and every stage's problem, not only the latest.
+fn health(shared: &Shared, now: std::time::Instant) -> Status {
+    let mut st = lock(&shared.status).clone();
+    let stalled = lock(&shared.beat).is_some_and(|b| now.saturating_duration_since(b) > Duration::from_secs(STALL_SECS));
+    let e = lock(&shared.errors);
+    let mut problems: Vec<&str> = [&e.open, &e.internal, &e.flush, &e.sample].into_iter().flatten().map(String::as_str).collect();
+    let stall_msg = "Bandwidth recording stopped responding; restart Trinetra to resume it";
+    if stalled {
+        st.running = false;
+        problems.insert(0, stall_msg);
+    }
+    st.error = if problems.is_empty() { None } else { Some(problems.join(" · ")) };
     st
 }
 
@@ -151,70 +193,126 @@ pub fn set_retention(r: Retention) -> Result<Retention, String> {
 
 fn run(shared: &Shared, path: &std::path::Path) {
     let tz = jiff::tz::TimeZone::system();
-    match Store::open(path, tz) {
-        Ok(s) => *lock(&shared.store) = Some(s),
-        Err(e) => {
-            let mut st = lock(&shared.status);
-            st.error = Some(format!("Bandwidth history can't be saved: {e}"));
-            return;
+    // the database may be locked or unwritable for a while (another program, a full disk):
+    // keep retrying, with the reason shown, instead of giving up for the whole session
+    loop {
+        *lock(&shared.beat) = Some(std::time::Instant::now());
+        match Store::open(path, tz.clone()) {
+            Ok(s) => {
+                *lock(&shared.store) = Some(s);
+                lock(&shared.errors).open = None;
+                break;
+            }
+            Err(e) => {
+                lock(&shared.errors).open = Some(format!("Bandwidth history can't be saved: {e} (retrying)"));
+                wait(shared, None, Duration::from_secs(FLUSH_SECS));
+            }
         }
     }
-    let enabled = |shared: &Shared| with_store_in(shared, |s| s.setting("enabled").is_none_or(|v| v != "0")).unwrap_or(false);
-    let mut states: HashMap<String, CounterState> = with_store_in(shared, |s| {
-        s.states().into_iter().filter_map(|(k, v)| decode(&v).map(|d| (k, d))).collect()
-    })
-    .unwrap_or_default();
-    let mut clock = Clock::default();
-    // monotonic time of the last sample per interface (this process only)
-    let mut sampled_at: HashMap<String, u64> = HashMap::new();
-    let mut last_flush = 0u64;
-    let mut last_retention = 0u64;
-    let mut was_enabled = enabled(shared);
+    let mut w = Worker {
+        states: with_store_in(shared, |s| s.states().into_iter().filter_map(|(k, v)| decode(&v).map(|d| (k, d))).collect())
+            .unwrap_or_default(),
+        clock: Clock::default(),
+        sampled_at: HashMap::new(),
+        last_flush: 0,
+        last_retention: 0,
+        was_enabled: enabled(shared),
+    };
     {
         let mut st = lock(&shared.status);
         st.running = true;
-        st.enabled = was_enabled;
+        st.enabled = w.was_enabled;
     }
+    let mut panics = 0u32;
     loop {
         // requests up to here are satisfied by this iteration's flush
         let request = lock(&shared.wake.0).0;
+        // a panic in one iteration (a bad reading, a bug) must not end recording for the session
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.iterate(shared, request))) {
+            Ok(()) => {
+                panics = 0;
+                lock(&shared.errors).internal = None;
+            }
+            Err(p) => {
+                panics = panics.saturating_add(1);
+                let why = p.downcast_ref::<&str>().map(|s| (*s).to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+                crate::backend::diag::event(&format!("accounting: iteration failed ({panics} in a row): {why}"));
+                lock(&shared.errors).internal = Some(format!("Bandwidth recording hit an internal error and recovered ({why})"));
+            }
+        }
+        *lock(&shared.beat) = Some(std::time::Instant::now());
+        // repeated failures back off instead of spinning
+        let pause = if panics >= 3 { Duration::from_secs(FLUSH_SECS) } else { Duration::from_secs(SAMPLE_SECS) };
+        wait(shared, Some(request), pause);
+    }
+}
+
+fn enabled(shared: &Shared) -> bool {
+    with_store_in(shared, |s| s.setting("enabled").is_none_or(|v| v != "0")).unwrap_or(false)
+}
+
+/// Acknowledges the requests an iteration served (flushed, or nothing to flush when off), then
+/// waits for the next sample or a newer request.
+fn wait(shared: &Shared, served: Option<u64>, pause: Duration) {
+    let (m, cv) = &shared.wake;
+    let mut g = lock(m);
+    if let Some(request) = served {
+        g.1 = g.1.max(request);
+        cv.notify_all();
+    }
+    if served.is_none_or(|r| g.0 == r) {
+        let _ = cv.wait_timeout(g, pause).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
+/// The worker's state between iterations.
+struct Worker {
+    states: HashMap<String, CounterState>,
+    clock: Clock,
+    /// monotonic time of the last sample per interface (this process only)
+    sampled_at: HashMap<String, u64>,
+    last_flush: u64,
+    last_retention: u64,
+    was_enabled: bool,
+}
+
+impl Worker {
+    fn iterate(&mut self, shared: &Shared, request: u64) {
         let on = enabled(shared);
-        if was_enabled && !on {
+        if self.was_enabled && !on {
             // forget baselines: nothing from the disabled period may be counted later
-            states.clear();
-            sampled_at.clear();
+            self.states.clear();
+            self.sampled_at.clear();
             let _ = with_store_in(shared, |s| s.set_setting("baselines_cleared", &unix_now().to_string()));
             let _ = with_store_in(shared, store_clear_states);
         }
-        was_enabled = on;
+        self.was_enabled = on;
+        lock(&shared.status).enabled = on;
         if on {
-            sample_once(shared, &mut states, &mut sampled_at, &mut clock);
+            sample_once(shared, &mut self.states, &mut self.sampled_at, &mut self.clock);
         }
         let now = unix_now();
         let requested = request > lock(&shared.wake.0).1;
-        if on && (requested || now.saturating_sub(last_flush) >= FLUSH_SECS) {
-            let encoded: Vec<(String, String)> = states.iter().map(|(k, v)| (k.clone(), encode(v))).collect();
+        // `abs_diff`: a clock set back must not postpone saving until it catches up again
+        if on && (requested || now.abs_diff(self.last_flush) >= FLUSH_SECS) {
+            let encoded: Vec<(String, String)> = self.states.iter().map(|(k, v)| (k.clone(), encode(v))).collect();
             match with_store_in(shared, |s| s.flush(&encoded)) {
                 Some(Ok(())) => {
-                    last_flush = now;
+                    self.last_flush = now;
                     lock(&shared.status).last_flush = Some(now);
+                    lock(&shared.errors).flush = None;
                 }
-                Some(Err(e)) => lock(&shared.status).error = Some(format!("Saving bandwidth history failed: {e}")),
+                Some(Err(e)) => {
+                    // pending totals stay in memory and are retried with the next flush
+                    self.last_flush = now;
+                    lock(&shared.errors).flush = Some(format!("Saving bandwidth history failed: {e} (will retry)"));
+                }
                 None => {}
             }
         }
-        if now.saturating_sub(last_retention) >= RETENTION_SECS {
+        if now.abs_diff(self.last_retention) >= RETENTION_SECS {
             let _ = with_store_in(shared, |s| s.apply_retention(i(now)));
-            last_retention = now;
-        }
-        // acknowledge the requests this iteration served (flushed, or nothing to flush when off),
-        // then wait for the next sample or a newer request
-        let (m, cv) = &shared.wake;
-        let mut g = lock(m);
-        g.1 = g.1.max(request);
-        cv.notify_all();
-        if g.0 == request {
-            let _ = cv.wait_timeout(g, Duration::from_secs(SAMPLE_SECS)).unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.last_retention = now;
         }
     }
 }
@@ -232,7 +330,7 @@ fn sample_once(shared: &Shared, states: &mut HashMap<String, CounterState>, samp
     let readings = match trinetra_ifstats::sample() {
         Ok(r) => r,
         Err(e) => {
-            lock(&shared.status).error = Some(format!("Interface counters unavailable: {e}"));
+            lock(&shared.errors).sample = Some(format!("Interface counters unavailable: {e}"));
             return;
         }
     };
@@ -289,7 +387,8 @@ fn sample_once(shared: &Shared, states: &mut HashMap<String, CounterState>, samp
     st.last_sample = Some(now);
     st.interfaces_seen = readings.len();
     st.rejected += rejected;
-    st.error = None;
+    drop(st);
+    lock(&shared.errors).sample = None;
 }
 
 /// Asks where to save, then writes `request`'s report as CSV. `Ok(None)` when cancelled.
@@ -309,6 +408,48 @@ pub fn export_csv(request: &report::Request) -> Result<Option<PathBuf>, String> 
     };
     std::fs::write(&path, report::csv(&r)).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn shared() -> Shared {
+        Shared {
+            store: Mutex::new(None),
+            status: Mutex::new(Status { running: true, enabled: true, ..Status::default() }),
+            wake: (Mutex::new((0, 0)), Condvar::new()),
+            beat: Mutex::new(None),
+            errors: Mutex::default(),
+        }
+    }
+
+    #[test]
+    fn a_stalled_worker_is_not_reported_as_running() {
+        let s = shared();
+        let t0 = Instant::now();
+        *lock(&s.beat) = Some(t0);
+        assert!(health(&s, t0 + Duration::from_secs(10)).running);
+        let st = health(&s, t0 + Duration::from_secs(STALL_SECS + 1));
+        assert!(!st.running);
+        assert!(st.error.is_some_and(|e| e.contains("stopped responding")));
+    }
+
+    #[test]
+    fn a_good_sample_does_not_hide_a_failing_save() {
+        let s = shared();
+        lock(&s.errors).flush = Some("Saving bandwidth history failed: database is locked".into());
+        lock(&s.errors).sample = None; // what a successful sample does
+        assert!(health(&s, Instant::now()).error.is_some_and(|e| e.contains("database is locked")));
+    }
+
+    #[test]
+    fn spans_at_the_end_of_the_clock_do_not_overflow() {
+        let mut st = Store::in_memory(jiff::tz::TimeZone::UTC).unwrap();
+        st.add("eth", RX, i64::MAX - 10, i64::MAX, 1_000);
+        st.add("eth", RX, i64::MAX, i64::MAX, 1_000);
+    }
 }
 
 #[cfg(test)]

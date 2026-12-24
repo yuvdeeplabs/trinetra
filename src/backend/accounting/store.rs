@@ -242,12 +242,12 @@ impl Store {
         if value == 0 {
             return;
         }
-        let to = to.max(from + 1);
-        let span = u128::try_from(to - from).unwrap_or(1).max(1);
+        let to = to.max(from.saturating_add(1));
+        let span = u128::try_from(to.saturating_sub(from)).unwrap_or(1).max(1);
         let mut assigned: u64 = 0;
         let mut t = bucket_start(Tier::FiveMin, from, &self.tz);
         while t < to {
-            let end = t + 300;
+            let end = t.saturating_add(300);
             let overlap = u128::try_from(end.min(to) - t.max(from)).unwrap_or(0);
             // the last bucket takes the remainder, so the parts always sum to `value` exactly
             let part = if end >= to {
@@ -262,6 +262,9 @@ impl Store {
                     let start = if tier == Tier::FiveMin { t } else { bucket_start(tier, mid, &self.tz) };
                     *self.pending.entry((tier, start, series.to_string(), metric.to_string())).or_default() += part;
                 }
+            }
+            if end == t {
+                break; // the end of the clock: nothing further to spread over
             }
             t = end;
         }

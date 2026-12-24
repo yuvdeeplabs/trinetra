@@ -87,6 +87,9 @@ pub const BOOT_TOLERANCE_SECS: u64 = 120;
 /// More than this many bytes per second, sustained over a span, is not real traffic (a counter
 /// glitch): 50 Gbit/s, well above any consumer link.
 pub const MAX_BYTES_PER_SEC: u64 = 50_000_000_000 / 8;
+/// A recovered span is never longer than this: its bytes are exact but their timing unknown, and a
+/// state from a corrupt or far-off clock must not spread them over years of buckets.
+pub const MAX_SPAN_SECS: u64 = 31 * 86_400;
 
 /// What became of a sample.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,11 +109,31 @@ pub enum Step {
 pub fn step(prev: Option<&CounterState>, cur: &Reading, interval: u64, mono_elapsed: Option<u64>) -> Step {
     let Some(p) = prev else { return Step::Baseline };
     let same_boot = p.boot != 0 && cur.boot != 0 && p.boot.abs_diff(cur.boot) <= BOOT_TOLERANCE_SECS;
-    // span start: the previous sample, unless the wall clock disagrees with the monotonic clock
-    let from = match mono_elapsed {
-        Some(e) if cur.at.abs_diff(p.at.saturating_add(e)) > 60 => cur.at.saturating_sub(e),
-        _ => p.at,
+    let to = cur.at;
+    // Span start: the previous sample, unless the clocks disagree. Wall clock behind the monotonic
+    // clock: it was set back, trust the monotonic interval. Wall clock ahead: the machine slept
+    // (the monotonic clock stops during suspend on some systems) or the clock was set forward;
+    // either way the bytes are exact but nothing sampled the span, so it is not measured.
+    let mut clock_gap = false;
+    let mut from = match mono_elapsed {
+        Some(e) => {
+            let expected = p.at.saturating_add(e);
+            if cur.at.saturating_add(60) < expected {
+                cur.at.saturating_sub(e)
+            } else {
+                clock_gap = cur.at > expected.saturating_add(60);
+                p.at
+            }
+        }
+        None => p.at,
     };
+    if from >= to {
+        // the previous sample is dated after now (the clock was set back across a restart):
+        // the bytes happened before now, place them in the last interval rather than the future
+        from = to.saturating_sub(interval.max(1));
+        clock_gap = true;
+    }
+    from = from.max(to.saturating_sub(MAX_SPAN_SECS));
     let went_down = cur.rx < p.rx || cur.tx < p.tx;
     // A reboot restarts the counters. Boot time is derived from the wall clock and uptime, so a
     // clock change also moves it: only counters that went down confirm a reboot. (If they grew
@@ -118,8 +141,8 @@ pub fn step(prev: Option<&CounterState>, cur: &Reading, interval: u64, mono_elap
     // double count.)
     let rebooted = !same_boot && p.boot != 0 && cur.boot != 0 && went_down;
     let (rx, tx, from, cause) = if rebooted {
-        // traffic since boot; the boot time bounds when it happened (never before the last sample)
-        (cur.rx, cur.tx, cur.boot.clamp(p.at, cur.at), Cause::Reboot)
+        // traffic since boot; the boot time bounds when it happened (never before the span start)
+        (cur.rx, cur.tx, cur.boot.max(from).min(to), Cause::Reboot)
     } else if cur.instance != p.instance || went_down {
         // interface recreated, or its counters were reset: count what is there since (lower bound)
         let rx = if cur.instance != p.instance || cur.rx < p.rx { cur.rx } else { cur.rx - p.rx };
@@ -128,10 +151,12 @@ pub fn step(prev: Option<&CounterState>, cur: &Reading, interval: u64, mono_elap
     } else {
         // measured only between two samples of this same running collector: a previous sample
         // from an earlier run (no monotonic reading) means nothing sampled the span in between
-        let gap = mono_elapsed.is_none() || cur.at.saturating_sub(from) > interval.saturating_mul(GAP_FACTOR).max(1);
+        let gap = clock_gap || mono_elapsed.is_none() || to.saturating_sub(from) > interval.saturating_mul(GAP_FACTOR).max(1);
         (cur.rx - p.rx, cur.tx - p.tx, from, if gap { Cause::Gap } else { Cause::None })
     };
-    let to = cur.at.max(from + 1);
+    // a non-empty span, without overflow at either end of the clock
+    let from = from.min(to.saturating_sub(1));
+    let to = to.max(from + 1);
     let secs = to - from;
     if rx.max(tx) > MAX_BYTES_PER_SEC.saturating_mul(secs) {
         return Step::Rejected(format!(
@@ -221,7 +246,8 @@ mod tests {
         let mut cur = rd(1_600, 2_100, B + 100 + 15 + 3 * 3_600);
         cur.boot = B + 3 * 3_600;
         let d = delta(step(Some(&st(1_000, 2_000, B + 100)), &cur, 15, Some(15)));
-        assert_eq!((d.rx, d.tx, d.cause), (600, 100, Cause::None), "counted once, as measured");
+        // counted once; a forward jump looks like a suspend, so its span is not claimed as measured
+        assert_eq!((d.rx, d.tx, d.cause), (600, 100, Cause::Gap), "counted once, not a reboot");
     }
 
     #[test]
@@ -273,5 +299,45 @@ mod tests {
     fn unchanged_counters_are_a_measured_zero() {
         let d = delta(step(Some(&st(1_000, 2_000, B + 100)), &rd(1_000, 2_000, B + 115), 15, Some(15)));
         assert_eq!((d.rx, d.tx, d.origin), (0, 0, Origin::Measured));
+    }
+
+    // --- stabilization rc.4: clock rollback, future-dated state, sleep, bounded spans ---
+
+    #[test]
+    fn a_reboot_after_the_clock_was_set_back_does_not_panic() {
+        // the last sample was taken with a clock running ahead (future-dated); after a reboot the
+        // clock is correct again: counters went down, previous `at` is later than now
+        let prev = st(10_000_000, 2_000_000, B + 90_000);
+        let after = Reading { instance: 1, rx: 4_000, tx: 1_000, at: B + 9_000, boot: B + 8_000 };
+        let d = delta(step(Some(&prev), &after, 15, None));
+        assert_eq!((d.rx, d.tx, d.cause), (4_000, 1_000, Cause::Reboot));
+        assert!(d.from < d.to && d.to == B + 9_000, "placed at the present, not the future: {d:?}");
+    }
+
+    #[test]
+    fn a_restart_after_a_clock_rollback_is_not_placed_in_the_future() {
+        // previous run sampled at a future-dated time; this run's clock is an hour earlier
+        let d = delta(step(Some(&st(1_000, 2_000, B + 7_200)), &rd(1_600, 2_100, B + 3_600), 15, None));
+        assert_eq!((d.rx, d.tx, d.origin), (600, 100, Origin::Recovered));
+        assert!(d.to == B + 3_600 && d.from < d.to, "ends now: {d:?}");
+    }
+
+    #[test]
+    fn wall_time_passing_faster_than_monotonic_time_is_recovered() {
+        // Linux suspend: the monotonic clock stops, the wall clock doesn't. Indistinguishable from
+        // a clock set forward, so the bytes are exact but their timing is not claimed as measured.
+        let d = delta(step(Some(&st(1_000, 2_000, B + 100)), &rd(1_600, 2_100, B + 3_715), 15, Some(15)));
+        assert_eq!((d.rx, d.tx, d.origin, d.cause), (600, 100, Origin::Recovered, Cause::Gap));
+        assert_eq!((d.from, d.to), (B + 100, B + 3_715));
+    }
+
+    #[test]
+    fn a_corrupt_or_ancient_state_gives_a_bounded_span() {
+        let d = delta(step(Some(&st(1_000, 2_000, 0)), &rd(1_600, 2_100, B), 15, None));
+        assert!(d.to - d.from <= MAX_SPAN_SECS, "span bounded: {d:?}");
+        assert_eq!(d.rx, 600);
+        let far = Reading { instance: 1, rx: 5, tx: 5, at: u64::MAX, boot: 0 };
+        let _ = step(Some(&st(1, 1, u64::MAX - 1)), &far, 15, None); // no overflow panic
+        let _ = step(Some(&st(1, 1, u64::MAX)), &far, 15, Some(u64::MAX));
     }
 }
