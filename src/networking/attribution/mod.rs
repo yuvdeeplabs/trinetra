@@ -121,7 +121,7 @@ const RETENTION: Duration = Duration::from_secs(300);
 /// In a table fed only by connect events, an open TCP flow is kept this long without news: a
 /// long-lived connection keeps its owner, and an entry whose close was never seen still goes.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-const CONNECT_RETENTION: Duration = Duration::from_secs(24 * 3600);
+const CONNECT_RETENTION: Duration = Duration::from_hours(24);
 /// Hard bound on the table: past it the least recently seen entries go first.
 pub const MAX_FLOWS: usize = 50_000;
 /// Stale entries are purged at most this often (and whenever the table is full).

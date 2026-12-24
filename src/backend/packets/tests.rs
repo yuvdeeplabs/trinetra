@@ -654,3 +654,63 @@ fn a_filter_that_cannot_be_applied_to_an_adapter_discards_its_frames() {
     // no filter requested: everything is kept
     assert_eq!(super::admit(&mut None, None, DLT_RAW, raw), super::Admit::Keep);
 }
+
+// --- stabilization rc.4: malformed input never panics (debug builds check overflow) ---
+
+#[test]
+fn malformed_frames_never_panic_the_decoder() {
+    // deterministic: the same inputs on every run and platform
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let mut quic = vec![0xc0, 0, 0, 0, 1, 8];
+    quic.extend_from_slice(&[0x11; 8]);
+    quic.extend_from_slice(&[0, 0x40, 0x40]);
+    quic.extend_from_slice(&crypto_frame());
+    let seeds: Vec<Vec<u8>> = vec![
+        tcp4(true, 1, Some(1), "PA", 100, &client_hello_record()),
+        tcp4_syn_with_options(),
+        vlan_udp4(&dns_query()),
+        udp4(5353, 53, &dns_response()),
+        udp6(5000, 443, &quic),
+        icmp4_echo(),
+        icmp6_echo(),
+    ];
+    let links = [decode::DLT_EN10MB, decode::DLT_RAW, decode::DLT_NULL, decode::DLT_LOOP, decode::DLT_LINUX_SLL, decode::DLT_LINUX_SLL2, decode::DLT_IPV4, decode::DLT_IPV6, 9999];
+    let mut records = Vec::new();
+    for i in 0..60_000u32 {
+        let seed = &seeds[i as usize % seeds.len()];
+        let mut f = seed.clone();
+        match next() % 4 {
+            0 => f.truncate(usize::try_from(next() % (f.len() as u64 + 1)).unwrap()),
+            1 => {
+                for _ in 0..1 + next() % 8 {
+                    let at = usize::try_from(next() % f.len() as u64).unwrap();
+                    f[at] = u8::try_from(next() & 0xff).unwrap();
+                }
+            }
+            2 => f = (0..next() % 200).map(|_| u8::try_from(next() & 0xff).unwrap()).collect(),
+            _ => {
+                // lengths that claim more than is there
+                for at in [16usize, 17, 38, 39, 54, 55] {
+                    if at < f.len() {
+                        f[at] = 0xff;
+                    }
+                }
+            }
+        }
+        let link = links[usize::try_from(next() % links.len() as u64).unwrap()];
+        let wire = u32::try_from(f.len()).unwrap().saturating_add(u32::try_from(next() % 3).unwrap() * 700);
+        let d = decode::decode(&f, wire, link);
+        let r = Record::new(i64::from(i), wire, &f, link, d);
+        if records.len() < 2_000 {
+            records.push(r);
+        }
+    }
+    // the derived analysis also takes malformed records
+    let _ = analysis::analyze(records.iter());
+}

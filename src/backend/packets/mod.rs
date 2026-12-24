@@ -303,12 +303,22 @@ fn worker(rx: &Receiver<Frame>) {
             if let Some(rec) = control.recorder.as_mut() {
                 rec.write(ts_us(&f.header), &f.data, f.header.len, f.link_type, now);
             }
-            let d = decode::decode(&f.data, f.header.len, f.link_type);
-            if d.issues & decode::ISSUE_MALFORMED != 0 {
+            // a decoder bug on hostile input drops that frame, never the decoder thread (debug
+            // and release builds behave alike: overflow checks differ, this boundary doesn't)
+            let decoded = std::panic::catch_unwind(|| {
+                let d = decode::decode(&f.data, f.header.len, f.link_type);
+                let malformed = d.issues & decode::ISSUE_MALFORMED != 0;
+                (malformed, Record::new(ts_us(&f.header), f.header.len, &f.data, f.link_type, d))
+            });
+            let Ok((malformed, record)) = decoded else {
+                lab.counters.malformed.fetch_add(1, Ordering::Relaxed);
+                continue;
+            };
+            if malformed {
                 lab.counters.malformed.fetch_add(1, Ordering::Relaxed);
             }
             lab.counters.decoded.fetch_add(1, Ordering::Relaxed);
-            records.push(Record::new(ts_us(&f.header), f.header.len, &f.data, f.link_type, d));
+            records.push(record);
             // `f.data` (which held the payload) is dropped here
         }
         if let Some(rec) = control.recorder.as_mut() {
