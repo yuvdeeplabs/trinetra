@@ -95,8 +95,8 @@ fn set_paused(monitor: tauri::State<'_, Monitor>, paused: bool) {
 }
 
 #[tauri::command(async)] // off the main thread: may lock the monitor or touch files
-fn delete_history(monitor: tauri::State<'_, Monitor>) {
-    monitor.delete_history();
+fn delete_history(monitor: tauri::State<'_, Monitor>) -> Result<(), String> {
+    monitor.delete_history()
 }
 
 #[tauri::command(async)] // off the main thread: may lock the monitor or touch files

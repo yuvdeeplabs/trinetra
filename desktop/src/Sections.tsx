@@ -269,6 +269,7 @@ const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString([], { ho
 export function History({ appName, daily }: { appName: (id: string) => string; /** This build also keeps daily totals */ daily?: boolean }) {
   const [version, setVersion] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const h: HistorySnapshot | undefined = usePoll(fetchHistory, [version], 5000);
   if (!h) return <p className="subtle">Loading…</p>;
   const periods = [...h.periods].reverse().filter((p) => total(p) > 0);
@@ -304,7 +305,12 @@ export function History({ appName, daily }: { appName: (id: string) => string; /
             <button
               type="button"
               className="action danger"
-              onClick={() => deleteHistory().then(() => (setConfirming(false), setVersion((v) => v + 1)))}
+              onClick={() =>
+                deleteHistory().then(
+                  () => (setConfirming(false), setDeleteError(null), setVersion((v) => v + 1)),
+                  (e) => setDeleteError(`Nothing was deleted: ${String(e)}`),
+                )
+              }
             >
               Delete all history
             </button>
@@ -317,6 +323,7 @@ export function History({ appName, daily }: { appName: (id: string) => string; /
             Delete all history…
           </button>
         )}
+        {deleteError && <span className="notice">{deleteError}</span>}
       </label>
       {daily && <p className="subtle">Daily totals of the same kind are kept for 90 days, for the Usage Explorer. Deleting history deletes them too.</p>}
       {periods.length === 0 ? (

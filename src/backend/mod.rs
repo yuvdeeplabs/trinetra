@@ -624,7 +624,7 @@ impl Monitor {
                 .iter()
                 .map(|(id, (name, _, _))| (id.clone(), name.clone()))
                 .collect(),
-            history_error: s.history_error.clone(),
+            history_error: s.history_error.clone().or_else(|| s.history.error().map(str::to_string)),
             services: s.history.services(recent),
             networks: s.history.networks(recent),
             capture_gaps: s.gaps.iter().cloned().collect(),
@@ -644,9 +644,12 @@ impl Monitor {
         }
     }
 
-    /// Forgets all recorded history, in memory and on disk.
-    pub fn delete_history(&self) {
-        self.lock().history.delete_all();
+    /// Forgets all recorded history, on disk and in memory.
+    ///
+    /// # Errors
+    /// When the database can't be changed; then nothing was deleted.
+    pub fn delete_history(&self) -> Result<(), String> {
+        self.lock().history.delete_all()
     }
 
     /// Daily summary since `since` (unix seconds, e.g. local midnight).

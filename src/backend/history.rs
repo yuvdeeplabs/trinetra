@@ -52,6 +52,13 @@ struct Bucket {
     app_service: HashMap<(String, String), Cell>,
     app_network: HashMap<(String, NetworkKey), Cell>,
     service_network: HashMap<(String, NetworkKey), Cell>,
+    /// Changed since it was last saved
+    dirty: bool,
+    /// Its period is over: compacted, never written to again (late bytes go to the open bucket),
+    /// so the daily totals that count it once stay right
+    sealed: bool,
+    /// Counted into the daily totals
+    rolled: bool,
 }
 
 pub struct History {
@@ -61,6 +68,10 @@ pub struct History {
     last_flush: u64,
     /// app id -> (display name, executable path, part of Windows), kept for restarts
     app_meta: HashMap<String, (String, String, bool)>,
+    /// Start of the bucket the clock is in now: buckets before it are sealed
+    current: u64,
+    /// Why the last save failed; cleared by the next one that succeeds
+    error: Option<String>,
 }
 
 impl Default for History {
@@ -71,6 +82,8 @@ impl Default for History {
             db: None,
             last_flush: 0,
             app_meta: HashMap::new(),
+            current: 0,
+            error: None,
         }
     }
 }
@@ -112,14 +125,30 @@ mod daily {
             day INTEGER NOT NULL, kind TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, org TEXT NOT NULL,
             bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL, PRIMARY KEY (day, kind, a, b, org)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS daily_days (day INTEGER PRIMARY KEY, periods INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS daily_rolled (start INTEGER PRIMARY KEY) WITHOUT ROWID;
     ";
 
     /// Creates the tables and takes in what the 5-minute history still holds up to `open`.
     pub fn open(db: &Connection, open: i64) -> Result<()> {
         db.execute_batch(SCHEMA)?;
         let tx = db.unchecked_transaction()?;
+        // rc.3 and earlier kept one marker ("counted up to here"), which a clock set back defeats:
+        // the buckets it covered become the first entries of the set of counted buckets
+        let migrated = tx.query_row("SELECT 1 FROM meta WHERE key = 'daily_rolled_v1'", [], |_| Ok(())).optional()?.is_some();
+        if !migrated {
+            tx.execute(
+                "INSERT OR IGNORE INTO daily_rolled (start) SELECT start FROM totals WHERE start <= ?1 UNION SELECT start FROM cells WHERE start <= ?1",
+                [through(&tx)],
+            )?;
+            tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_rolled_v1', '1')", [])?;
+        }
         roll(&tx, open)?;
         tx.commit()
+    }
+
+    /// Forgets the counted-bucket entries that the 5-minute detail no longer has.
+    pub fn forget_before(db: &Connection, cutoff: i64) -> Result<()> {
+        db.execute("DELETE FROM daily_rolled WHERE start < ?1", [cutoff]).map(|_| ())
     }
 
     /// Start of the last bucket already counted.
@@ -137,29 +166,30 @@ mod daily {
         db.query_row("SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER)", [t], |r| r.get(0))
     }
 
-    /// Adds every stored bucket that ended by `before` and was not counted yet. The marker moves in
-    /// the caller's transaction, so a bucket is counted exactly once, also across a crash.
+    /// Adds every stored bucket that ended by `before` and was not counted yet. Counted buckets are
+    /// recorded in the caller's transaction, so a bucket is counted exactly once, also across a
+    /// crash and in whatever order a changing clock produced the buckets.
     pub fn roll(db: &Connection, before: i64) -> Result<()> {
+        const TODO: &str = "(SELECT start FROM totals WHERE start <= ?1 AND start NOT IN (SELECT start FROM daily_rolled))";
         let done = through(db);
         let last = before - super::to_i64(BUCKET_SECS);
-        if last <= done {
-            return Ok(());
-        }
         db.execute(
-            "INSERT INTO daily (day, kind, a, b, org, bytes_in, bytes_out)
+            &format!("INSERT INTO daily (day, kind, a, b, org, bytes_in, bytes_out)
              SELECT CAST(strftime('%s', start, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER), kind, a, b, org, SUM(bytes_in), SUM(bytes_out)
-             FROM cells WHERE start > ?1 AND start <= ?2 AND bytes_in + bytes_out > 0 GROUP BY 1, 2, 3, 4, 5
-             ON CONFLICT (day, kind, a, b, org) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
-            params![done, last],
+             FROM cells WHERE start IN {TODO} AND bytes_in + bytes_out > 0 GROUP BY 1, 2, 3, 4, 5
+             ON CONFLICT (day, kind, a, b, org) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out"),
+            [last],
         )?;
         db.execute(
-            "INSERT INTO daily_days (day, periods)
+            &format!("INSERT INTO daily_days (day, periods)
              SELECT CAST(strftime('%s', start, 'unixepoch', 'localtime', 'start of day', 'utc') AS INTEGER), COUNT(*)
-             FROM totals WHERE start > ?1 AND start <= ?2 GROUP BY 1
-             ON CONFLICT (day) DO UPDATE SET periods = periods + excluded.periods",
-            params![done, last],
+             FROM totals WHERE start IN {TODO} GROUP BY 1
+             ON CONFLICT (day) DO UPDATE SET periods = periods + excluded.periods"),
+            [last],
         )?;
-        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_through', ?1)", [last.to_string()])?;
+        db.execute(&format!("INSERT INTO daily_rolled (start) SELECT start FROM {TODO}"), [last])?;
+        // kept for older builds reading this database
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_through', ?1)", [last.max(done).to_string()])?;
         // once a day: bound the days that ended, forget the old ones
         let today = day_of(db, before)?;
         if done < today {
@@ -288,6 +318,13 @@ impl History {
         if let Err(e) = daily::open(&db, to_i64(now - now % BUCKET_SECS)) {
             super::diag::event(&format!("daily usage totals: {e}"));
         }
+        // which buckets the daily totals already count (from the database: the clock may have
+        // been set back since they were counted)
+        #[cfg(feature = "ai")]
+        let rolled: std::collections::HashSet<u64> = db
+            .prepare("SELECT start FROM daily_rolled")
+            .and_then(|mut q| q.query_map([], |r| r.get::<_, i64>(0)).and_then(|r| r.collect::<rusqlite::Result<_>>()))
+            .map_or_else(|_| std::collections::HashSet::new(), |v: Vec<i64>| v.into_iter().map(to_u64).collect());
         let mut h = Self::default();
         if let Ok(v) = db.query_row("SELECT value FROM meta WHERE key = 'retention_hours'", [], |r| r.get::<_, String>(0))
             && let Ok(hours) = v.parse::<u64>()
@@ -345,6 +382,21 @@ impl History {
                 _ => {}
             }
         }
+        // periods that are over are sealed; the one the clock is in (and any dated later, from a
+        // clock that ran ahead) stay open
+        let current = now - now % BUCKET_SECS;
+        for b in by_start.values_mut() {
+            #[cfg(feature = "ai")]
+            {
+                b.rolled = rolled.contains(&b.start);
+            }
+            #[cfg(not(feature = "ai"))]
+            {
+                b.rolled = b.start < current;
+            }
+            b.sealed = b.start < current || b.rolled;
+        }
+        h.current = current;
         h.buckets = by_start.into_values().collect();
         h.app_meta = apps.into_iter().map(|(id, name, path, windows)| (id, (name, path, windows))).collect();
         h.db = Some(db);
@@ -368,15 +420,36 @@ impl History {
         self.expire(now);
     }
 
-    /// Forgets everything, in memory and on disk.
-    pub fn delete_all(&mut self) {
+    /// Why the last save failed, while it keeps failing.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Forgets everything, on disk and then in memory. Nothing is forgotten in memory unless the
+    /// deletion was written, so what is shown always matches what returns after a restart.
+    ///
+    /// # Errors
+    /// When the database can't be changed; then nothing was deleted.
+    pub fn delete_all(&mut self) -> Result<(), String> {
+        if let Some(db) = &self.db {
+            let delete = || -> rusqlite::Result<()> {
+                let tx = db.unchecked_transaction()?;
+                tx.execute_batch("DELETE FROM totals; DELETE FROM cells; DELETE FROM apps;")?;
+                #[cfg(feature = "ai")]
+                tx.execute_batch("DELETE FROM daily; DELETE FROM daily_days; DELETE FROM daily_rolled; DELETE FROM meta WHERE key = 'daily_through';")?;
+                tx.commit()
+            };
+            delete().map_err(|e| format!("History couldn't be deleted: {e}"))?;
+            // reclaiming the space is not part of the deletion: the rows are already gone
+            if let Err(e) = db.execute_batch("VACUUM;") {
+                super::diag::event(&format!("history: deleted, but the file wasn't compacted: {e}"));
+            }
+        }
         self.buckets.clear();
         self.app_meta.clear();
-        if let Some(db) = &self.db {
-            let _ = db.execute_batch("DELETE FROM totals; DELETE FROM cells; DELETE FROM apps; VACUUM;");
-            #[cfg(feature = "ai")]
-            let _ = db.execute_batch("DELETE FROM daily; DELETE FROM daily_days; VACUUM;");
-        }
+        self.error = None;
+        Ok(())
     }
 
     /// Remembers an app's name, path and whether it is part of Windows, for display after restarts.
@@ -407,21 +480,28 @@ impl History {
         &self.app_meta
     }
 
-    /// Saves one bucket, replacing what was stored for its start time.
-    fn persist(&self, index: usize, closed: bool) {
-        let (Some(db), Some(b)) = (&self.db, self.buckets.get(index)) else {
+    /// Saves every changed bucket, each replacing what was stored for its start time (the bucket
+    /// in memory holds all of it: it was loaded at start), and counts the sealed ones into the
+    /// daily totals, in one transaction. On failure nothing is marked saved: the next save retries.
+    fn save(&mut self) {
+        let Some(db) = &self.db else { return };
+        let dirty: Vec<usize> = (0..self.buckets.len()).filter(|i| self.buckets[*i].dirty).collect();
+        let unrolled = self.buckets.iter().any(|b| b.sealed && !b.rolled);
+        if dirty.is_empty() && !unrolled {
             return;
-        };
+        }
+        let buckets = &self.buckets;
+        let current = self.current;
         let write = || -> rusqlite::Result<()> {
             let tx = db.unchecked_transaction()?;
-            let start = to_i64(b.start);
-            tx.execute("DELETE FROM cells WHERE start = ?1", [start])?;
-            tx.execute(
-                "INSERT OR REPLACE INTO totals (start, bytes_in, bytes_out) VALUES (?1, ?2, ?3)",
-                params![start, to_i64(b.total.bytes_in), to_i64(b.total.bytes_out)],
-            )?;
-            {
-                let mut insert = tx.prepare(
+            for b in dirty.iter().map(|i| &buckets[*i]) {
+                let start = to_i64(b.start);
+                tx.execute("DELETE FROM cells WHERE start = ?1", [start])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO totals (start, bytes_in, bytes_out) VALUES (?1, ?2, ?3)",
+                    params![start, to_i64(b.total.bytes_in), to_i64(b.total.bytes_out)],
+                )?;
+                let mut insert = tx.prepare_cached(
                     "INSERT INTO cells (start, kind, a, b, org, bytes_in, bytes_out, observed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 )?;
                 for ((a, svc), c) in &b.app_service {
@@ -433,40 +513,71 @@ impl History {
                     }
                 }
             }
+            // sealed buckets are exactly those before the current one
             #[cfg(feature = "ai")]
-            if closed {
-                daily::roll(&tx, start + to_i64(BUCKET_SECS))?;
-            }
+            daily::roll(&tx, to_i64(current))?;
             #[cfg(not(feature = "ai"))]
-            let _ = closed;
+            let _ = current;
             tx.commit()
         };
-        let _ = write();
+        match write() {
+            Ok(()) => {
+                for b in &mut self.buckets {
+                    b.dirty = false;
+                    b.rolled |= b.sealed;
+                }
+                self.error = None;
+            }
+            Err(e) => {
+                let msg = format!("History isn't being saved: {e} (will retry)");
+                if self.error.as_deref() != Some(msg.as_str()) {
+                    super::diag::event(&msg);
+                }
+                self.error = Some(msg);
+            }
+        }
     }
 
-    /// Saves the open bucket if the last save is older than [`FLUSH_SECS`].
+    /// Saves changed buckets if the last save is older than [`FLUSH_SECS`] (or `force`).
     pub fn flush(&mut self, now: u64, force: bool) {
-        if self.db.is_some() && !self.buckets.is_empty() && (force || now.saturating_sub(self.last_flush) >= FLUSH_SECS) {
-            self.persist(self.buckets.len() - 1, false);
+        // `abs_diff`: a clock set back must not postpone saving until it catches up again
+        if self.db.is_some() && (force || now.abs_diff(self.last_flush) >= FLUSH_SECS) {
+            self.save();
             self.last_flush = now;
         }
     }
 
+    /// The bucket to add bytes measured at `now` to. Buckets stay in time order. A clock set back
+    /// adds to (or creates) the bucket of that time, never replacing one; when that period was
+    /// already sealed, the bytes go to the newest open bucket instead: placed a little late,
+    /// never lost and never counted twice.
     fn bucket(&mut self, now: u64) -> &mut Bucket {
         let start = now - now % BUCKET_SECS;
-        if self.buckets.back().is_none_or(|b| b.start != start) {
-            if let Some(last) = self.buckets.back_mut() {
-                compact(last);
-                self.persist(self.buckets.len() - 1, true);
+        if start != self.current {
+            self.current = start;
+            let mut sealed = false;
+            for b in self.buckets.iter_mut().filter(|b| !b.sealed && b.start < start) {
+                compact(b);
+                b.sealed = true;
+                b.dirty = true;
+                sealed = true;
             }
-            self.buckets.push_back(Bucket {
-                start,
-                ..Bucket::default()
-            });
-            self.expire(now);
+            if sealed {
+                self.save();
+            }
         }
-        let last = self.buckets.len() - 1;
-        &mut self.buckets[last]
+        let i = match self.buckets.binary_search_by_key(&start, |b| b.start) {
+            Ok(i) if !self.buckets[i].sealed => i,
+            Ok(_) => self.buckets.len() - 1,
+            Err(i) => {
+                self.buckets.insert(i, Bucket { start, ..Bucket::default() });
+                self.expire(now);
+                self.buckets.binary_search_by_key(&start, |b| b.start).unwrap_or(self.buckets.len() - 1)
+            }
+        };
+        let b = &mut self.buckets[i];
+        b.dirty = true;
+        b
     }
 
     fn expire(&mut self, now: u64) {
@@ -478,6 +589,8 @@ impl History {
             let cutoff = to_i64(oldest.saturating_sub(BUCKET_SECS));
             let _ = db.execute("DELETE FROM totals WHERE start < ?1", [cutoff]);
             let _ = db.execute("DELETE FROM cells WHERE start < ?1", [cutoff]);
+            #[cfg(feature = "ai")]
+            let _ = daily::forget_before(db, cutoff);
         }
     }
 
@@ -745,17 +858,16 @@ impl History {
         let mut oldest = self.buckets.front().map(|b| b.start);
         // a calendar day has at least 23 hours
         let days = bins > 0 && bounds.windows(2).all(|w| w[1] - w[0] >= 23 * 3600);
-        let mut counted = -1;
         let stored = if days { self.daily(pair, bounds) } else { None };
         if let Some(d) = &stored {
-            counted = d.through;
             oldest = oldest.into_iter().chain(d.oldest).min();
             seen.clone_from(&d.seen);
             for (bin, a, b, org, c) in &d.rows {
                 acc.entry((*bin, a, b)).or_insert((org, Cell::default())).1.add(*c);
             }
         }
-        for b in self.buckets.iter().filter(|b| to_i64(b.start) > counted) {
+        let in_daily = stored.is_some();
+        for b in self.buckets.iter().filter(|b| !(in_daily && b.rolled)) {
             let k = bounds.partition_point(|x| *x <= to_i64(b.start));
             if k == 0 || k > bins {
                 continue;
@@ -819,7 +931,6 @@ impl History {
         let read = || -> rusqlite::Result<Daily> {
             let range = [bounds[0] - 86_400, bounds[bins]];
             let mut d = Daily {
-                through: daily::through(db),
                 oldest: db.query_row("SELECT MIN(day) FROM daily_days", [], |r| r.get::<_, Option<i64>>(0))?.map(to_u64),
                 seen: vec![0; bins],
                 rows: vec![],
@@ -856,8 +967,6 @@ impl History {
 /// Daily totals read for one query.
 #[cfg(feature = "ai")]
 struct Daily {
-    /// Start of the last 5-minute bucket they contain
-    through: i64,
     oldest: Option<u64>,
     /// Recorded buckets per bin
     seen: Vec<u32>,
@@ -969,7 +1078,7 @@ mod tests {
         assert_eq!(h.services(Filter::default())[0].name, "YouTube");
         assert_eq!(h.networks(Filter { service: Some("YouTube"), ..Filter::default() })[0].asn, "15169");
         assert!(h.app_meta().contains_key("firefox"));
-        h.delete_all();
+        h.delete_all().unwrap();
         drop(h);
         let h = History::open(&path, t0 + 20).unwrap();
         assert!(h.services(Filter::default()).is_empty());
@@ -1079,9 +1188,167 @@ mod tests {
         h.record(t + (90 + 2) * DAY, "app", None, net("1"), cell(1, 0, false));
         h.record(t + (90 + 2) * DAY + BUCKET_SECS, "app", None, net("1"), cell(1, 0, false));
         assert_eq!(sums(&h, Pair::AppService), [0; 5]);
-        h.delete_all();
+        h.delete_all().unwrap();
         let left: i64 = h.db.as_ref().unwrap().query_row("SELECT COUNT(*) FROM daily", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    // --- stabilization rc.4: clock corrections, idempotent saves, reliable deletion ---
+
+    fn tmp_db(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("trinetra-{name}-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    fn stored_total(path: &std::path::Path) -> (u64, u64) {
+        let db = Connection::open(path).unwrap();
+        db.query_row("SELECT COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0) FROM totals", [], |r| Ok((to_u64(r.get(0)?), to_u64(r.get(1)?))))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_clock_set_back_across_a_bucket_boundary_keeps_the_earlier_bucket() {
+        let path = tmp_db("rollback");
+        let t0 = 1_800_000_000 - 1_800_000_000 % BUCKET_SECS;
+        {
+            let mut h = History::open(&path, t0).unwrap();
+            h.record_total(t0 + 10, 100, 1);
+            h.record(t0 + 10, "a", Some("S"), net("1"), cell(100, 1, true));
+            h.record_total(t0 + BUCKET_SECS + 10, 200, 2); // next bucket: the first one closes
+            h.record(t0 + BUCKET_SECS + 10, "a", Some("S"), net("1"), cell(200, 2, true));
+            h.flush(t0 + BUCKET_SECS + 20, true);
+            // the clock is corrected back into the first bucket
+            h.record_total(t0 + 20, 40, 4);
+            h.record(t0 + 20, "a", Some("S"), net("1"), cell(40, 4, true));
+            h.flush(t0 + 30, true);
+            assert!(h.error().is_none());
+        }
+        assert_eq!(stored_total(&path), (340, 7), "nothing lost, nothing counted twice");
+        let h = History::open(&path, t0 + 40).unwrap();
+        let apps = h.apps(Filter::default());
+        assert_eq!(apps, vec![("a".to_string(), 347)]);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn repeated_saves_and_restarts_in_one_bucket_count_every_byte_once() {
+        let path = tmp_db("idempotent");
+        let t0 = 1_800_000_000 - 1_800_000_000 % BUCKET_SECS;
+        for k in 0..3u64 {
+            let mut h = History::open(&path, t0 + k * 10).unwrap();
+            h.record_total(t0 + k * 10 + 1, 10, 1);
+            for _ in 0..5 {
+                h.flush(t0 + k * 10 + 2, true);
+            }
+        }
+        assert_eq!(stored_total(&path), (30, 3));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn deleting_history_reports_a_database_failure_and_keeps_nothing_half_deleted() {
+        let path = tmp_db("delete-locked");
+        let t0 = 1_800_000_000;
+        let mut h = History::open(&path, t0).unwrap();
+        h.record_total(t0, 10, 1);
+        h.record(t0, "a", Some("S"), net("1"), cell(10, 1, true));
+        h.flush(t0, true);
+        // another connection holds the database: the deletion can't be written
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        h.db.as_ref().unwrap().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+        assert!(h.delete_all().is_err(), "a failed deletion is never reported as done");
+        assert!(!h.apps(Filter::default()).is_empty(), "memory still matches the disk");
+        other.execute_batch("ROLLBACK").unwrap();
+        drop(other);
+        h.delete_all().unwrap();
+        // a save after deletion must not bring the deleted bucket back
+        h.flush(t0 + 1, true);
+        drop(h);
+        let h = History::open(&path, t0 + 2).unwrap();
+        assert!(h.apps(Filter::default()).is_empty());
+        assert_eq!(stored_total(&path), (0, 0));
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_retried() {
+        let path = tmp_db("save-locked");
+        let t0 = 1_800_000_000;
+        let mut h = History::open(&path, t0).unwrap();
+        h.db.as_ref().unwrap().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+        h.record_total(t0, 10, 1);
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        h.flush(t0, true);
+        assert!(h.error().is_some());
+        other.execute_batch("ROLLBACK").unwrap();
+        drop(other);
+        h.flush(t0 + 1, true);
+        assert!(h.error().is_none());
+        drop(h);
+        assert_eq!(stored_total(&path), (10, 1));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn daily_totals_survive_a_clock_set_back_and_forward() {
+        let path = tmp_db("daily-rollback");
+        let t0 = 1_800_000_000 - 1_800_000_000 % 86_400;
+        let bounds = [to_i64(t0) - 86_400 * 2, to_i64(t0) + 86_400 * 3];
+        {
+            let mut h = History::open(&path, t0).unwrap();
+            h.record(t0 + 3600, "a", None, net("1"), cell(100, 0, false));
+            // the clock jumps a day ahead, then is corrected
+            h.record(t0 + 86_400 + 3600, "a", None, net("1"), cell(10, 0, false));
+            h.record(t0 + 3900, "a", None, net("1"), cell(1, 0, false));
+            h.record(t0 + 7200, "a", None, net("1"), cell(2, 0, false));
+            h.record(t0 + 86_400 * 2, "a", None, net("1"), cell(3, 0, false));
+            h.flush(t0 + 86_400 * 2, true);
+        }
+        // after the detail expired, only daily totals remain: every byte once
+        let h = History::open(&path, t0 + 86_400 * 2 + 4 * 86_400).unwrap();
+        let sum: u64 = h.usage(Pair::AppService, &bounds).cells.iter().map(|c| c.bytes_in).sum();
+        let h2 = History::open(&path, t0 + 86_400 * 2 + 10).unwrap();
+        let sum2: u64 = h2.usage(Pair::AppService, &bounds).cells.iter().map(|c| c.bytes_in).sum();
+        assert_eq!(sum2, 116, "while the detail is kept");
+        assert_eq!(sum, 116, "from the daily totals alone");
+        drop((h, h2));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn a_database_from_rc3_is_taken_over_without_counting_twice() {
+        let path = tmp_db("rc3-compat");
+        let t0 = 1_800_000_000 - 1_800_000_000 % 86_400;
+        let bounds = [to_i64(t0) - 86_400, to_i64(t0) + 86_400 * 2];
+        {
+            let mut h = History::open(&path, t0).unwrap();
+            for k in 0..5 {
+                h.record(t0 + 3600 + k * BUCKET_SECS, "a", None, net("1"), cell(10, 0, false));
+            }
+            h.flush(t0 + 3600 + 5 * BUCKET_SECS, true);
+        }
+        // what rc.3 leaves: daily rows and the single marker, no set of counted buckets
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("DROP TABLE daily_rolled; DELETE FROM meta WHERE key = 'daily_rolled_v1';").unwrap();
+        }
+        let sum = |h: &History| -> u64 { h.usage(Pair::AppService, &bounds).cells.iter().map(|c| c.bytes_in).sum() };
+        let mut h = History::open(&path, t0 + 3600 + 5 * BUCKET_SECS + 5).unwrap();
+        assert_eq!(sum(&h), 50);
+        h.record(t0 + 3600 + 7 * BUCKET_SECS, "a", None, net("1"), cell(1, 0, false));
+        h.flush(t0 + 3600 + 7 * BUCKET_SECS, true);
+        drop(h);
+        let h = History::open(&path, t0 + 86_400 + 7200).unwrap();
+        assert_eq!(sum(&h), 51);
         drop(h);
         let _ = std::fs::remove_file(&path);
     }
