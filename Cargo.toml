@@ -7,6 +7,7 @@ keywords = ["filter", "network", "packet", "sniffer", "gui"]
 categories = ["visualization", "gui", "network-programming"]
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 include = [
@@ -141,6 +142,8 @@ default-members = [".", "lib/sniffnet-packet-parser"]
 [workspace.package]
 authors = ["Trinetra contributors", "Giuliano Bellini (Sniffnet)"]
 edition = "2024"
+# lowest version that builds the workspace (Option::map_or_default, stable since 1.98.0)
+rust-version = "1.98"
 repository = "https://github.com/yuvdeeplabs/trinetra"
 license = "MIT"
 

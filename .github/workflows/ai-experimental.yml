@@ -68,6 +68,11 @@ jobs:
         run: cargo test -p sniffnet --lib --features ai --no-run
       - name: GPU counter crate
         run: cargo test -p trinetra-gpustats
+      - name: Minimum supported Rust (1.98)
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --no-self-update
+          cargo +1.98.0 check -p sniffnet --lib --features ai
       - name: Hardware sources on this runner (what is detected, what is unknown)
         if: runner.os != 'Windows'
         run: cargo test -p sniffnet --lib --features ai backend::ai::hw::live -- --ignored --nocapture

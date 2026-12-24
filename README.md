@@ -237,8 +237,9 @@ Details: [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/CAPTURE.md](docs/CAPTURE.m
 ## Build from source
 
 `.github/workflows/build.yml` builds and tests all three platforms and is the reference.
+The minimum supported Rust version is **1.98** (`rust-version` in `Cargo.toml`).
 
-**Windows:** Rust (stable, MSVC), Visual Studio C++ build tools with the Windows SDK, Node.js 20+,
+**Windows:** Rust 1.98 or newer (stable, MSVC), Visual Studio C++ build tools with the Windows SDK, Node.js 20+,
 Npcap and the [Npcap SDK](https://npcap.com/#download).
 
 ```powershell
@@ -255,7 +256,7 @@ libfontconfig1-dev libasound2-dev`, then
 `cargo build --release -p trinetra-capture -p trinetra-ebpf` and
 `cd desktop && npm install && npx tauri build` (DEB and AppImage).
 
-**macOS:** Xcode command line tools, Rust and Node.js 20+; then
+**macOS:** Xcode command line tools, Rust 1.98 or newer and Node.js 20+; then
 `cd desktop && npm install && npx tauri build` (app and DMG).
 
 `cargo test -p sniffnet --lib` runs the engine and backend tests. Live checks on a real machine
