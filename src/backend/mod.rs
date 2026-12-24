@@ -15,6 +15,8 @@ pub mod accounting;
 pub mod ai;
 #[cfg(test)]
 mod bench_tests;
+#[cfg(test)]
+mod endurance_tests;
 pub mod activity;
 pub mod atlas;
 pub mod browser;
