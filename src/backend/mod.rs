@@ -918,7 +918,7 @@ impl Monitor {
                     Confidence::Unknown => "unknown",
                 },
                 attribution_source: match v.attribution.confidence {
-                    Confidence::Confirmed => "Kernel network events (ETW) matched on both endpoints and time",
+                    Confidence::Confirmed => confirmed_source(),
                     Confidence::Inferred => "Local port lookup in the system socket table",
                     Confidence::Unknown => "Not determined",
                 },
@@ -1742,5 +1742,19 @@ mod writer_lock_tests {
         assert!(super::acquire_writer_lock_within(&dir, Duration::from_secs(5)).is_ok(), "taken once released");
         releaser.join().expect("releaser");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What a confirmed attribution was matched with: named after the running collector, so a
+/// Linux eBPF match is never labelled ETW.
+fn confirmed_source() -> &'static str {
+    match &crate::networking::attribution::collector().1 {
+        crate::networking::attribution::CollectorStatus::Active(name) if name.starts_with("eBPF") => {
+            "Kernel connect events (eBPF) matched on both endpoints"
+        }
+        crate::networking::attribution::CollectorStatus::Active(name) if name.starts_with("ETW") => {
+            "Kernel network events (ETW) matched on both endpoints and time"
+        }
+        _ => "Kernel socket events matched on both endpoints and time",
     }
 }
