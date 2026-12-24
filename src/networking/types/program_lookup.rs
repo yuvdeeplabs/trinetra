@@ -129,7 +129,7 @@ impl ProgramLookup {
         if self.flow_table.is_none() {
             return;
         }
-        let mut affected = HashSet::new();
+        let mut moves: Vec<(Program, Program, DataInfo)> = Vec::new();
         for (k, v) in connections.iter_mut() {
             if v.attribution.confidence == Confidence::Confirmed
                 || v.program == Program::NotApplicable
@@ -141,20 +141,26 @@ impl ProgramLookup {
                 v.attribution = Attribution::confirmed(proc.pid);
                 let program = self.register_confirmed(proc);
                 if program != v.program {
-                    affected.insert(std::mem::replace(&mut v.program, program.clone()));
-                    affected.insert(program);
+                    let old = std::mem::replace(&mut v.program, program.clone());
+                    moves.push((old, program, v.data_info()));
                 }
             }
         }
-        // recompute totals of programs that gained or lost connections
-        for program in affected {
-            let mut data = DataInfo::default();
-            for v in connections.values().filter(|v| v.program == program) {
-                data.refresh(v.data_info());
-            }
-            self.programs_active_last_interval.insert(program.clone());
-            self.programs.insert(program, data);
+        // move only these connections' data: totals also hold connections that have expired,
+        // which a recount from the live connections would erase
+        for (from, to, data) in moves {
+            self.move_data(&from, to, data);
         }
+    }
+
+    /// Moves `data` from one owner's session totals to another's.
+    fn move_data(&mut self, from: &Program, to: Program, data: DataInfo) {
+        if let Some(d) = self.programs.get_mut(from) {
+            d.subtract(&data);
+            self.programs_active_last_interval.insert(from.clone());
+        }
+        self.programs_active_last_interval.insert(to.clone());
+        self.programs.entry(to).and_modify(|d| d.refresh(data)).or_insert(data);
     }
 
     pub fn take_new_processes(&mut self) -> Vec<Process> {
@@ -264,7 +270,6 @@ impl ProgramLookup {
         // associate unassigned recent connections on port with the program
         if proc.is_some() {
             let mut reassigned_data = DataInfo::default();
-            let mut unknown_data = DataInfo::default();
             for (k, v) in connections.iter_mut() {
                 if !v.program.is_unknown() {
                     continue;
@@ -276,25 +281,12 @@ impl ProgramLookup {
                     v.program = program.clone();
                     v.attribution = pid.map_or_else(Attribution::default, Attribution::inferred);
                     reassigned_data.refresh(v.data_info());
-                } else {
-                    unknown_data.refresh(v.data_info());
                 }
             }
 
             if reassigned_data.tot_data(DataRepr::packets(false)) > 0 {
-                // assign to known
-                self.programs_active_last_interval.insert(program.clone());
-                self.programs
-                    .entry(program)
-                    .and_modify(|d| d.refresh(reassigned_data))
-                    .or_insert(reassigned_data);
-                // remove from Unknown
-                // NOTE: subtracting reassigned_data from Unknown wouldn't correctly reassign final_instant
-                self.programs_active_last_interval.insert(Program::Unknown);
-                // or_insert not needed: Unknown is already in the map since reassigned data came from it
-                self.programs
-                    .entry(Program::Unknown)
-                    .and_modify(|d| *d = unknown_data);
+                // from Unknown to the program; Unknown keeps what its expired connections carried
+                self.move_data(&Program::Unknown, program, reassigned_data);
             }
         }
 
@@ -409,3 +401,37 @@ const DEFAULT_PICON_BYTES: &[u8] =
 
 static DEFAULT_PICON: std::sync::LazyLock<IconHandle> =
     std::sync::LazyLock::new(|| IconHandle::Svg(svg::Handle::from_memory(DEFAULT_PICON_BYTES)));
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod stabilization_tests {
+    use super::*;
+    use crate::networking::types::traffic_direction::TrafficDirection;
+
+    fn lookup() -> ProgramLookup {
+        let (port_tx, _) = std::sync::mpsc::channel();
+        let (_, program_rx) = std::sync::mpsc::channel();
+        let (icon_key_tx, _) = std::sync::mpsc::channel();
+        let (_, picon_rx) = std::sync::mpsc::channel();
+        ProgramLookup::new(port_tx, program_rx, icon_key_tx, picon_rx)
+    }
+
+    fn bytes(n: u128) -> DataInfo {
+        let mut d = DataInfo::default();
+        d.add_packets(1, n, TrafficDirection::Incoming, Instant::now());
+        d
+    }
+
+    #[test]
+    fn moving_a_connection_keeps_what_expired_connections_carried() {
+        let mut pl = lookup();
+        // unattributed: 1000 B from connections that have expired, 100 B from a live one
+        pl.programs.insert(Program::Unknown, bytes(1_100));
+        let app = Program::NamePath(("app".into(), "/bin/app".into()));
+        pl.programs.insert(app.clone(), bytes(5_000));
+        pl.move_data(&Program::Unknown, app.clone(), bytes(100));
+        let total = |p: &Program| pl.programs()[p].tot_data(DataRepr::bytes(false));
+        assert_eq!(total(&Program::Unknown), 1_000);
+        assert_eq!(total(&app), 5_100);
+    }
+}

@@ -114,6 +114,19 @@ impl DataInfo {
     }
 
     /// Assign current totals to previous values, to be used as baselines for the next interval
+    /// Removes `rhs` (data that moved to another owner), never going below zero. The latest
+    /// instant stays: it is when this owner last had traffic.
+    pub fn subtract(&mut self, rhs: &Self) {
+        self.in_packets = self.in_packets.saturating_sub(rhs.in_packets);
+        self.out_packets = self.out_packets.saturating_sub(rhs.out_packets);
+        self.in_bytes = self.in_bytes.saturating_sub(rhs.in_bytes);
+        self.out_bytes = self.out_bytes.saturating_sub(rhs.out_bytes);
+        self.previous_in_packets = self.previous_in_packets.saturating_sub(rhs.previous_in_packets);
+        self.previous_out_packets = self.previous_out_packets.saturating_sub(rhs.previous_out_packets);
+        self.previous_in_bytes = self.previous_in_bytes.saturating_sub(rhs.previous_in_bytes);
+        self.previous_out_bytes = self.previous_out_bytes.saturating_sub(rhs.previous_out_bytes);
+    }
+
     pub fn start_interval(&mut self) {
         self.previous_in_packets = self.in_packets;
         self.previous_out_packets = self.out_packets;
