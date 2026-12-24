@@ -206,8 +206,18 @@ pub fn build(store: &Store, req: &Request, now: i64) -> Result<Report, String> {
     let rows = store.query(tier, lo, hi, &included)?;
     // sum rows into periods (rows are bucket starts of `tier`; periods may span several)
     let mut by_start: HashMap<i64, HashMap<&str, u64>> = HashMap::new();
+    // sampled seconds per interface: coverage is that of the best covered interface, so an
+    // adapter that was used once and is idle now doesn't lower it
+    let mut measured: HashMap<i64, HashMap<&str, u64>> = HashMap::new();
     for r in &rows {
-        *by_start.entry(r.start).or_default().entry(r.metric.as_str()).or_default() += r.value;
+        if r.metric == MEASURED_S {
+            *measured.entry(r.start).or_default().entry(r.series.as_str()).or_default() += r.value;
+        } else {
+            *by_start.entry(r.start).or_default().entry(r.metric.as_str()).or_default() += r.value;
+        }
+    }
+    for s in measured.keys() {
+        by_start.entry(*s).or_default();
     }
     let mut starts: Vec<i64> = by_start.keys().copied().collect();
     starts.sort_unstable();
@@ -215,24 +225,25 @@ pub fn build(store: &Store, req: &Request, now: i64) -> Result<Report, String> {
         .iter()
         .map(|&(start, end)| {
             let mut p = Period { start, end, ..Period::default() };
+            let mut per_interface: HashMap<&str, u64> = HashMap::new();
             for s in starts.iter().filter(|s| **s >= start && **s < end) {
+                for (series, v) in measured.get(s).into_iter().flatten() {
+                    *per_interface.entry(series).or_default() += v;
+                }
                 let m = &by_start[s];
                 let g = |k: &str| m.get(k).copied().unwrap_or(0);
                 p.rx += g(RX);
                 p.tx += g(TX);
                 p.rec_rx += g(REC_RX);
                 p.rec_tx += g(REC_TX);
-                // coverage is per interface; with several interfaces use the best covered one
-                p.measured_secs += g(MEASURED_S);
             }
+            p.measured_secs = per_interface.values().copied().max().unwrap_or(0);
             p
         })
         .collect();
-    let n = u64::try_from(included.len().max(1)).unwrap_or(1);
     for p in &mut periods {
         let len = u64::try_from((p.end.min(now) - p.start).max(1)).unwrap_or(1);
-        // measured seconds were summed over the included interfaces
-        let covered = (p.measured_secs / n).min(len);
+        let covered = p.measured_secs.min(len);
         p.measured_secs = covered;
         p.state = if covered * 10 >= len * 9 {
             "measured"
@@ -337,6 +348,21 @@ mod tests {
         assert_eq!(r.periods[1].state, "recovered");
         let vpn = build(&s, &Request { from: T, to: T + 7_200, granularity: Granularity::Hour, interface: Some("vpn".into()) }, T + 7_200).unwrap();
         assert_eq!(vpn.total.rx, 900);
+    }
+
+    #[test]
+    fn an_idle_adapter_used_before_does_not_lower_coverage() {
+        let mut s = store();
+        s.note_series(SeriesInfo { id: "eth".into(), label: "eth".into(), kind: "physical".into(), detail: String::new(), first_seen: T - 86_400, last_seen: T - 86_400 });
+        s.add("eth", RX, T - 86_400, T - 86_100, 10); // used yesterday, unplugged since
+        for k in 0..12 {
+            s.add("wifi", MEASURED_S, T + k * 300, T + (k + 1) * 300, 300);
+            s.add("wifi", RX, T + k * 300, T + (k + 1) * 300, 100);
+        }
+        s.flush(&[]).unwrap();
+        let r = build(&s, &Request { from: T, to: T + 3_600, granularity: Granularity::Hour, interface: None }, T + 3_600).unwrap();
+        assert_eq!(r.included.len(), 2);
+        assert_eq!((r.periods[0].state, r.periods[0].measured_secs), ("measured", 3_600));
     }
 
     #[test]
