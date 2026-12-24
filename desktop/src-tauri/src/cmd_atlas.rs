@@ -106,7 +106,7 @@ pub async fn atlas_trace(address: std::net::IpAddr, port: Option<u16>) -> Result
     };
     tauri::async_runtime::spawn_blocking(move || intel::measure(ip, port))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command(async)] // off the main thread: may lock the monitor or touch files

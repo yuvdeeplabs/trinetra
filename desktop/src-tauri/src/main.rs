@@ -115,7 +115,7 @@ async fn routing(address: std::net::IpAddr) -> Result<Routing, String> {
 async fn measure(address: std::net::IpAddr, port: Option<u16>) -> Result<Measurement, String> {
     tauri::async_runtime::spawn_blocking(move || intel::measure(address, port))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command(async)] // off the main thread: may lock the monitor or touch files

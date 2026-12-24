@@ -5,7 +5,6 @@
 //! traceroute, forwarding path) run only when the user asks, and results are cached.
 
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -455,12 +454,19 @@ pub async fn as_routing(asn: u32) -> Result<AsRouting, String> {
 
 /// TCP handshake timing (when `port` is given) and a traceroute from this computer.
 /// Sends probes to `address`; call only on explicit user request.
-#[must_use]
-pub fn measure(address: IpAddr, port: Option<u16>) -> Measurement {
+///
+/// # Errors
+/// For a private or special-purpose address: the same policy as every other external action,
+/// enforced here so that no caller can skip it.
+pub fn measure(address: IpAddr, port: Option<u16>) -> Result<Measurement, String> {
+    let address = super::atlas::guard::canonical(address);
+    if let Some(why) = super::atlas::guard::special_reason(address) {
+        return Err(format!("{why}: no probes were sent"));
+    }
     if let Ok(cache) = TRACE_CACHE.lock()
         && let Some(m) = cache.get(&(address, port))
     {
-        return m;
+        return Ok(m);
     }
     let handshake_ms = port.map_or_else(Vec::new, |p| {
         (0..3)
@@ -486,24 +492,30 @@ pub fn measure(address: IpAddr, port: Option<u16>) -> Measurement {
     if let Ok(mut cache) = TRACE_CACHE.lock() {
         cache.insert((address, port), m.clone());
     }
-    m
+    Ok(m)
 }
 
+/// Longest a traceroute may run (24 hops, 3 probes of up to 1 s each, plus start-up).
+pub const TRACE_TIMEOUT: Duration = Duration::from_secs(100);
+/// Most traceroute output read.
+const TRACE_OUTPUT_CAP: usize = 64 * 1024;
+
 fn traceroute(address: IpAddr) -> Result<Vec<Hop>, String> {
-    let ip = address.to_string();
-    #[cfg(windows)]
-    let output = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("tracert")
-            .args(["-d", "-w", "1000", "-h", "24", &ip])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
+    let ip = std::ffi::OsString::from(address.to_string());
+    let (program, mut args): (&str, Vec<std::ffi::OsString>) = if cfg!(windows) {
+        ("tracert", ["-d", "-w", "1000", "-h", "24"].map(Into::into).to_vec())
+    } else {
+        ("traceroute", ["-n", "-q", "3", "-w", "1", "-m", "24"].map(Into::into).to_vec())
     };
-    #[cfg(not(windows))]
-    let output = Command::new("traceroute").args(["-n", "-q", "3", "-w", "1", "-m", "24", &ip]).output();
-    let output = output.map_err(|e| format!("traceroute unavailable: {e}"))?;
-    Ok(parse_traceroute(&String::from_utf8_lossy(&output.stdout)))
+    args.push(ip);
+    // no shell, no console window, a deadline and capped output (like every other tool run)
+    let out = super::packets::tools::run_bounded(std::path::Path::new(program), &args, TRACE_TIMEOUT, TRACE_OUTPUT_CAP)
+        .map_err(|e| format!("traceroute unavailable: {e}"))?;
+    let hops = parse_traceroute(&out.stdout_text());
+    if out.timed_out && hops.is_empty() {
+        return Err(format!("traceroute gave no answer within {} s", TRACE_TIMEOUT.as_secs()));
+    }
+    Ok(hops)
 }
 
 /// Parses Windows `tracert -d` and Unix `traceroute -n` output (locale-independent: numbers,
@@ -536,6 +548,14 @@ fn parse_traceroute(out: &str) -> Vec<Hop> {
 #[allow(clippy::unwrap_used, clippy::float_cmp)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measurements_refuse_private_and_special_addresses() {
+        for a in ["192.168.1.1", "10.0.0.1", "127.0.0.1", "::1", "169.254.1.1", "224.0.0.1", "0.0.0.0", "::ffff:192.168.1.1", "fe80::1"] {
+            let r = measure(a.parse().unwrap(), Some(443));
+            assert!(r.is_err(), "{a} must not be probed");
+        }
+    }
 
     #[test]
     fn parses_windows_and_unix_traceroute() {
@@ -593,7 +613,7 @@ mod intel_live {
             println!("  {} {:?} {}", p.collector, p.as_path, p.last_updated);
         }
         assert_eq!(r.announcements.first().unwrap().prefix, "8.8.8.0/24");
-        let m = measure(ip, Some(443));
+        let m = measure(ip, Some(443)).unwrap();
         println!("handshake {:?}; hops {}; last {:?}; err {:?}", m.handshake_ms, m.hops.len(), m.hops.last(), m.trace_error);
     }
 }
