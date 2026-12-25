@@ -7239,6 +7239,7 @@ dependencies = [
  "interprocess",
  "ipnet",
  "jiff 0.2.43",
+ "libc",
  "listeners",
  "maxminddb",
  "nom 8.0.0",

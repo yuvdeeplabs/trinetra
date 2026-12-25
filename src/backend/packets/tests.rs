@@ -18,6 +18,7 @@ use super::decode::{self, AppProto, DLT_EN10MB, DLT_RAW, Net, TcpOpt, Transport}
 use super::filter;
 use super::ring::{Record, Ring};
 use super::tools;
+use sniffnet_packet_parser::LinkType;
 use frames::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -416,7 +417,7 @@ fn rotation_and_ring_cap() {
     let segs = capture::segments(&caps);
     assert!(segs.len() >= 3, "{segs:?}");
     write_kib(&mut r, 4000, now);
-    r.stop("test");
+    r.stop("test").unwrap();
     let segs = capture::segments(&caps);
     assert!(segs.iter().all(|s| s.bytes <= MIB), "{segs:?}");
     assert!(ring_total(&caps) <= 3 * MIB, "ring exceeded its cap: {}", ring_total(&caps));
@@ -467,19 +468,19 @@ fn protected_segments_have_their_own_cap() {
     let caps = t.0.join("captures");
     let now = Instant::now();
     write_kib(&mut r, 1500, now);
-    r.rotate_now();
+    r.rotate_now().unwrap();
     let saved = capture::protect(&caps, limits().protected_bytes, None).unwrap();
     assert_eq!(saved, 2);
     // protected segments survive ring rotation
     write_kib(&mut r, 4000, now);
-    r.rotate_now();
+    r.rotate_now().unwrap();
     let segs = capture::segments(&caps);
     assert_eq!(segs.iter().filter(|s| s.protected).count(), 2);
     // saving more than the protected cap allows is refused; nothing moves
     let err = capture::protect(&caps, limits().protected_bytes, None).unwrap_err();
     assert!(err.contains("limit"), "{err}");
     assert_eq!(capture::segments(&caps).iter().filter(|s| s.protected).count(), 2);
-    r.stop("test");
+    r.stop("test").unwrap();
     // delete history removes only Trinetra's segments
     std::fs::write(caps.join("notes.txt"), b"keep").unwrap();
     std::fs::write(caps.join("saved").join("export.pcap"), b"keep").unwrap();
@@ -713,4 +714,101 @@ fn malformed_frames_never_panic_the_decoder() {
     }
     // the derived analysis also takes malformed records
     let _ = analysis::analyze(records.iter());
+}
+
+/// Complete packets in all segments, and whether every file ends exactly after one.
+fn recorded(captures: &Path) -> (usize, bool) {
+    let (mut packets, mut whole) = (0, true);
+    for s in capture::segments(captures) {
+        let bytes = std::fs::read(capture::segment_path(captures, &s.name).unwrap()).unwrap();
+        let mut at = 24;
+        while at + 16 <= bytes.len() {
+            at += 16 + u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+            packets += usize::from(at <= bytes.len());
+        }
+        whole &= at == bytes.len();
+    }
+    (packets, whole)
+}
+
+#[test]
+fn stop_writes_out_the_buffer() {
+    let t = TempDir::new("finish");
+    let mut r = recorder(&t.0, &plenty());
+    write_kib(&mut r, 100, Instant::now());
+    let written = r.status().packets_written as usize;
+    assert_eq!(recorded(&t.0.join("captures")).0, 0, "still buffered");
+    r.stop("test").unwrap();
+    assert_eq!(recorded(&t.0.join("captures")), (written, true));
+}
+
+#[test]
+fn failed_stop_is_reported_keeps_the_packets_and_can_be_retried() {
+    let t = TempDir::new("retry");
+    let mut r = recorder(&t.0, &plenty());
+    write_kib(&mut r, 100, Instant::now());
+    let written = r.status().packets_written as usize;
+    r.refuse_writes(true);
+    assert!(r.stop("Stopped by you").unwrap_err().contains("can't be written"));
+    assert!(!r.is_recording());
+    let why = r.status().stop_reason.unwrap();
+    assert!(why.starts_with("Stopped by you") && why.contains("keeps trying"), "{why}");
+    assert!(r.stop("again").is_err(), "still failing");
+    r.refuse_writes(false);
+    r.stop("again").unwrap();
+    assert_eq!(r.status().stop_reason.as_deref(), Some("Stopped by you"));
+    assert_eq!(recorded(&t.0.join("captures")), (written, true));
+}
+
+#[test]
+fn write_failure_while_recording_leaves_only_whole_packets() {
+    let t = TempDir::new("partial");
+    let mut r = recorder(&t.0, &plenty());
+    let now = Instant::now();
+    write_kib(&mut r, 100, now);
+    r.refuse_writes(true);
+    write_kib(&mut r, 400, now); // more than the buffer holds
+    assert!(!r.is_recording(), "a failed write stops the recording");
+    let kept = r.status().packets_written as usize;
+    r.refuse_writes(false);
+    r.stop("again").unwrap();
+    assert_eq!(recorded(&t.0.join("captures")), (kept, true));
+}
+
+/// The whole path, on the process-wide Laboratory: capture thread -> queue -> decoder -> file.
+#[test]
+fn finishing_waits_for_queued_packets_and_reports_failure() {
+    let t = TempDir::new("global");
+    let caps = t.0.join("captures");
+    super::init(Some(t.0.clone()));
+    let frame = tcp4(true, 1, Some(1), "P", 500, &[0x55; 1000]);
+    let len = frame.len() as u32;
+    let send = |n: usize| {
+        for i in 0..n {
+            let ts = libc::timeval { tv_sec: 1_700_000_000, tv_usec: i as _ };
+            super::tap(&pcap::PacketHeader { ts, caplen: len, len }, &frame, LinkType::Ethernet(pcap::Linktype::ETHERNET));
+        }
+    };
+    super::finish_recording("nothing to finish").unwrap();
+    super::set_mode(super::Mode::Full, true, Some(limits())).unwrap();
+    send(300);
+    super::finish_recording("Stopped: Trinetra closed").unwrap();
+    assert_eq!(recorded(&caps), (300, true));
+    assert!(super::lock(&super::lab().control).recorder.is_none());
+
+    // the file refuses the end of the recording: reported, and nothing is given up
+    super::set_mode(super::Mode::Full, true, Some(limits())).unwrap();
+    send(1);
+    while super::lock(&super::lab().control).recorder.as_ref().unwrap().active_path().is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    super::lock(&super::lab().control).recorder.as_mut().unwrap().refuse_writes(true);
+    send(50);
+    super::finish_recording("Stopped: Trinetra closed").unwrap_err();
+    super::set_mode(super::Mode::Everyday, false, None).unwrap_err();
+    super::set_mode(super::Mode::Full, true, Some(limits())).unwrap_err();
+    super::lock(&super::lab().control).recorder.as_mut().unwrap().refuse_writes(false);
+    super::finish_recording("Stopped: Trinetra closed").unwrap();
+    assert_eq!(recorded(&caps), (351, true));
+    super::init(None);
 }

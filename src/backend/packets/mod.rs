@@ -291,7 +291,8 @@ fn worker(rx: &Receiver<Frame>) {
                     // a full-packet recording can't honour the filter: stop it rather than
                     // write payload the user asked to exclude
                     if let Some(rec) = control.recorder.as_mut().filter(|r| r.is_recording()) {
-                        rec.stop("Stopped: the capture filter can't be applied to this adapter");
+                        // a failure is kept by the recorder and retried below
+                        let _ = rec.stop("Stopped: the capture filter can't be applied to this adapter");
                     }
                     if control.filter_error.is_none() {
                         super::diag::event(&format!("lab: {why}"));
@@ -324,8 +325,12 @@ fn worker(rx: &Receiver<Frame>) {
         if let Some(rec) = control.recorder.as_mut() {
             rec.tick(now);
             if !rec.is_recording() {
+                // the last packets couldn't be written: keep the recorder and try again next time
+                let done = rec.stop("").is_ok();
                 control.last_recorder = Some(rec.status());
-                control.recorder = None;
+                if done {
+                    control.recorder = None;
+                }
                 if lab.mode.load(Ordering::Relaxed) == Mode::Full.as_u8() {
                     lab.mode.store(Mode::Headers.as_u8(), Ordering::Relaxed);
                 }
@@ -422,26 +427,62 @@ fn status_inner(interface: Option<String>, dropped: Option<(u64, u64)>) -> LabSt
 /// starts a recorder with `limits` (defaults when `None`).
 ///
 /// # Errors
-/// Missing consent, no data folder, invalid limits or low disk space.
+/// Missing consent, no data folder, invalid limits, low disk space, or the end of a recording
+/// that can't be written (leaving full capture still takes effect).
 pub fn set_mode(mode: Mode, consent: bool, limits: Option<Limits>) -> Result<(), String> {
     let lab = lab();
+    if mode == Mode::Full && !consent {
+        return Err("Full packet capture needs your explicit consent".into());
+    }
+    let recording = lock(&lab.control).recorder.as_ref().is_some_and(Recorder::is_recording);
+    if mode != Mode::Full || !recording {
+        let finished = finish_recording("Stopped by you");
+        if mode != Mode::Full {
+            lab.mode.store(mode.as_u8(), Ordering::Relaxed);
+        }
+        finished?;
+    }
     let mut c = lock(&lab.control);
-    if mode == Mode::Full {
-        if !consent {
-            return Err("Full packet capture needs your explicit consent".into());
-        }
-        if c.recorder.is_none() {
-            let dir = c.data_dir.as_ref().ok_or("No data folder to store captures in")?.join("captures");
-            let rec = Recorder::start(dir, limits.unwrap_or_default(), Box::new(capture::free_space))?;
-            c.recorder = Some(rec);
-            c.last_recorder = None;
-        }
-    } else if let Some(mut rec) = c.recorder.take() {
-        rec.stop("Stopped by you");
-        c.last_recorder = Some(rec.status());
+    if mode == Mode::Full && c.recorder.is_none() {
+        let dir = c.data_dir.as_ref().ok_or("No data folder to store captures in")?.join("captures");
+        let rec = Recorder::start(dir, limits.unwrap_or_default(), Box::new(capture::free_space))?;
+        c.recorder = Some(rec);
+        c.last_recorder = None;
     }
     lab.mode.store(mode.as_u8(), Ordering::Relaxed);
     Ok(())
+}
+
+/// How long finalizing waits for frames already captured but not yet written
+const DRAIN: Duration = Duration::from_secs(2);
+
+/// Ends a full-packet recording, if there is one, with every packet captured so far in its file.
+/// Stops collecting packets. Called when the user stops, and by every graceful exit.
+///
+/// # Errors
+/// When packets are still waiting or can't be written. They are kept: calling again retries.
+pub fn finish_recording(reason: &str) -> Result<(), String> {
+    let Some(lab) = LAB.get() else { return Ok(()) };
+    if lock(&lab.control).recorder.is_none() {
+        return Ok(());
+    }
+    lab.mode.store(Mode::Everyday.as_u8(), Ordering::Relaxed);
+    // the decoder needs the control lock to write the queue, so it is not held meanwhile
+    let deadline = Instant::now() + DRAIN;
+    while lab.queued_bytes.load(Ordering::Relaxed) > 0 {
+        if Instant::now() >= deadline {
+            return Err("captured packets are still waiting to be written".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut c = lock(&lab.control);
+    let Some(rec) = c.recorder.as_mut() else { return Ok(()) };
+    let finished = rec.stop(reason);
+    c.last_recorder = c.recorder.as_ref().map(Recorder::status);
+    if finished.is_ok() {
+        c.recorder = None;
+    }
+    finished
 }
 
 /// Sets (or clears, with `None`/empty) the BPF capture filter applied to tapped frames.
@@ -494,7 +535,7 @@ pub fn save_recent() -> Result<usize, String> {
         .unwrap_or_default()
         .protected_bytes;
     if let Some(r) = c.recorder.as_mut() {
-        r.rotate_now();
+        r.rotate_now()?;
     }
     capture::protect(&dir, cap, None)
 }
@@ -504,10 +545,12 @@ pub fn save_recent() -> Result<usize, String> {
 /// # Errors
 /// While recording, or when a file can't be deleted.
 pub fn delete_history() -> Result<usize, String> {
-    let c = lock(&lab().control);
-    if c.recorder.is_some() {
+    let mut c = lock(&lab().control);
+    if c.recorder.as_ref().is_some_and(Recorder::is_recording) {
         return Err("Stop recording before deleting capture history".into());
     }
+    // a stopped recording whose end couldn't be written is given up with the rest
+    c.recorder = None;
     let dir = c.data_dir.as_ref().ok_or("No data folder")?.join("captures");
     drop(c);
     capture::delete_all(&dir)

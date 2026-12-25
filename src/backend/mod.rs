@@ -437,6 +437,10 @@ fn acquire_writer_lock_within(dir: &std::path::Path, patience: Duration) -> Resu
 /// Releases what must not outlive the app: on Linux, the privileged capture helpers. Call it
 /// when the app is about to exit; capture stops.
 pub fn shutdown() {
+    // first: nothing else that ends here can lose data the user asked to keep
+    if let Err(e) = packets::finish_recording("Stopped: Trinetra closed") {
+        diag::event(&format!("packet recording not completely saved: {e}"));
+    }
     #[cfg(feature = "ai")]
     let _ = ai::shutdown_all(std::time::Duration::from_secs(3));
     accounting::shutdown();

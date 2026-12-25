@@ -114,6 +114,7 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system"] 
 #───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 [dev-dependencies]
+libc = "0.2" # pcap packet headers in tests
 rstest = "0.28.0"
 serde_test = "1.0.177"
 serial_test = { version = "4.0.1", default-features = false }

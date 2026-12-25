@@ -135,6 +135,8 @@ pub struct Recorder {
     last_flush: Instant,
     free_bytes: Option<u64>,
     stop_reason: Option<String>,
+    /// Why the end of the recording is not in its file yet (it is kept in memory, see `close`)
+    write_error: Option<String>,
     recording: bool,
 }
 
@@ -304,6 +306,7 @@ impl Recorder {
             last_flush: now,
             free_bytes: free,
             stop_reason: None,
+            write_error: None,
             recording: true,
         };
         r.enforce_ring(0);
@@ -331,14 +334,17 @@ impl Recorder {
     }
 
     fn open(&mut self, link_type: i32, now: Instant) -> Result<(), String> {
-        self.seq += 1;
-        let name = format!("{RING_PREFIX}{:012}-{:06}.pcap", unix_now(), self.seq);
-        let path = self.dir.join(&name);
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| format!("Can't create {name}: {e}"))?;
+        let (name, path, file) = loop {
+            self.seq += 1;
+            let name = format!("{RING_PREFIX}{:012}-{:06}.pcap", unix_now(), self.seq);
+            let path = self.dir.join(&name);
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (name, path, file),
+                // a recording that was stopped within this second: its numbers are taken
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && self.seq < 10_000 => {}
+                Err(e) => return Err(format!("Can't create {name}: {e}")),
+            }
+        };
         private_file(&path);
         let mut file = std::io::BufWriter::with_capacity(256 * 1024, file);
         file.write_all(&pcap_file_header(link_type)).map_err(|e| format!("Can't write {name}: {e}"))?;
@@ -346,18 +352,53 @@ impl Recorder {
         Ok(())
     }
 
-    fn close(&mut self) {
-        if let Some(mut c) = self.current.take() {
-            let _ = c.file.flush();
+    /// Writes out the buffer and closes the active segment; `last` also cuts off a half-written
+    /// packet and waits for the disk. On failure the segment stays open with its buffer, so
+    /// closing can be tried again.
+    fn close(&mut self, last: bool) -> Result<(), String> {
+        let Some(c) = self.current.as_mut() else { return Ok(()) };
+        let written = c.file.flush().and_then(|()| {
+            if !last {
+                return Ok(());
+            }
+            c.file.get_ref().set_len(c.bytes)?;
+            c.file.get_ref().sync_data()
+        });
+        match written {
+            Ok(()) => {
+                self.current = None;
+                self.write_error = None;
+                Ok(())
+            }
+            Err(e) => {
+                self.write_error = Some(e.to_string());
+                Err(format!("the end of the recording can't be written: {e}"))
+            }
         }
     }
 
-    /// Stops recording, keeping what was written.
-    pub fn stop(&mut self, reason: &str) {
-        self.close();
+    /// Stops recording and finalizes the file. After an error the data that isn't in the file is
+    /// kept: call again to retry.
+    ///
+    /// # Errors
+    /// When the last packets can't be written.
+    pub fn stop(&mut self, reason: &str) -> Result<(), String> {
         if self.recording {
             self.recording = false;
             self.stop_reason = Some(reason.to_string());
+        }
+        self.close(true)
+    }
+
+    /// Test hook: makes the active file refuse writes, or accept them again.
+    #[cfg(test)]
+    pub(crate) fn refuse_writes(&mut self, refuse: bool) {
+        if let Some(c) = self.current.as_mut()
+            && let Ok(f) = fs::OpenOptions::new().read(true).write(!refuse).open(&c.path)
+        {
+            use std::io::Seek as _;
+            *c.file.get_mut() = f;
+            let _ = c.file.get_mut().seek(std::io::SeekFrom::End(0));
         }
     }
 
@@ -375,13 +416,14 @@ impl Recorder {
         let rotate = self.current.as_ref().is_some_and(|c| {
             c.link_type != link_type || c.bytes + record > self.limits.segment_bytes
         });
-        if rotate {
-            self.close();
+        if rotate && let Err(e) = self.close(false) {
+            let _ = self.stop(&format!("Stopped: {e}"));
+            return;
         }
         if self.current.is_none() {
             self.enforce_ring(self.limits.segment_bytes);
             if let Err(e) = self.open(link_type, now) {
-                self.stop(&format!("Stopped: {e}"));
+                let _ = self.stop(&format!("Stopped: {e}"));
                 return;
             }
         }
@@ -395,7 +437,7 @@ impl Recorder {
         rec[8..12].copy_from_slice(&caplen.to_le_bytes());
         rec[12..].copy_from_slice(&wire_len.max(caplen).to_le_bytes());
         if let Err(e) = c.file.write_all(&rec).and_then(|()| c.file.write_all(data)) {
-            self.stop(&format!("Stopped: writing failed: {e}"));
+            let _ = self.stop(&format!("Stopped: writing failed: {e}"));
             return;
         }
         c.bytes += record;
@@ -409,7 +451,7 @@ impl Recorder {
             return;
         }
         if now.duration_since(self.started) >= Duration::from_secs(self.limits.duration_seconds) {
-            self.stop("Stopped: duration limit reached");
+            let _ = self.stop("Stopped: duration limit reached");
             return;
         }
         if self.last_space_check.is_none_or(|t| now.duration_since(t) >= SPACE_CHECK_EVERY) {
@@ -418,19 +460,22 @@ impl Recorder {
             if let Some(f) = self.free_bytes
                 && f < self.limits.min_free_bytes
             {
-                self.stop(&format!("Stopped: free disk space fell below {} MiB", self.limits.min_free_bytes / MIB));
+                let _ = self.stop(&format!("Stopped: free disk space fell below {} MiB", self.limits.min_free_bytes / MIB));
                 return;
             }
         }
-        if self.current.as_ref().is_some_and(|c| now.duration_since(c.opened) >= Duration::from_secs(self.limits.segment_seconds)) {
-            self.close();
+        if self.current.as_ref().is_some_and(|c| now.duration_since(c.opened) >= Duration::from_secs(self.limits.segment_seconds))
+            && let Err(e) = self.close(false)
+        {
+            let _ = self.stop(&format!("Stopped: {e}"));
+            return;
         }
         if now.duration_since(self.last_flush) >= FLUSH_EVERY {
             self.last_flush = now;
             if let Some(c) = self.current.as_mut()
                 && let Err(e) = c.file.flush()
             {
-                self.stop(&format!("Stopped: writing failed: {e}"));
+                let _ = self.stop(&format!("Stopped: writing failed: {e}"));
             }
         }
     }
@@ -457,8 +502,11 @@ impl Recorder {
     }
 
     /// Closes the active segment so it can be protected; recording continues in a new one.
-    pub fn rotate_now(&mut self) {
-        self.close();
+    ///
+    /// # Errors
+    /// When it can't be written; it then stays active.
+    pub fn rotate_now(&mut self) -> Result<(), String> {
+        self.close(false)
     }
 
     #[must_use]
@@ -476,7 +524,10 @@ impl Recorder {
             packets_written: self.packets,
             bytes_written: self.bytes,
             free_bytes: self.free_bytes,
-            stop_reason: self.stop_reason.clone(),
+            stop_reason: self.stop_reason.as_ref().map(|r| match &self.write_error {
+                Some(e) => format!("{r}. The last packets aren't in the file yet ({e}); Trinetra keeps trying."),
+                None => r.clone(),
+            }),
             limits: Some(self.limits),
         }
     }
@@ -484,7 +535,7 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.close();
+        let _ = self.close(true);
     }
 }
 
