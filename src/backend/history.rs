@@ -1311,6 +1311,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "ai")]
+    fn deleted_daily_totals_do_not_come_back() {
+        let path = tmp_db("delete-daily");
+        let (closed, total) = rc3_database(&path);
+        let mut h = History::open(&path, closed + 60).unwrap();
+        assert_eq!(bytes_seen(&h), total);
+        h.delete_all().unwrap();
+        assert_eq!(bytes_seen(&h), 0);
+        // nothing is rolled in again from what was deleted: not by a save, not by a restart
+        h.flush(closed + 3 * BUCKET_SECS, true);
+        drop(h);
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), 0);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_failed_save_is_reported_and_retried() {
         let path = tmp_db("save-locked");
         let t0 = 1_800_000_000;
