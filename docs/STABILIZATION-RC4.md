@@ -145,6 +145,16 @@ started in a console of its own, survived. Both unexplained terminations so far 
 Standby. A heartbeat canary started the same way (`Trinetra-endurance\canary`), which logs any Ctrl+C or close it
 receives, is running to confirm or rule out the link at the next standby.
 
+**Database growth:** the size these runs report grows by about 1 MB an hour, but it is SQLite's write-ahead log:
+after 70 minutes the store held 182 rollup rows, the database file 4 KB and the log 1.3 MB. SQLite checkpoints the
+log at about 4 MB and reuses the file, so the reported size should level off near 4 MB plus the data. A run longer than
+a few hours has to confirm this.
+
+**Unexplained terminations, December 24, 22:30:** the canary died at 22:20:10 with `0xC000013A` and **no standby**, so
+the standby link is ruled out. The cause is a console event (Ctrl+C or close) reaching hidden PowerShell consoles
+started by a scheduled task or WMI. Processes in a console of their own, such as the test binaries, have survived
+every event so far. A second canary records the event type and the processes started just before it.
+
 **Third 8-hour run, the one that counts for rc.4: running since December 24, 22:23:32** (UTC−7), with the test binary
 at `418e8d9`, started by a one-time scheduled task, with a temporary database. Expected end about 06:23 on December
 25. The 24-hour run and the desktop application resource test (sampler prepared in `Trinetra-endurance\desktop-resource`,
