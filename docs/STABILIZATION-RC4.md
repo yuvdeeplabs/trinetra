@@ -127,9 +127,29 @@ run's processes then ended about a minute after the machine woke, with no exit r
 WMI didn't prove robust, and neither did `cargo` started from a scheduled task (ended at once with `0xC000013A`).
 The run's logs are kept.
 
-**Second 8-hour run: running since December 24, 21:21** (UTC−7), from the test binary built at `c45b467`, started
-by a one-time scheduled task on this Windows machine, with a temporary database. The 24 and 72-hour runs haven't
-been started. The machine's sleep settings were not changed: a suspension shows in the log and the summary.
+**Second 8-hour run (December 24, 21:21, test binary at `c45b467`): kept running for health data; its
+reconciliation is not valid.** In its first 50 minutes it went through about 83 seconds of Modern Standby and up to
+30 MB/s of traffic. Worker health stayed good throughout: running, no errors, samples at most 15 s old, nothing
+rejected, CPU at most 0.03 %, memory 17 to 18 MB with no growth. Two more harness flaws showed in the comparison,
+again in the harness and not in the product:
+- It read the counters every 5 minutes, against the worker's 15 seconds, so a reset during standby cost it up to 5
+  minutes of traffic (gigabytes at these rates). It now reads every 15 seconds and logs each reset (`93adc73`).
+- It forgot an interface missing from one reading, where the worker keeps the last value. The report then exceeded
+  the counters by 1.4 GB with no reset. It now keeps the last value and logs each disappearance and return
+  (`418e8d9`).
+Short checks of the corrected harness, run against a temporary database, ended within 0.04 % of the counters at about
+3 MB/s.
+
+Its runner script (PID 16000) also disappeared, with exit code `0xC000013A` (console Ctrl+C or close). The test,
+started in a console of its own, survived. Both unexplained terminations so far came just after a wake from Modern
+Standby. A heartbeat canary started the same way (`Trinetra-endurance\canary`), which logs any Ctrl+C or close it
+receives, is running to confirm or rule out the link at the next standby.
+
+**Third 8-hour run, the one that counts for rc.4: running since December 24, 22:23:32** (UTC−7), with the test binary
+at `418e8d9`, started by a one-time scheduled task, with a temporary database. Expected end about 06:23 on December
+25. The 24-hour run and the desktop application resource test (sampler prepared in `Trinetra-endurance\desktop-resource`,
+read-only: CPU, memory, handles and threads of the app and its WebView2 processes, plus the data folder size) wait for
+this run to pass.
 
 ## Remaining limitations
 
