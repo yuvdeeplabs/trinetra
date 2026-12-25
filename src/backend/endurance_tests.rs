@@ -192,7 +192,7 @@ fn simulated_86_days_of_history_keep_every_byte_once() {
 /// Real time, this machine, with an isolated database in a temporary folder (never the app's).
 /// `TRINETRA_ENDURANCE_HOURS=8|24|72`; optional `TRINETRA_ENDURANCE_LOG=<file.csv>` for the
 /// health log (a `.summary.txt` is written beside it) and `TRINETRA_ENDURANCE_EVERY_S` (default
-/// 300) for its period. Each row: worker health and errors, sample and flush age, rejected
+/// 300) for its period (`TRINETRA_ENDURANCE_MINUTES` overrides the hours, for a short check). Each row: worker health and errors, sample and flush age, rejected
 /// samples, this process's CPU and memory, database size, and the report against the interface
 /// counters so far. A problem is logged and the run goes on; the test fails at the end.
 #[test]
@@ -204,6 +204,8 @@ fn real_time_accounting_endurance() {
     let env_u64 = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let hours = env_u64("TRINETRA_ENDURANCE_HOURS", 8);
     let every = env_u64("TRINETRA_ENDURANCE_EVERY_S", 300).max(30);
+    // TRINETRA_ENDURANCE_MINUTES, for a short check of the harness itself
+    let minutes = env_u64("TRINETRA_ENDURANCE_MINUTES", hours * 60);
     let dir = std::env::temp_dir().join(format!("trinetra-endurance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // per physical interface (the report's internet estimate counts the same set)
@@ -241,19 +243,25 @@ fn real_time_accounting_endurance() {
     let started = Instant::now();
     let (mut max_rss, mut first_rss, mut problems) = (0u64, None, Vec::<String>::new());
     let (mut last_elapsed, mut slept) = (0u64, 0u64);
-    while started.elapsed() < Duration::from_secs(hours * 3_600) {
-        std::thread::sleep(Duration::from_secs(every));
+    while started.elapsed() < Duration::from_secs(minutes * 60) {
+        // the counters are read as often as the worker reads them, so a reset (sleep, adapter
+        // restart) loses as little here as there
+        let row_due = Instant::now() + Duration::from_secs(every);
+        while Instant::now() < row_due {
+            std::thread::sleep(Duration::from_secs(15).min(row_due.saturating_duration_since(Instant::now())));
+            let now_counters = physical();
+            for (id, v) in &now_counters {
+                if let Some(b) = base.get(id).filter(|b| v < *b) {
+                    println!("{} s: counter of interface {id} reset ({b} -> {v})", started.elapsed().as_secs());
+                }
+            }
+            outer += counter_delta(&base, &now_counters).0;
+            base = now_counters;
+        }
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
         let (cpu, rss) = sys.process(pid).map_or((0.0, 0), |p| (p.cpu_usage(), p.memory()));
         first_rss.get_or_insert(rss);
         max_rss = max_rss.max(rss);
-        let now_counters = physical();
-        let (moved, resets) = counter_delta(&base, &now_counters);
-        if resets > 0 {
-            println!("{} s: {resets} interface counter(s) reset (sleep or adapter restart)", started.elapsed().as_secs());
-        }
-        outer += moved;
-        base = now_counters;
         let st = accounting::status();
         let age = |t: Option<u64>| t.map_or(-1, |t| unix() - i64::try_from(t).unwrap_or(0));
         let (sample_age, flush_age) = (age(st.last_sample), age(st.last_flush));
@@ -298,7 +306,7 @@ fn real_time_accounting_endurance() {
     // bounded memory: no growth beyond 64 MiB over the run
     verdict(max_rss <= first_rss.unwrap_or(0) + 64 * 1024 * 1024, format!("memory grew: first {first_rss:?} max {max_rss}"));
     let summary = format!(
-        "hours {hours}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B, suspended about {slept} s\nproblems: {}\n{}",
+        "minutes {minutes}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B, suspended about {slept} s\nproblems: {}\n{}",
         problems.len(),
         problems.join("\n")
     );
