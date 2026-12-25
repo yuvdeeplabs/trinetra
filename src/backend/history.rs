@@ -132,18 +132,53 @@ mod daily {
     pub fn open(db: &Connection, open: i64) -> Result<()> {
         db.execute_batch(SCHEMA)?;
         let tx = db.unchecked_transaction()?;
-        // rc.3 and earlier kept one marker ("counted up to here"), which a clock set back defeats:
-        // the buckets it covered become the first entries of the set of counted buckets
-        let migrated = tx.query_row("SELECT 1 FROM meta WHERE key = 'daily_rolled_v1'", [], |_| Ok(())).optional()?.is_some();
-        if !migrated {
-            tx.execute(
-                "INSERT OR IGNORE INTO daily_rolled (start) SELECT start FROM totals WHERE start <= ?1 UNION SELECT start FROM cells WHERE start <= ?1",
-                [through(&tx)],
-            )?;
-            tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_rolled_v1', '1')", [])?;
-        }
         roll(&tx, open)?;
         tx.commit()
+    }
+
+    /// Records as counted what the single marker of rc.3 and earlier says is counted: once, on the
+    /// first roll (a migration that failed or was cut short is simply done again, in the same
+    /// transaction as the roll), and again for whatever an older build counted in between, should
+    /// it have been run on this database since (it moves only the marker, and only forward).
+    fn adopt_marker(db: &Connection) -> Result<()> {
+        const SEED: &str = "INSERT OR IGNORE INTO daily_rolled (start)
+             SELECT start FROM totals WHERE start > ?1 AND start <= ?2 UNION SELECT start FROM cells WHERE start > ?1 AND start <= ?2";
+        let migrated = db.query_row("SELECT 1 FROM meta WHERE key = 'daily_rolled_v1'", [], |_| Ok(())).optional()?.is_some();
+        let marker = through(db);
+        if migrated {
+            let ours = meta_i64(db, "daily_rolled_through")?;
+            if let Some(ours) = ours
+                && marker > ours
+            {
+                db.execute(SEED, params![ours, marker])?;
+            }
+        } else {
+            db.execute_batch(SCHEMA)?;
+            db.execute(SEED, params![i64::MIN, marker])?;
+            db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_rolled_v1', '1')", [])?;
+        }
+        Ok(())
+    }
+
+    fn meta_i64(db: &Connection, key: &str) -> Result<Option<i64>> {
+        Ok(db
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get::<_, String>(0))
+            .optional()?
+            .and_then(|v| v.parse().ok()))
+    }
+
+    /// Starts of the buckets the daily totals already count, read before the first roll: the
+    /// set, or for a database not migrated yet, what the old marker covers.
+    pub fn counted(db: &Connection) -> std::collections::HashSet<i64> {
+        let migrated = db.query_row("SELECT 1 FROM meta WHERE key = 'daily_rolled_v1'", [], |_| Ok(())).optional();
+        let (sql, upto) = if matches!(migrated, Ok(Some(()))) {
+            ("SELECT start FROM daily_rolled WHERE ?1 = ?1", 0)
+        } else {
+            ("SELECT start FROM totals WHERE start <= ?1 UNION SELECT start FROM cells WHERE start <= ?1", through(db))
+        };
+        db.prepare(sql)
+            .and_then(|mut q| q.query_map([upto], |r| r.get::<_, i64>(0)).and_then(|r| r.collect::<Result<_>>()))
+            .unwrap_or_default()
     }
 
     /// Forgets the counted-bucket entries that the 5-minute detail no longer has.
@@ -171,6 +206,7 @@ mod daily {
     /// crash and in whatever order a changing clock produced the buckets.
     pub fn roll(db: &Connection, before: i64) -> Result<()> {
         const TODO: &str = "(SELECT start FROM totals WHERE start <= ?1 AND start NOT IN (SELECT start FROM daily_rolled))";
+        adopt_marker(db)?;
         let done = through(db);
         let last = before - super::to_i64(BUCKET_SECS);
         db.execute(
@@ -190,6 +226,7 @@ mod daily {
         db.execute(&format!("INSERT INTO daily_rolled (start) SELECT start FROM {TODO}"), [last])?;
         // kept for older builds reading this database
         db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_through', ?1)", [last.max(done).to_string()])?;
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('daily_rolled_through', ?1)", [last.max(done).to_string()])?;
         // once a day: bound the days that ended, forget the old ones
         let today = day_of(db, before)?;
         if done < today {
@@ -321,10 +358,7 @@ impl History {
         // which buckets the daily totals already count (from the database: the clock may have
         // been set back since they were counted)
         #[cfg(feature = "ai")]
-        let rolled: std::collections::HashSet<u64> = db
-            .prepare("SELECT start FROM daily_rolled")
-            .and_then(|mut q| q.query_map([], |r| r.get::<_, i64>(0)).and_then(|r| r.collect::<rusqlite::Result<_>>()))
-            .map_or_else(|_| std::collections::HashSet::new(), |v: Vec<i64>| v.into_iter().map(to_u64).collect());
+        let rolled: std::collections::HashSet<u64> = daily::counted(&db).into_iter().map(to_u64).collect();
         let mut h = Self::default();
         if let Ok(v) = db.query_row("SELECT value FROM meta WHERE key = 'retention_hours'", [], |r| r.get::<_, String>(0))
             && let Ok(hours) = v.parse::<u64>()
@@ -1349,6 +1383,196 @@ mod tests {
         drop(h);
         let h = History::open(&path, t0 + 86_400 + 7200).unwrap();
         assert_eq!(sum(&h), 51);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The daily rows and the 5-minute rows, exactly as stored.
+    #[cfg(feature = "ai")]
+    fn stored_rows(path: &std::path::Path) -> (Vec<(i64, String, String, String, i64, i64)>, Vec<(i64, i64, i64)>, Vec<(i64, i64)>) {
+        let db = Connection::open(path).unwrap();
+        let daily = db
+            .prepare("SELECT day, kind, a, b, bytes_in, bytes_out FROM daily ORDER BY 1, 2, 3, 4")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let totals = db
+            .prepare("SELECT start, bytes_in, bytes_out FROM totals ORDER BY 1")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let days = db
+            .prepare("SELECT day, periods FROM daily_days ORDER BY 1")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (daily, totals, days)
+    }
+
+    /// An rc.3 database: three days of use, the older days' detail already expired (only their
+    /// daily totals remain), the newest day's last buckets not counted into them yet. Returns
+    /// the time it was last open and the bytes it holds in all.
+    #[cfg(feature = "ai")]
+    fn rc3_database(path: &std::path::Path) -> (u64, u64) {
+        let t0 = 1_800_000_000 - 1_800_000_000 % 86_400;
+        let mut total = 0;
+        let mut h = History::open(path, t0).unwrap();
+        for day in 0..3u64 {
+            for k in 0..6u64 {
+                let bytes = 1 + day * 100 + k;
+                h.record(t0 + day * 86_400 + 3600 + k * BUCKET_SECS, "a", None, net("1"), cell(bytes, 0, false));
+                total += bytes;
+            }
+            h.flush(t0 + day * 86_400 + 3600 + 6 * BUCKET_SECS, true);
+        }
+        // the last few buckets are recorded but not yet counted into the daily totals
+        let last = t0 + 2 * 86_400 + 3600 + 3 * BUCKET_SECS;
+        drop(h);
+        let db = Connection::open(path).unwrap();
+        // rc.3's marker: counted through the bucket before `last`; what this build counted after
+        // it comes back out of the daily rows
+        let through = to_i64(last - last % BUCKET_SECS - BUCKET_SECS);
+        let after = "start > ?1 AND start IN (SELECT start FROM daily_rolled)";
+        let counted: i64 =
+            db.query_row(&format!("SELECT COALESCE(SUM(bytes_in), 0) FROM cells WHERE kind = 'as' AND {after}"), [through], |r| r.get(0)).unwrap();
+        let periods: i64 = db.query_row(&format!("SELECT COUNT(*) FROM totals WHERE {after}"), [through], |r| r.get(0)).unwrap();
+        db.execute("UPDATE daily SET bytes_in = bytes_in - ?1 WHERE day = (SELECT MAX(day) FROM daily)", [counted]).unwrap();
+        db.execute("UPDATE daily_days SET periods = periods - ?1 WHERE day = (SELECT MAX(day) FROM daily_days)", [periods]).unwrap();
+        db.execute("UPDATE meta SET value = ?1 WHERE key = 'daily_through'", [through.to_string()]).unwrap();
+        db.execute_batch("DROP TABLE daily_rolled; DELETE FROM meta WHERE key IN ('daily_rolled_v1', 'daily_rolled_through');").unwrap();
+        (t0 + 2 * 86_400 + 3600 + 6 * BUCKET_SECS, total)
+    }
+
+    #[cfg(feature = "ai")]
+    fn bytes_seen(h: &History) -> u64 {
+        let t0 = 1_800_000_000 - 1_800_000_000 % 86_400;
+        let bounds = [to_i64(t0) - 86_400, to_i64(t0) + 86_400 * 30];
+        h.usage(Pair::AppService, &bounds).cells.iter().map(|c| c.bytes_in).sum()
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn the_rc3_migration_keeps_every_stored_byte_and_counts_each_once() {
+        let path = tmp_db("rc3-migration");
+        let (closed, total) = rc3_database(&path);
+        let (daily_before, totals_before, _) = stored_rows(&path);
+        let h = History::open(&path, closed + 60).unwrap();
+        assert_eq!(bytes_seen(&h), total, "while some detail is kept");
+        drop(h);
+        let (daily_after, totals_after, _) = stored_rows(&path);
+        // no stored 5-minute row changed; the daily rows only gained what rc.3 had not counted yet
+        assert_eq!(totals_before, totals_after);
+        assert_eq!(daily_before.len(), daily_after.len());
+        for (b, a) in daily_before.iter().zip(&daily_after) {
+            assert_eq!((&b.0, &b.1, &b.2, &b.3), (&a.0, &a.1, &a.2, &a.3));
+            assert!(a.4 >= b.4, "a daily row lost bytes: {b:?} -> {a:?}");
+        }
+        // weeks later the detail is gone: the daily totals alone hold every byte, once
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), total, "from the daily totals alone");
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn an_interrupted_rc3_migration_is_simply_done_again() {
+        // cut short after the new table was created, before anything was committed
+        let path = tmp_db("rc3-interrupted");
+        let (closed, total) = rc3_database(&path);
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE daily_rolled (start INTEGER PRIMARY KEY) WITHOUT ROWID;").unwrap();
+        let h = History::open(&path, closed + 60).unwrap();
+        assert_eq!(bytes_seen(&h), total);
+        drop(h);
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), total);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+
+        // the migration can't run at start (another program holds the database's write lock):
+        // the history still opens, and the first save migrates, in the same transaction, instead
+        // of counting rc.3's buckets a second time
+        let path = tmp_db("rc3-busy-open");
+        let (closed, total) = rc3_database(&path);
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let mut h = History::open(&path, closed + 60).unwrap();
+        h.db.as_ref().unwrap().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+        assert!(daily::counted(h.db.as_ref().unwrap()).len() > 3, "rc.3's marker is honoured before the migration");
+        assert_eq!(bytes_seen(&h), total);
+        other.execute_batch("ROLLBACK;").unwrap();
+        drop(other);
+        h.record(closed + 2 * BUCKET_SECS, "a", None, net("1"), cell(7, 0, false));
+        h.flush(closed + 3 * BUCKET_SECS, true);
+        assert_eq!(h.error(), None);
+        assert_eq!(bytes_seen(&h), total + 7);
+        drop(h);
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), total + 7);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn repeating_the_migration_changes_nothing() {
+        let path = tmp_db("rc3-repeated");
+        let (closed, total) = rc3_database(&path);
+        let mut rows = None;
+        for k in 0..4 {
+            let h = History::open(&path, closed + 60 + k).unwrap();
+            assert_eq!(bytes_seen(&h), total, "open {k}");
+            drop(h);
+            let now = stored_rows(&path);
+            if let Some(before) = &rows {
+                assert_eq!(before, &now, "open {k} changed the stored rows");
+            }
+            rows = Some(now);
+            // and as if the migration's flag were lost: it runs again over counted buckets
+            Connection::open(&path).unwrap().execute("DELETE FROM meta WHERE key = 'daily_rolled_v1'", []).unwrap();
+        }
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), total);
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(feature = "ai")]
+    fn an_older_build_run_in_between_is_not_counted_twice() {
+        let path = tmp_db("downgrade");
+        let (closed, total) = rc3_database(&path);
+        drop(History::open(&path, closed + 60).unwrap());
+        // rc.3 opens it again, records a bucket and counts it by its marker alone: built here
+        // with this build, then the entries rc.3 doesn't write are taken back out
+        let later = closed + 2 * BUCKET_SECS;
+        let ours = {
+            let db = Connection::open(&path).unwrap();
+            db.query_row("SELECT value FROM meta WHERE key = 'daily_rolled_through'", [], |r| r.get::<_, String>(0)).unwrap()
+        };
+        let mut h = History::open(&path, later).unwrap();
+        h.record(later + 10, "a", None, net("1"), cell(9, 0, false));
+        h.record(later + BUCKET_SECS + 10, "a", None, net("1"), cell(1, 0, false));
+        h.flush(later + BUCKET_SECS + 20, true);
+        drop(h);
+        {
+            let db = Connection::open(&path).unwrap();
+            let gone = db.execute("DELETE FROM daily_rolled WHERE start = ?1", [to_i64(later)]).unwrap();
+            assert_eq!(gone, 1, "the bucket rc.3 counts was counted");
+            db.execute("UPDATE meta SET value = ?1 WHERE key = 'daily_rolled_through'", [ours]).unwrap();
+        }
+        let h = History::open(&path, later + 3 * BUCKET_SECS).unwrap();
+        assert!(daily::counted(h.db.as_ref().unwrap()).contains(&to_i64(later)));
+        assert_eq!(bytes_seen(&h), total + 10);
+        drop(h);
+        let h = History::open(&path, closed + 20 * 86_400).unwrap();
+        assert_eq!(bytes_seen(&h), total + 10);
         drop(h);
         let _ = std::fs::remove_file(&path);
     }
