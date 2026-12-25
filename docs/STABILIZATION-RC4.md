@@ -116,9 +116,20 @@ difference. A problem is logged and the run continues; the verdict comes at the 
 log. To build with less memory, set `CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` and
 use `-j 2`: the same code, without link-time optimisation.
 
-**8-hour run: started December 24, 2026**, at `1f02e66`, on this Windows machine, from an isolated worktree, build
-folder and temporary database. The 24 and 72-hour runs haven't been started. The machine's sleep settings were
-not changed: a sleep shows in the log as a gap and is reported as a problem.
+**First 8-hour run (December 24, 19:54, at `1f02e66`): stopped after 65 minutes.** It went through 10 minutes of
+Modern Standby. Every row was healthy: the worker was running with no errors, samples were at most 15 s old,
+nothing was rejected, CPU was 0.01 to 0.02 % of one core, memory was flat at 28.7 MB, and the database grew about
+82 KB per 5 minutes across 22 interfaces. After the standby, an adapter's counter had reset, and the harness (not
+the product) mis-counted it: it summed all adapters before taking differences, so it counted nothing after the reset
+while the worker counted correctly. The report looked 2.3 MB above the counters. Fixed in `c45b467`: deltas per
+adapter, as the worker counts them, with a unit test. A late sample right after a suspension is logged as such. The
+run's processes then ended about a minute after the machine woke, with no exit record. A process started through
+WMI didn't prove robust, and neither did `cargo` started from a scheduled task (ended at once with `0xC000013A`).
+The run's logs are kept.
+
+**Second 8-hour run: running since December 24, 21:21** (UTC−7), from the test binary built at `c45b467`, started
+by a one-time scheduled task on this Windows machine, with a temporary database. The 24 and 72-hour runs haven't
+been started. The machine's sleep settings were not changed: a suspension shows in the log and the summary.
 
 ## Remaining limitations
 
