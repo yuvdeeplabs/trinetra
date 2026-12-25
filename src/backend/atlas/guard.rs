@@ -66,9 +66,7 @@ impl Target {
     pub fn external_refusal(&self) -> Option<&'static str> {
         match self {
             Self::Ip(ip) => special_reason(*ip),
-            Self::Prefix(net) => special_reason(net.network())
-                .or_else(|| special_reason(net.broadcast()))
-                .map(|_| "This prefix covers private or special-purpose addresses"),
+            Self::Prefix(net) => covers_special(net).then_some("This prefix covers private or special-purpose addresses"),
             Self::Asn(n) => special_asn(*n),
             Self::Domain(d) => special_domain(d),
         }
@@ -156,6 +154,28 @@ fn special_v6(ip: Ipv6Addr) -> Option<&'static str> {
         0x0064 if s[1] == 0xff9b => "NAT64 address (carries an IPv4 address)",
         _ => "Reserved or special-purpose address",
     })
+}
+
+/// The special-purpose ranges of [`special_v4`] and [`special_v6`], as prefixes. For IPv6 only
+/// `2000::/3` is global unicast, so everything outside it is special too.
+const SPECIAL_V4: [&str; 14] = [
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+    "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+];
+const SPECIAL_V6_IN_GLOBAL: [&str; 4] = ["2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"];
+
+/// `true` when any address of `net` is private or special-purpose: a prefix that only
+/// overlaps a special range (8.0.0.0/4 holds 10.0.0.0/8) is refused like one inside it.
+fn covers_special(net: &IpNet) -> bool {
+    let overlaps = |s: &str| s.parse::<IpNet>().is_ok_and(|s| s.contains(&net.network()) || net.contains(&s.network()));
+    match net {
+        IpNet::V4(_) => SPECIAL_V4.iter().any(|s| overlaps(s)),
+        IpNet::V6(v6) => {
+            // inside 2000::/3: a prefix of 3 bits or more whose first 3 bits are 001
+            let global = v6.prefix_len() >= 3 && v6.network().segments()[0] & 0xe000 == 0x2000;
+            !global || SPECIAL_V6_IN_GLOBAL.iter().any(|s| overlaps(s))
+        }
+    }
 }
 
 fn special_asn(n: u32) -> Option<&'static str> {
@@ -256,6 +276,17 @@ mod tests {
         assert!(t("prefix", "10.0.0.0/8").unwrap().external_allowed().is_err());
         assert!(t("prefix", "0.0.0.0/0").unwrap().external_allowed().is_err());
         assert!(t("prefix", "8.0.0.0/7").unwrap().external_allowed().is_ok());
+        // a prefix is refused when it overlaps a special range anywhere, not only at its ends
+        for net in [
+            "8.0.0.0/4", "172.0.0.0/8", "192.0.0.0/8", "100.0.0.0/8", "198.0.0.0/8", "203.0.0.0/16", "128.0.0.0/1",
+            "10.20.0.0/16", "192.168.1.0/24", "2000::/3", "2000::/4", "2001::/16", "::/0", "::ffff:0:0/96", "64:ff9b::/96",
+            "fc00::/7", "3ffe::/15",
+        ] {
+            assert!(t("prefix", net).unwrap().external_allowed().is_err(), "{net} must be refused");
+        }
+        for net in ["1.0.0.0/8", "11.0.0.0/8", "172.32.0.0/11", "104.16.0.0/13", "2606:4700::/32", "2400::/6"] {
+            assert!(t("prefix", net).unwrap().external_allowed().is_ok(), "{net} is public");
+        }
         assert!(t("prefix", "1.2.3.4/33").is_err());
         assert_eq!(t("asn", "AS13335").unwrap(), Target::Asn(13335));
         assert!(t("asn", "0").is_err() && t("asn", "-5").is_err() && t("asn", "4294967296").is_err());
@@ -270,6 +301,18 @@ mod tests {
         }
         assert!(t("bogus", "1.1.1.1").is_err());
         assert!(t("ip", &"1".repeat(400)).is_err());
+    }
+
+    #[test]
+    fn the_special_prefixes_match_the_address_rules() {
+        // each listed range is special throughout, and its neighbours are not: the two tables can't drift apart
+        for s in SPECIAL_V4.iter().chain(&SPECIAL_V6_IN_GLOBAL) {
+            let net: IpNet = s.parse().unwrap();
+            assert!(special_reason(net.network()).is_some() && special_reason(net.broadcast()).is_some(), "{s}");
+        }
+        for ip in ["9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "100.63.255.255", "100.128.0.0", "198.17.255.255", "198.20.0.0"] {
+            assert!(special_reason(ip.parse().unwrap()).is_none(), "{ip}");
+        }
     }
 
     #[test]
