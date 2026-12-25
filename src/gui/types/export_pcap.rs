@@ -198,22 +198,19 @@ mod tests {
 
     #[test]
     fn test_full_path() {
-        let mut dir = std::env::var("HOME").unwrap_or_default();
-        if !dir.is_empty() {
-            dir.push('/');
-        }
+        // the expected path is joined with the platform's separator (`\` on Windows), as
+        // `full_path` does; a hard-coded `/` made this test fail on Windows whenever HOME is set
+        let home = std::env::var("HOME").unwrap_or_default();
+        let in_home = |file: &str| PathBuf::from(&home).join(file).to_string_lossy().to_string();
 
         let mut export_pcap = ExportPcap::default();
         assert_eq!(export_pcap.full_path(), None);
 
         export_pcap.toggle();
-        assert_eq!(
-            export_pcap.full_path(),
-            Some(format!("{dir}sniffnet.pcap",))
-        );
+        assert_eq!(export_pcap.full_path(), Some(in_home("sniffnet.pcap")));
 
         export_pcap.set_file_name("test.pcap".to_string());
-        assert_eq!(export_pcap.full_path(), Some(format!("{dir}test.pcap",)));
+        assert_eq!(export_pcap.full_path(), Some(in_home("test.pcap")));
 
         let mut full_path = PathBuf::from("/tmp");
         full_path.push("test.pcap");
