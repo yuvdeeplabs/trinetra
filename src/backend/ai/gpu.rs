@@ -258,7 +258,7 @@ impl Wddm {
         // An integrated GPU has at most a small reserved slice of system memory as "dedicated" (the
         // 780M: 0.4 GiB); it works from shared system memory. Its total stays unknown (None) and
         // its use is dedicated plus shared, as Task Manager shows it.
-        let totals = adapters.iter().map(|a| (a.dedicated_bytes >= INTEGRATED_BELOW).then(|| a.dedicated_bytes as f64 / 1_048_576.0)).collect();
+        let totals = adapters.iter().map(|a| (a.dedicated_bytes >= INTEGRATED_BELOW).then_some(a.dedicated_bytes as f64 / 1_048_576.0)).collect();
         Ok(Box::new(Self { counters, devices, luids: adapters.iter().map(|a| a.luid).collect(), totals }))
     }
 }
