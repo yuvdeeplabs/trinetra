@@ -557,7 +557,7 @@ fn collect(db: Option<PathBuf>) {
     // every how many ticks it is read, ticks since its last read
     let mut pace: Vec<(Option<f64>, u32, u32)> = vec![(None, 1, 0); sources.len()];
     let mut first_read = vec![true; sources.len()];
-    let mut last_prune = i64::MIN;
+    let mut last_prune = None;
     loop {
         let slept = std::time::Instant::now();
         // wake early when someone starts watching or AI starts, so the period adapts at once
@@ -786,12 +786,17 @@ fn collect(db: Option<PathBuf>) {
         }
         flush_minutes(store.as_ref(), &mut minute, &names, m);
         if let Some(c) = &store
-            && m - last_prune >= 60
+            && prune_due(last_prune, m)
         {
-            last_prune = m;
+            last_prune = Some(m);
             prune_minutes(c, m);
         }
     }
+}
+
+/// Old minutes are deleted at start and then hourly (`last` and `now` in minutes).
+fn prune_due(last: Option<i64>, now: i64) -> bool {
+    last.is_none_or(|l| now - l >= 60)
 }
 
 /// Writes the per-minute averages of minutes before `before`; unknown values stay NULL.
@@ -821,6 +826,14 @@ mod tests {
     fn at(t_s: f64, w: Option<f64>) -> GpuSample {
         #[allow(clippy::cast_possible_truncation)]
         GpuSample { ts_ns: (t_s * 1e9) as i64, power_w: w, ..GpuSample::default() }
+    }
+
+    #[test]
+    fn old_minutes_are_pruned_at_start_and_hourly() {
+        let now = 29_970_000; // minutes since 1970, December 2026
+        assert!(prune_due(None, now), "at start");
+        assert!(!prune_due(Some(now), now + 59));
+        assert!(prune_due(Some(now), now + 60));
     }
 
     #[test]
