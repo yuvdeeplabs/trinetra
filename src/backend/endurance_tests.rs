@@ -243,6 +243,7 @@ fn real_time_accounting_endurance() {
     let started = Instant::now();
     let (mut max_rss, mut first_rss, mut problems) = (0u64, None, Vec::<String>::new());
     let (mut last_elapsed, mut slept) = (0u64, 0u64);
+    let mut missing = std::collections::HashSet::<String>::new();
     while started.elapsed() < Duration::from_secs(minutes * 60) {
         // the counters are read as often as the worker reads them, so a reset (sleep, adapter
         // restart) loses as little here as there
@@ -256,7 +257,18 @@ fn real_time_accounting_endurance() {
                 }
             }
             outer += counter_delta(&base, &now_counters).0;
-            base = now_counters;
+            // an interface missing from one reading keeps its last value, as the worker keeps it
+            for id in base.keys().filter(|id| !now_counters.contains_key(*id)) {
+                if missing.insert(id.clone()) {
+                    println!("{} s: interface {id} not listed", started.elapsed().as_secs());
+                }
+            }
+            for (id, v) in now_counters {
+                if missing.remove(&id) {
+                    println!("{} s: interface {id} listed again", started.elapsed().as_secs());
+                }
+                base.insert(id, v);
+            }
         }
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
         let (cpu, rss) = sys.process(pid).map_or((0.0, 0), |p| (p.cpu_usage(), p.memory()));
