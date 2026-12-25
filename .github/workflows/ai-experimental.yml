@@ -1,11 +1,11 @@
 name: ai-experimental
 
 # Cross-platform validation of the experimental AI observability build (cargo feature `ai`).
-# Lives only on experimental/ai-observability; the beta's workflow (build.yml) stays isolated
+# Runs on experimental/ai-observability and stabilization/* branches; the beta's workflow (build.yml) stays isolated
 # from experiments. Builds and tests only: no packages, no artifacts, no release.
 on:
   push:
-    branches: [experimental/ai-observability]
+    branches: [experimental/ai-observability, "stabilization/**"]
   workflow_dispatch:
 
 permissions:
@@ -63,6 +63,9 @@ jobs:
       - name: Engine tests with AI
         if: runner.os != 'Windows'
         run: cargo test -p sniffnet --lib --features ai
+      - name: Engine tests without AI (the shipped build)
+        if: runner.os != 'Windows'
+        run: cargo test -p sniffnet --lib
       - name: Engine tests with AI (compile only)
         if: runner.os == 'Windows'
         run: cargo test -p sniffnet --lib --features ai --no-run
