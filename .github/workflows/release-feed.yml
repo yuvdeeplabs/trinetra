@@ -1,0 +1,63 @@
+name: release-feed
+
+# After the owner publishes a release made by release.yml: announces it to installed copies by
+# copying its latest.json to its channel's fixed address (releases updates-stable, updates-preview).
+# Releases without a latest.json (made by hand, or older) are not announced.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to announce (after a failed run)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-feed
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Announce
+        run: |
+          case "$TAG" in v*) ;; *) echo "not a version, nothing to announce"; exit 0 ;; esac
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ]
+          gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt
+          grep -qx latest.json assets.txt || { echo "no latest.json, nothing to announce"; exit 0; }
+          mkdir new current
+          gh release download "$TAG" -p latest.json -D new
+          channel=$(jq -r .channel new/latest.json)
+          case "$channel" in stable|preview) ;; *) echo "::error::unknown channel"; exit 1 ;; esac
+          [ "v$(jq -r .version new/latest.json)" = "$TAG" ]
+          # every announced package can be downloaded
+          jq -r '.platforms[].url' new/latest.json | while read -r url; do
+            curl -fsSIL --retry 3 -m 60 -o /dev/null "$url" || { echo "::error::$url is not there"; exit 1; }
+          done
+          feed=updates-$channel
+          if gh release view "$feed" >/dev/null 2>&1; then
+            if gh release view "$feed" --json assets --jq '.assets[].name' | grep -qx latest.json; then
+              gh release download "$feed" -p latest.json -D current
+              node packaging/release.mjs newer new/latest.json current/latest.json
+            fi
+          else
+            # a pre-release, so it never becomes the repository's "Latest"
+            gh release create "$feed" --prerelease --title "Update feed: $channel" \
+              --notes "Read by installed copies of Trinetra ($channel channel). Not a version to download; don't delete."
+          fi
+          gh release upload "$feed" new/latest.json --clobber

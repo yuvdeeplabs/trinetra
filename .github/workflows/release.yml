@@ -1,0 +1,166 @@
+name: release
+
+# Official desktop packages with signed in-app updates. Started by hand, on a tag; ends with a DRAFT
+# release. Publishing the draft is the owner's decision, and starts release-feed.yml, which
+# announces the version to installed copies. See docs/AUTO-UPDATE.md.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [preview, stable]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ inputs.channel }}
+
+jobs:
+  # Nothing is built unless the key, its password, the configuration and the versions fit together
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Started on a tag
+        if: github.ref_type != 'tag'
+        run: echo "::error::choose the version's tag under 'Use workflow from'"; exit 1
+      - run: npm ci
+        working-directory: desktop
+      - name: Signing and configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node packaging/release.mjs check "$CHANNEL" "$GITHUB_REF_NAME"
+
+  build:
+    needs: check
+    environment: release
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: ubuntu-24.04
+            name: Linux
+          - os: macos-latest
+            name: macOS-arm64
+            arch: aarch64
+          - os: macos-latest
+            name: macOS-x64
+            arch: x64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      OUT: target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libelf-dev zlib1g-dev pkg-config libpcap-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libfontconfig1-dev libasound2-dev libx11-dev
+          cargo build --release -p trinetra-capture -p trinetra-ebpf
+      - name: Npcap SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://npcap.com/dist/npcap-sdk-1.15.zip -OutFile npcap-sdk.zip
+          Expand-Archive npcap-sdk.zip -DestinationPath npcap-sdk
+          "LIB=$env:LIB;$pwd\npcap-sdk\Lib\x64" | Out-File -Append $env:GITHUB_ENV
+      # the channel's configuration turns the updater on; build.rs refuses to build without the key
+      - name: Packages
+        working-directory: desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} \
+            --config src-tauri/tauri.release.conf.json --config "src-tauri/tauri.release.$CHANNEL.conf.json"
+      - name: The updater is in the program
+        shell: bash
+        run: |
+          app=$OUT/trinetra; [ "$RUNNER_OS" = Windows ] && app=$app.exe
+          grep -aq "This build has no update key" "$app"
+          grep -aq "/updates-$CHANNEL/latest.json" "$app"
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir release
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          case "$RUNNER_OS" in
+            Windows)
+              cp $OUT/bundle/nsis/*-setup.exe $OUT/bundle/nsis/*-setup.exe.sig release/
+              dir="Trinetra-$version-portable"; mkdir "$dir"
+              cp $OUT/trinetra.exe "$dir/"; cp packaging/windows/README-portable.txt "$dir/README.txt"
+              7z a "release/Trinetra_${version}_x64-portable.zip" "$dir" ;;
+            Linux)
+              cp $OUT/bundle/deb/*.deb $OUT/bundle/appimage/*.AppImage $OUT/bundle/appimage/*.AppImage.sig release/ ;;
+            macOS)
+              cp $OUT/bundle/dmg/*.dmg release/
+              # both architectures' archives have the same name
+              cp $OUT/bundle/macos/Trinetra.app.tar.gz "release/Trinetra_${version}_${{ matrix.arch }}.app.tar.gz"
+              cp $OUT/bundle/macos/Trinetra.app.tar.gz.sig "release/Trinetra_${version}_${{ matrix.arch }}.app.tar.gz.sig" ;;
+          esac
+          ls -l release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Verify the signatures, write the feed and the checksums
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          notes=docs/RELEASE-NOTES-$GITHUB_REF_NAME.md; [ -f "$notes" ] || { echo "::error::$notes is missing"; exit 1; }
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" > feed-notes.txt
+          node packaging/release.mjs feed "$CHANNEL" "$GITHUB_REF_NAME" feed-notes.txt release/latest.json \
+            "windows-x86_64=release/Trinetra_${v}_x64-setup.exe" \
+            "linux-x86_64=release/Trinetra_${v}_amd64.AppImage" \
+            "darwin-aarch64=release/Trinetra_${v}_aarch64.app.tar.gz" \
+            "darwin-x86_64=release/Trinetra_${v}_x64.app.tar.gz"
+          rm release/*.sig   # the signatures are in the feed
+          cd release && sha256sum * | tee SHA256SUMS.txt
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
+            ${{ inputs.channel == 'preview' && '--prerelease' || '' }} \
+            --title "Trinetra $GITHUB_REF_NAME" --notes-file "docs/RELEASE-NOTES-$GITHUB_REF_NAME.md"
