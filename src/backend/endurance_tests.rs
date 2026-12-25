@@ -206,12 +206,14 @@ fn real_time_accounting_endurance() {
     let every = env_u64("TRINETRA_ENDURANCE_EVERY_S", 300).max(30);
     let dir = std::env::temp_dir().join(format!("trinetra-endurance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let physical = || {
+    // per physical interface (the report's internet estimate counts the same set)
+    let physical = || -> Counters {
         trinetra_ifstats::sample()
             .unwrap_or_default()
             .iter()
             .filter(|i| i.kind == trinetra_ifstats::Kind::Physical)
-            .fold(0u64, |a, i| a + i.rx_bytes + i.tx_bytes)
+            .map(|i| (i.id.clone(), i.rx_bytes + i.tx_bytes))
+            .collect()
     };
     let unix = || i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).unwrap();
     let reported = |t0: i64| {
@@ -238,6 +240,7 @@ fn real_time_accounting_endurance() {
     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     let started = Instant::now();
     let (mut max_rss, mut first_rss, mut problems) = (0u64, None, Vec::<String>::new());
+    let (mut last_elapsed, mut slept) = (0u64, 0u64);
     while started.elapsed() < Duration::from_secs(hours * 3_600) {
         std::thread::sleep(Duration::from_secs(every));
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
@@ -245,11 +248,11 @@ fn real_time_accounting_endurance() {
         first_rss.get_or_insert(rss);
         max_rss = max_rss.max(rss);
         let now_counters = physical();
-        // a counter that went down was reset (adapter restarted): count from its new value
-        if now_counters < base {
-            problems.push(format!("{} s: interface counters reset", started.elapsed().as_secs()));
+        let (moved, resets) = counter_delta(&base, &now_counters);
+        if resets > 0 {
+            println!("{} s: {resets} interface counter(s) reset (sleep or adapter restart)", started.elapsed().as_secs());
         }
-        outer += now_counters.saturating_sub(base);
+        outer += moved;
         base = now_counters;
         let st = accounting::status();
         let age = |t: Option<u64>| t.map_or(-1, |t| unix() - i64::try_from(t).unwrap_or(0));
@@ -269,12 +272,19 @@ fn real_time_accounting_endurance() {
         if !st.running {
             problems.push(format!("{elapsed} s: worker not running ({error})"));
         }
-        if !(0..=120).contains(&sample_age) {
-            problems.push(format!("{elapsed} s: last sample {sample_age} s ago (sleep, or a stalled worker)"));
+        // the process was suspended (sleep, Modern Standby): the worker may not have sampled yet
+        let suspended = elapsed.saturating_sub(last_elapsed) > every + 60;
+        if suspended {
+            slept += elapsed - last_elapsed - every;
+            println!("{elapsed} s: suspended for about {} s", elapsed - last_elapsed - every);
+        }
+        last_elapsed = elapsed;
+        if !(0..=120).contains(&sample_age) && !suspended {
+            problems.push(format!("{elapsed} s: last sample {sample_age} s ago: a stalled worker"));
         }
     }
     accounting::shutdown();
-    outer += physical().saturating_sub(base);
+    outer += counter_delta(&base, &physical()).0;
     let got = reported(t0);
     let db = accounting::status().database_bytes;
     let mut verdict = |ok: bool, what: String| {
@@ -288,7 +298,7 @@ fn real_time_accounting_endurance() {
     // bounded memory: no growth beyond 64 MiB over the run
     verdict(max_rss <= first_rss.unwrap_or(0) + 64 * 1024 * 1024, format!("memory grew: first {first_rss:?} max {max_rss}"));
     let summary = format!(
-        "hours {hours}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B\nproblems: {}\n{}",
+        "hours {hours}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B, suspended about {slept} s\nproblems: {}\n{}",
         problems.len(),
         problems.join("\n")
     );
@@ -298,4 +308,34 @@ fn real_time_accounting_endurance() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(problems.is_empty(), "{summary}");
+}
+
+type Counters = std::collections::HashMap<String, u64>;
+
+/// Bytes the interfaces moved between two readings, and how many counters were reset. A counter
+/// that went down was reset (sleep, adapter restart): it moved its new value since. An interface
+/// seen for the first time starts from its value, like the accounting worker's first sample.
+fn counter_delta(before: &Counters, now: &Counters) -> (u64, usize) {
+    let mut resets = 0;
+    let moved = now
+        .iter()
+        .filter_map(|(id, &v)| before.get(id).map(|&b| (b, v)))
+        .map(|(b, v)| {
+            if v < b {
+                resets += 1;
+                v
+            } else {
+                v - b
+            }
+        })
+        .sum();
+    (moved, resets)
+}
+
+#[test]
+fn interface_counter_deltas_survive_resets_and_new_adapters() {
+    let c = |v: &[(&str, u64)]| v.iter().map(|(k, n)| ((*k).to_string(), *n)).collect::<Counters>();
+    // wifi moved 50; ethernet was reset and moved 7 since; usb is new: counted from its next reading
+    let (moved, resets) = counter_delta(&c(&[("wifi", 100), ("eth", 1_000)]), &c(&[("wifi", 150), ("eth", 7), ("usb", 900)]));
+    assert_eq!((moved, resets), (57, 1));
 }
