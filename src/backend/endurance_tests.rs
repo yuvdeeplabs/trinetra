@@ -189,15 +189,21 @@ fn simulated_86_days_of_history_keep_every_byte_once() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// Real time, this machine. `TRINETRA_ENDURANCE_HOURS=8|24|72`; optional
-/// `TRINETRA_ENDURANCE_LOG=<file.csv>` for the 5-minute health log.
+/// Real time, this machine, with an isolated database in a temporary folder (never the app's).
+/// `TRINETRA_ENDURANCE_HOURS=8|24|72`; optional `TRINETRA_ENDURANCE_LOG=<file.csv>` for the
+/// health log (a `.summary.txt` is written beside it) and `TRINETRA_ENDURANCE_EVERY_S` (default
+/// 300) for its period. Each row: worker health and errors, sample and flush age, rejected
+/// samples, this process's CPU and memory, database size, and the report against the interface
+/// counters so far. A problem is logged and the run goes on; the test fails at the end.
 #[test]
 #[ignore = "real elapsed time: hours; run by hand (see docs/STABILIZATION-RC4.md)"]
 fn real_time_accounting_endurance() {
     use super::accounting;
     use std::io::Write as _;
     use std::time::{Duration, Instant};
-    let hours: u64 = std::env::var("TRINETRA_ENDURANCE_HOURS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let env_u64 = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let hours = env_u64("TRINETRA_ENDURANCE_HOURS", 8);
+    let every = env_u64("TRINETRA_ENDURANCE_EVERY_S", 300).max(30);
     let dir = std::env::temp_dir().join(format!("trinetra-endurance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let physical = || {
@@ -205,46 +211,91 @@ fn real_time_accounting_endurance() {
             .unwrap_or_default()
             .iter()
             .filter(|i| i.kind == trinetra_ifstats::Kind::Physical)
-            .fold((0u64, 0u64), |(a, b), i| (a + i.rx_bytes, b + i.tx_bytes))
+            .fold(0u64, |a, i| a + i.rx_bytes + i.tx_bytes)
     };
-    let unix = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let unix = || i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).unwrap();
+    let reported = |t0: i64| {
+        accounting::with_store(|s| report::build(s, &Request { from: t0 - 600, to: unix() + 600, granularity: Granularity::Hour, interface: None }, unix() + 600))
+            .and_then(Result::ok)
+            .map_or(0, |r| r.total.rx + r.total.rec_rx + r.total.tx + r.total.rec_tx)
+    };
+    let log_path = std::env::var_os("TRINETRA_ENDURANCE_LOG").map(std::path::PathBuf::from);
+    let mut log = log_path.as_ref().map(|p| std::fs::File::create(p).unwrap());
+    let mut line = |text: &str| {
+        println!("{text}");
+        if let Some(f) = log.as_mut() {
+            let _ = writeln!(f, "{text}");
+            let _ = f.flush();
+        }
+    };
+    line("utc,elapsed_s,running,error,last_sample_age_s,last_flush_age_s,rejected,interfaces,cpu_pct,rss_bytes,db_bytes,report_bytes,counter_bytes,unreported_bytes");
     let t0 = unix();
-    let (rx0, tx0) = physical();
+    let mut base = physical();
+    let mut outer = 0u64;
     accounting::start(Some(dir.clone()));
-    let mut log = std::env::var_os("TRINETRA_ENDURANCE_LOG").map(|p| std::fs::File::create(p).unwrap());
-    if let Some(f) = log.as_mut() {
-        writeln!(f, "elapsed_s,running,error,rss_bytes,db_bytes,last_sample_age_s").unwrap();
-    }
     let mut sys = sysinfo::System::new().expect("process table");
     let pid = sysinfo::get_current_pid().unwrap();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     let started = Instant::now();
-    let (mut max_rss, mut first_rss) = (0u64, None);
+    let (mut max_rss, mut first_rss, mut problems) = (0u64, None, Vec::<String>::new());
     while started.elapsed() < Duration::from_secs(hours * 3_600) {
-        std::thread::sleep(Duration::from_secs(300));
+        std::thread::sleep(Duration::from_secs(every));
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-        let rss = sys.process(pid).map_or(0, sysinfo::Process::memory);
+        let (cpu, rss) = sys.process(pid).map_or((0.0, 0), |p| (p.cpu_usage(), p.memory()));
         first_rss.get_or_insert(rss);
         max_rss = max_rss.max(rss);
-        let st = accounting::status();
-        let age = st.last_sample.map_or(-1, |t| unix() - t as i64);
-        if let Some(f) = log.as_mut() {
-            writeln!(f, "{},{},{:?},{rss},{},{age}", started.elapsed().as_secs(), st.running, st.error.unwrap_or_default(), st.database_bytes).unwrap();
+        let now_counters = physical();
+        // a counter that went down was reset (adapter restarted): count from its new value
+        if now_counters < base {
+            problems.push(format!("{} s: interface counters reset", started.elapsed().as_secs()));
         }
-        assert!(st.running, "the worker kept running");
-        assert!((0..=120).contains(&age), "samples keep coming: last {age} s ago");
+        outer += now_counters.saturating_sub(base);
+        base = now_counters;
+        let st = accounting::status();
+        let age = |t: Option<u64>| t.map_or(-1, |t| unix() - i64::try_from(t).unwrap_or(0));
+        let (sample_age, flush_age) = (age(st.last_sample), age(st.last_flush));
+        let got = reported(t0);
+        let elapsed = started.elapsed().as_secs();
+        let error = st.error.clone().unwrap_or_default().replace([',', '\n'], ";");
+        line(&format!(
+            "{},{elapsed},{},{error},{sample_age},{flush_age},{},{},{cpu:.2},{rss},{},{got},{outer},{}",
+            unix(),
+            st.running,
+            st.rejected,
+            st.interfaces_seen,
+            st.database_bytes,
+            i128::from(outer) - i128::from(got)
+        ));
+        if !st.running {
+            problems.push(format!("{elapsed} s: worker not running ({error})"));
+        }
+        if !(0..=120).contains(&sample_age) {
+            problems.push(format!("{elapsed} s: last sample {sample_age} s ago (sleep, or a stalled worker)"));
+        }
     }
     accounting::shutdown();
-    let (rx1, tx1) = physical();
-    let r = accounting::with_store(|s| report::build(s, &Request { from: t0 - 600, to: unix() + 600, granularity: Granularity::Hour, interface: None }, unix() + 600))
-        .unwrap()
-        .unwrap();
-    let got = r.total.rx + r.total.rec_rx + r.total.tx + r.total.rec_tx;
-    let outer = (rx1 - rx0) + (tx1 - tx0);
-    println!("hours {hours}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {} B", accounting::status().database_bytes);
-    assert!(got <= outer, "never more than the counters moved");
+    outer += physical().saturating_sub(base);
+    let got = reported(t0);
+    let db = accounting::status().database_bytes;
+    let mut verdict = |ok: bool, what: String| {
+        if !ok {
+            problems.push(what);
+        }
+    };
+    verdict(got <= outer, format!("report {got} B above the counters {outer} B"));
     // what the report can't hold: before the first sample and after the last (15 s each side)
-    assert!(outer - got <= outer / 100 + 50_000_000, "within the sampling boundary: missed {} B", outer - got);
+    verdict(outer - got.min(outer) <= outer / 100 + 50_000_000, format!("missed {} B, beyond the sampling boundary", outer - got.min(outer)));
     // bounded memory: no growth beyond 64 MiB over the run
-    assert!(max_rss <= first_rss.unwrap_or(0) + 64 * 1024 * 1024, "memory bounded");
+    verdict(max_rss <= first_rss.unwrap_or(0) + 64 * 1024 * 1024, format!("memory grew: first {first_rss:?} max {max_rss}"));
+    let summary = format!(
+        "hours {hours}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B\nproblems: {}\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+    println!("{summary}");
+    if let Some(p) = &log_path {
+        let _ = std::fs::write(p.with_extension("summary.txt"), &summary);
+    }
     let _ = std::fs::remove_dir_all(&dir);
+    assert!(problems.is_empty(), "{summary}");
 }
