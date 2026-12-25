@@ -1,8 +1,8 @@
 # Stabilization for v0.5.0-rc.4
 
 Branch `stabilization/v0.5.0-rc.4`, created from `ddcab08`. That commit is two documentation commits after tag
-`v0.5.0-rc.3` (`9ab994c`), so the starting point has exactly rc.3's code. Local only: not pushed, not merged, not
-tagged, not released. `experimental/ai-observability` is unchanged.
+`v0.5.0-rc.3` (`9ab994c`), so the starting point has exactly rc.3's code. Pushed to GitHub on December 24 with the
+owner's approval, for CI. Not merged, not tagged, not released. `experimental/ai-observability` is unchanged.
 
 The independent review was run against `main` at `84edf20`. Main and this branch share the code up to `d7e76e8`, and
 main's two extra commits only rename GitHub references. Each finding below was checked against this branch's own
@@ -16,13 +16,13 @@ Bindu changes and Phase 0 are suspended.
 | # | Finding | Applies here? | Root cause on this branch | Correction | Regression tests | Commit |
 |---|---|---|---|---|---|---|
 | 1 | Accounting worker resilience | Yes: `engine.rs` is the same file as at `d7e76e8` | `cur.boot.clamp(p.at, cur.at)` **panics** after a reboot when the stored sample is dated in the future, and the panic ended the worker thread. There was no panic boundary or heartbeat, and `running` stayed true. A successful sample cleared a save error. A restart after the clock was set back placed bytes in the future. Suspend (wall clock ahead of the monotonic clock) was counted as "measured" | Bounds that can't panic. Rollback across a restart lands at the present. Wall clock running ahead is recorded as recovered. Spans are capped at 31 days and the arithmetic saturates. Each worker iteration is wrapped in `catch_unwind`, with backoff. Opening the store is retried. Errors are kept per stage. Health comes from a heartbeat, so a stall shows as stopped | `engine::tests` +4 (all 4 failed before; one panicked), `worker_tests` +3 | `4663d06` |
-| 2 | Historical bandwidth integrity | Yes | When the clock was set back, a new in-memory bucket replaced the stored row with the same start (`DELETE` + `INSERT OR REPLACE`), and that bucket's bytes were lost. The daily totals used a single "counted up to" marker, which skips buckets created out of order. Save errors were ignored | Buckets stay in time order. Sealed periods are never rewritten: late bytes go to the open bucket. Every changed bucket is saved in one transaction, which is idempotent because a bucket in memory holds all of its stored rows. A failed save stays dirty, is retried and is shown. A set of counted buckets replaces the marker. rc.3 databases are migrated in place | `history::tests` +6. Before the fix the rollback test lost 100 of 340 bytes and the daily test lost 3 of 116. Repeated saves and restarts are idempotent. The rc.3 database migration counts nothing twice | `8cf0527` |
+| 2 | Historical bandwidth integrity | Yes | When the clock was set back, a new in-memory bucket replaced the stored row with the same start (`DELETE` + `INSERT OR REPLACE`), and that bucket's bytes were lost. The daily totals used a single "counted up to" marker, which skips buckets created out of order. Save errors were ignored | Buckets stay in time order. Sealed periods are never rewritten: late bytes go to the open bucket. Every changed bucket is saved in one transaction, which is idempotent because a bucket in memory holds all of its stored rows. A failed save stays dirty, is retried and is shown. A set of counted buckets replaces the marker. rc.3 databases are migrated in place | `history::tests` +6. Before the fix the rollback test lost 100 of 340 bytes and the daily test lost 3 of 116. Repeated saves and restarts are idempotent. The rc.3 database migration counts nothing twice. Migration hardening, see below: +4 | `8cf0527`, `39da219` |
 | 3 | Capture privacy | Yes | `Bpf::compile(..).ok()` turned "can't compile for this link type" into "no filter", so frames went **unfiltered** into the ring and into full-packet recordings | Admission fails closed: such frames are discarded and counted, a running recording is stopped, and the Lab shows an actionable error. The compile result is cached per link type. Filter and mode are not kept across a restart, and the Lab starts in Everyday mode, so a restart can't resume an unfiltered capture | `packets::tests::a_filter_that_cannot_be_applied…` | `ed67313` |
-| 4 | Reliable history deletion | Yes | `delete_all` ignored errors and cleared memory first. `VACUUM` was in the same batch as the deletes | The deletion runs on disk in one transaction (5-minute detail, apps, daily totals, counted set) before memory is cleared. The error reaches the UI, and Settings now shows it. A failed `VACUUM` doesn't count as a failed deletion. A save after deletion can't bring rows back | `deleting_history_reports_a_database_failure…` (with an exclusive lock held), `a_failed_save_is_reported_and_retried` | `8cf0527` |
+| 4 | Reliable history deletion | Yes | `delete_all` ignored errors and cleared memory first. `VACUUM` was in the same batch as the deletes | The deletion runs on disk in one transaction (5-minute detail, apps, daily totals, counted set) before memory is cleared. The error reaches the UI, and Settings now shows it. A failed `VACUUM` doesn't count as a failed deletion. A save after deletion can't bring rows back | `deleting_history_reports_a_database_failure…` (with an exclusive lock held), `a_failed_save_is_reported_and_retried`, `deleted_daily_totals_do_not_come_back` | `8cf0527`, `bfd4358` |
 | 5 | Linux attribution of long-lived connections | Yes | eBPF reports connects only, so the table's 30-second window dropped a connection's owner 30 seconds after it connected | A table fed only by connect events keeps an open TCP flow until it closes or another process connects on the same tuple (PID reuse or a missed close), from that connect on | `a_long_lived_connection…`, `a_reused_tuple…` | `5c0505a` |
 | 6 | Connection lifecycle vs accumulated usage | Yes | `ProgramLookup::reconcile` and `update` recomputed an owner's totals from the **live** connections, so expiring connections erased app and unattributed session totals | Only the moved connection's data is transferred (`DataInfo::subtract`, `move_data`) | `moving_a_connection_keeps_what_expired_connections_carried` | `1c98395` |
 | 7 | Coverage with inactive adapters | Yes | Measured seconds were divided by the number of physical interfaces ever seen, so an unplugged Ethernet port halved Wi-Fi's coverage | Coverage is that of the best-covered interface, as the code's own comment intended | `an_idle_adapter_used_before_does_not_lower_coverage` | `28f199d` |
-| 8 | Address privacy in measurements | Yes | The `measure` command called `intel::measure` without the guard that `atlas_trace` applies | `intel::measure` refuses private and special-purpose addresses itself, including IPv4-mapped IPv6, so no caller can skip the check | `measurements_refuse_private_and_special_addresses` | `053ffb9` |
+| 8 | Address privacy in measurements | Yes | The `measure` command called `intel::measure` without the guard that `atlas_trace` applies | `intel::measure` refuses private and special-purpose addresses itself, including IPv4-mapped IPv6, so no caller can skip the check. Prefixes are refused when they overlap a special range anywhere: before, only their first and last address were checked, so `8.0.0.0/4` and `172.0.0.0/8` were allowed | `measurements_refuse_private_and_special_addresses`, `prefixes_asns_and_domains` (+17 prefixes), `the_special_prefixes_match_the_address_rules` | `053ffb9`, `a52b706` |
 | 9 | Flow-table memory | Yes | The table was purged only once it held more than 50,000 entries, and live entries could take it past that | A purge every 60 seconds, a hard cap of 50,000 entries (the least recently seen go first), and 24-hour retention for connect-only open flows | `the_table_stays_bounded_under_sustained_activity` (70,000 flows) | `5c0505a` |
 | 10 | Malformed packet decoding | Partly: no panic was found | Debug builds check for overflow and release builds don't, and the decoder thread had no panic boundary | A per-frame panic boundary: a frame the decoder can't handle is dropped and counted as malformed, in both builds | `malformed_frames_never_panic_the_decoder` (60,000 deterministic truncated, mutated and random frames, 9 link types, with debug overflow checks on) | `38cee91` |
 
@@ -34,7 +34,23 @@ Bindu changes and Phase 0 are suspended.
 | Traceroute had no time limit | Runs through `tools::run_bounded`: no shell, no console window, a 100-second deadline, 64 KiB of output | `053ffb9` |
 | Measurement commands and the privacy policy | Policy enforced in the core for both entry points (finding 8) | `053ffb9` |
 | Minimum supported Rust version | `rust-version = "1.98"` in the workspace and desktop crate, with a CI check on Linux and the build docs updated. The lower bound comes from `Option::map_or_default`, which became stable in 1.98.0; 1.95.0 fails with 7 errors. The workspace compiles with `cargo +1.98.0 check` | `918f453` |
-| Endurance tests | Simulated 90-day accounting and 86-day history runs, plus an ignored real-time run | `5ee076e` |
+| Endurance tests | Simulated 90-day accounting and 86-day history runs, plus an ignored real-time run that logs CPU, memory, worker health, errors, database size and reconciliation | `5ee076e`, `1f02e66` |
+| PCAP export test failed on Windows | The test expected `HOME + "/" + name`; the code joins with the platform separator (`\` on Windows), which is correct. The expected value is now built the same way; every assertion is unchanged | `d5ddd00` |
+| CI didn't run for this branch | `ai-experimental.yml` also runs on `stabilization/**`, and runs the shipped build's tests on Linux and macOS | `113b3f5` |
+| Two lints new in Rust 1.101 (CI's stable) | Equivalent rewrites in `report/get_report_entries.rs` and `ai/gpu.rs` | `475a1a4` |
+
+## rc.3 database migration
+
+The daily totals' single "counted up to" marker (rc.3) becomes a set of counted buckets. Verified with an rc.3
+database (same schema as `9ab994c`) of three days, the older days' detail expired and the last buckets not yet counted:
+
+| Check | Result | Test |
+|---|---|---|
+| Historical data preserved | No 5-minute row changes; no daily row loses bytes; every byte is shown once while the detail is kept and once from the daily totals alone after it expired | `the_rc3_migration_keeps_every_stored_byte_and_counts_each_once` |
+| Interrupted migration | The migration commits in one transaction with the first roll, so a crash leaves the rc.3 state; a half-created table is harmless | `an_interrupted_rc3_migration_is_simply_done_again` |
+| Migration that can't run at start | **Was a defect, fixed in `39da219`:** with the database busy at start, the first save counted rc.3's buckets again. Every roll now migrates first, and rc.3's marker is honoured until then | same test, busy part (fails without the fix) |
+| Repeated migration | Four opens, and the migration run again with its flag removed: stored rows identical, totals unchanged | `repeating_the_migration_changes_nothing` |
+| An older build run in between | **Also fixed in `39da219`:** rc.3 reopened on a migrated database counts new buckets by its marker only; they are adopted, not counted twice | `an_older_build_run_in_between_is_not_counted_twice` (fails without the fix) |
 
 ## Accounting reconciliation
 
@@ -63,16 +79,21 @@ These are different counters with different boundaries. They are reconciled, not
 
 ## Tests
 
-`cargo test -p sniffnet --lib` on Windows 11, Rust 1.100.1:
+`cargo test -p sniffnet --lib` on Windows 11 (Rust 1.100.1, this machine) and in CI (Rust 1.101, December 24):
 
-| Build | Before (`ddcab08`) | After |
-|---|---|---|
-| `--features ai` | 415 passed, 1 failed, 25 ignored | 438 passed, 1 failed, 26 ignored |
-| default | 367 passed, 1 failed, 14 ignored | 387 passed, 1 failed, 15 ignored |
+| Build | Before (`ddcab08`) | After, Windows | After, Linux (CI) | After, macOS arm64 (CI) |
+|---|---|---|---|---|
+| `--features ai` | 415 passed, 1 failed, 25 ignored | 445 passed, 0 failed, 26 ignored | 443 passed, 0 failed | 442 passed, 0 failed |
+| default | 367 passed, 1 failed, 14 ignored | 389 passed, 0 failed, 15 ignored | 388 passed, 0 failed | 387 passed, 0 failed |
 
-The one failure is the known upstream test `gui::types::export_pcap::tests::test_full_path`, unrelated to this work.
-Clippy with `-D warnings` is clean for `sniffnet --lib` with and without `ai` and for `trinetra --features ai`.
-`tsc --noEmit` is clean. The frontend production build (`npm run build`) and `cargo build --release -p trinetra --features ai` succeed.
+Counts differ by platform because some tests exist only on one platform. The Linux and macOS counts are from CI run
+`51710060456` at `1f02e66`, without the later deletion test. The Windows CI runner can't install Npcap, so it compiles
+the tests and this machine runs them.
+
+**CI** (`ai-experimental.yml`): the first run at `113b3f5` failed its lint step on Windows and Linux, from two lints
+new in Rust 1.101. After `475a1a4`, run `51710060456` passed on Windows, Linux and macOS: Clippy `-D warnings` with
+and without `ai`, engine tests, the GPU counter crate, the MSRV 1.98 check, the Intel Mac check, the desktop shell
+with and without `ai`, and `tsc`. Locally, Clippy is clean with Rust 1.100 and 1.101 for all three targets.
 
 `cargo fmt --check` already reported differences in most files before this work. Formatting isn't enforced in CI
 and wasn't changed.
@@ -89,7 +110,15 @@ TRINETRA_ENDURANCE_HOURS=24 TRINETRA_ENDURANCE_LOG=endurance-24h.csv cargo test 
 TRINETRA_ENDURANCE_HOURS=72 TRINETRA_ENDURANCE_LOG=endurance-72h.csv cargo test --release -p sniffnet --lib --features ai endurance_tests::real_time_accounting_endurance -- --ignored --nocapture
 ```
 
-None of the real-time runs has been executed yet.
+Columns of the CSV: UTC time, elapsed seconds, worker running, error, last sample age, last flush age, rejected
+samples, interfaces, process CPU %, resident memory, database size, report bytes, interface counter bytes, and the
+difference. A problem is logged and the run continues; the verdict comes at the end, with a `.summary.txt` beside the
+log. To build with less memory, set `CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` and
+use `-j 2`: the same code, without link-time optimisation.
+
+**8-hour run: started December 24, 2026**, at `1f02e66`, on this Windows machine, from an isolated worktree, build
+folder and temporary database. The 24 and 72-hour runs haven't been started. The machine's sleep settings were
+not changed: a sleep shows in the log as a gap and is reported as a problem.
 
 ## Remaining limitations
 
@@ -103,5 +132,7 @@ None of the real-time runs has been executed yet.
 - An entry for a Linux flow whose close is never reported stays for up to 24 hours, unless another process
   connects on the same tuple.
 - **Platforms:** everything above was run on Windows only. The Linux eBPF path (findings 5 and 9) and macOS are
-  supported (implemented and unit-tested) but not run there. CI (`ai-experimental.yml`) builds Linux and macOS
-  only after a push, and nothing has been pushed.
+  supported (implemented and unit-tested) but not run there. Their unit tests now pass in CI on Linux and macOS
+  arm64; that is a CI machine, not a desktop with real traffic.
+- An rc.3 build run on this database after rc.4 cannot see the new counted set: a bucket it counts after the clock
+  was set back may be counted twice by rc.3 itself. rc.4 adopts what rc.3 counted, but can't undo that.
