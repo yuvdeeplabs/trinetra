@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": { "features": ["ai", "updater"] },
+  "plugins": {
+    "updater": {
+      "channel": "preview",
+      "endpoints": ["https://github.com/yuvdeeplabs/trinetra/releases/download/updates-preview/latest.json"]
+    }
+  }
+}

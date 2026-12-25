@@ -3,12 +3,14 @@ import type { NowSnapshot } from "./api";
 import photo from "./assets/kulshan.jpg";
 import { usePoll } from "./Sections";
 import { text } from "./platform";
+import { saveUpdateConsent, UpdateConsent } from "./update/Updates";
 
 const STEPS = ["Welcome", "Seeing network activity", "Ready"];
 
 /** First-run guide: what the app sees, what it needs, and what stays private. */
 export default function Welcome({ snapshot, onDone, simple = false }: { snapshot: NowSnapshot | null; onDone: () => void; simple?: boolean }) {
   const [step, setStep] = useState(0);
+  const [checkUpdates, setCheckUpdates] = useState(false);
   const capture = snapshot?.state;
 
   return (
@@ -77,6 +79,8 @@ export default function Welcome({ snapshot, onDone, simple = false }: { snapshot
         </p>
       )}
 
+      {step === 2 && <UpdateConsent onChange={setCheckUpdates} />}
+
       <div className="welcome-actions">
         {step > 0 && (
           <button type="button" className="link" onClick={() => setStep(step - 1)}>
@@ -88,7 +92,7 @@ export default function Welcome({ snapshot, onDone, simple = false }: { snapshot
             Continue
           </button>
         ) : (
-          <button type="button" className="action" onClick={onDone}>
+          <button type="button" className="action" onClick={() => (void saveUpdateConsent(checkUpdates), onDone())}>
             Start using Trinetra
           </button>
         )}

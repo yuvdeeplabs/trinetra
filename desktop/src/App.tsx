@@ -10,6 +10,7 @@ import mark from "./assets/mark.png";
 import { CaptureNotice, GapNotice } from "./Now";
 import Intel from "./Intel";
 import Welcome from "./Welcome";
+import { UpdateNotice } from "./update/Updates";
 import { History, Networks, ServicePage } from "./Sections";
 import ServicesView from "./cosmos/ServicesView";
 import { NavContext, type Frame, type Nav, type Section } from "./nav";
@@ -436,6 +437,7 @@ export default function App() {
     page = <Metro snapshot={snapshot} icons={icons} />;
   }
 
+  const updateNotice = onboarded && <UpdateNotice onOpen={() => setStack((st) => [...st, { section: "about" }])} />;
   if (!shellKnown) return <div className="shell" />;
   if (aiBuilt) {
     const home = onboarded && !!snapshot && HOMES.has(top.section) && !top.app && top.service === undefined && !top.intel;
@@ -503,6 +505,7 @@ export default function App() {
                 }}
               />
             )}
+            {updateNotice}
             <ContextMenuHost />
             <SearchHost />
           </div>
@@ -585,7 +588,8 @@ export default function App() {
           </div>
         )}
       </main>
-      <ContextMenuHost />
+      {updateNotice}
+            <ContextMenuHost />
       <SearchHost />
     </div>
     </FocusContext.Provider>

@@ -3,6 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import photo from "./assets/kulshan.jpg";
 import { os } from "./platform";
 import { invoke } from "@tauri-apps/api/core";
+import Updates from "./update/Updates";
 
 export default function About({ onWelcome }: { onWelcome: () => void }) {
     const [version, setVersion] = useState<string | null>(null);
@@ -29,6 +30,8 @@ export default function About({ onWelcome }: { onWelcome: () => void }) {
                 See which apps on this computer use the network, where their
                 traffic goes and how much they send and receive.
             </p>
+
+            <Updates />
 
             <section className="about-section" aria-labelledby="privacy-title">
                 <h2 id="privacy-title" className="list-title">

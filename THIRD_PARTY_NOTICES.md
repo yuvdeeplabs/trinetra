@@ -79,6 +79,9 @@ on Linux also `libbpf-rs` (LGPL-2.1 OR BSD-2-Clause, used under BSD-2-Clause) an
 (MIT OR Apache-2.0).
 The complete list with versions is reproducible with `cargo metadata`.
 
+In-app updates (cargo feature `updater`, off by default) add `tauri-plugin-updater`, `infer` and
+`minisign-verify` (MIT or MIT OR Apache-2.0).
+
 Experimental AI observability (cargo feature `ai`, off by default and not in released builds)
 adds: `opentelemetry-proto`, `opentelemetry`, `opentelemetry_sdk`, `prost`, `prost-derive`
 (Apache-2.0; the OTLP message definitions are generated from the OpenTelemetry protocol

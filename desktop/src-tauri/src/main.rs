@@ -10,6 +10,8 @@ mod cmd_lab;
 mod cmd_tools;
 mod cmd_ux;
 mod glance;
+#[cfg(feature = "updater")]
+mod update;
 
 use base64::Engine as _;
 use tauri::Manager as _;
@@ -284,6 +286,41 @@ fn add_npcap_to_dll_path() {
     }
 }
 
+/// Relaunched by the user's own update: show the window, whatever this run was started with.
+fn after_update() -> bool {
+    #[cfg(feature = "updater")]
+    return std::env::args().any(|a| a == update::AFTER_UPDATE);
+    #[cfg(not(feature = "updater"))]
+    false
+}
+
+/// Saves what is pending on the way out: detailed history and bandwidth accounting.
+fn save_and_stop(handle: &tauri::AppHandle) {
+    if let Some(m) = handle.try_state::<Monitor>() {
+        m.flush_history();
+    }
+    trinetra_core::backend::shutdown();
+}
+
+/// What must succeed before an update may be installed: a running packet recording is finalized.
+#[cfg(feature = "updater")]
+fn before_update() -> Result<(), String> {
+    trinetra_core::backend::packets::finish_recording("Stopped: installing an update")
+}
+
+/// Everything a graceful exit does, for an update: the installer is started and the process ends
+/// without the event loop's exit events. Capture stops first, so nothing arrives during the last save.
+#[cfg(feature = "updater")]
+fn exit_for_update(handle: &tauri::AppHandle) {
+    glance::on_run_event(handle, &tauri::RunEvent::Exit);
+    if let Some(m) = handle.try_state::<Monitor>() {
+        m.set_paused(true);
+    }
+    #[cfg(feature = "ai")]
+    lifecycle::exit("installing an update");
+    save_and_stop(handle);
+}
+
 fn main() {
     #[cfg(windows)]
     add_npcap_to_dll_path();
@@ -317,14 +354,18 @@ fn main() {
                 fit_to_work_area(&w);
             }
             glance::setup(app)?;
+            #[cfg(feature = "updater")]
+            update::setup(app.handle())?;
             // started at login: run in the tray without opening (or keeping) a window
-            if std::env::args().any(|a| a == "--background") && glance::has_tray(app.handle())
+            if std::env::args().any(|a| a == "--background") && !after_update() && glance::has_tray(app.handle())
                 && let Some(w) = app.get_webview_window("main")
             {
                 let _ = w.destroy();
             }
             glance::mark_started(app.handle());
             start_heartbeat(app.handle().clone());
+            #[cfg(feature = "updater")]
+            update::start_auto(app.handle().clone());
             remove_companion_registration(app.handle());
             Ok(())
         })
@@ -429,6 +470,20 @@ fn main() {
             cmd_tools::usage_ai,
             cmd_tools::tools_save_csv,
             // --- end Tools ---
+            // --- Updates (feature `updater`) ---
+            #[cfg(feature = "updater")]
+            update::update_status,
+            #[cfg(feature = "updater")]
+            update::update_check,
+            #[cfg(feature = "updater")]
+            update::update_set_auto,
+            #[cfg(feature = "updater")]
+            update::update_download,
+            #[cfg(feature = "updater")]
+            update::update_cancel,
+            #[cfg(feature = "updater")]
+            update::update_install,
+            // --- end Updates ---
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -441,11 +496,7 @@ fn main() {
                     _ => {}
                 }
                 if let tauri::RunEvent::Exit = event {
-                    // save what is pending: detailed history and bandwidth accounting
-                    if let Some(m) = handle.try_state::<Monitor>() {
-                        m.flush_history();
-                    }
-                    trinetra_core::backend::shutdown();
+                    save_and_stop(handle);
                 }
             });
         })

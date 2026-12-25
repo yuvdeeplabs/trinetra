@@ -44,7 +44,8 @@ the app.
 
 ## What leaves your computer
 
-Trinetra's own code sends something only when you click for it:
+Trinetra's own code sends something only when you click for it, or, for the daily update check, after you
+agreed to it (first launch or *About > Updates*; off otherwise):
 
 | Action | Sent to | What is sent |
 |---|---|---|
@@ -54,6 +55,7 @@ Trinetra's own code sends something only when you click for it:
 | Atlas DNS lookups | Your system's configured DNS resolvers | The domain, or the address for a reverse lookup |
 | Atlas *Traceroute* / *Measure latency and path* | The selected address and routers on the way | TCP handshakes and traceroute probes |
 | Atlas *Download City Lite* | DB-IP (`download.db-ip.com`) | An ordinary file download |
+| About *Check for updates* and *Download*, or the daily check if you turned it on (builds with in-app updates) | GitHub (`github.com`, which passes downloads to `githubusercontent.com`) | Ordinary file downloads, with the program name `Trinetra`; not your version or anything about this computer |
 
 Private, loopback, link-local and other special addresses are never sent to these services.
 

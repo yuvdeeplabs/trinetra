@@ -14,10 +14,10 @@ packets. Pausing monitoring stops capture in every mode.
 
 ## When a recording ends
 
-Stopping a recording, quitting or restarting Trinetra, and signing out or shutting down
+Stopping a recording, quitting or restarting Trinetra, installing an update, and signing out or shutting down
 Windows or macOS all finalize it: packets still waiting are written, and the file ends after a whole packet. If
-that fails (a full disk, for example), Trinetra says so, keeps the last packets in memory and retries.
-If the program is ended without warning (a crash, *End task*, power loss, or a Linux session that
+that fails (a full disk, for example), Trinetra says so, keeps the last packets in memory and retries; meanwhile it doesn't
+install an update. If the program is ended without warning (a crash, *End task*, power loss, or a Linux session that
 ends it with a signal), up to about a second of packets can be missing.
 
 ## Full capture limits (all enforced; nothing grows without bound)

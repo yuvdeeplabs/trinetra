@@ -1,5 +1,5 @@
 // UI fixtures: Trinetra views in a plain browser with a mocked Tauri bridge, for fast iteration
-// without building the app. `npm run fixtures`, then ?view=simple|now|widget|overlay|waterfall|ai|pulse|mosaic
+// without building the app. `npm run fixtures`, then ?view=simple|now|widget|overlay|waterfall|ai|pulse|mosaic|about|welcome
 // (&load=quiet|busy, &bg=game, &ovl=line|stack|graph). Data: live.json from live.rs `capture_live`
 // (TRINETRA_CAPTURE=<file>), agents.json from report.rs `capture_agents` (on a COPY of a database),
 // pulse.json an agent capture; the moving history around the live capture is SYNTHETIC (layout only).
@@ -111,6 +111,15 @@ const mock: Record<string, (a: any) => any> = {
   usage_ai: (a) => usageAiFixture(a.bounds, q.get("usage") === "none"),
   acct_report: (a) => acctFixture(a.request),
   tools_save_csv: (a) => (((window as any).__csv = a.csv), `C:\\Users\\you\\Documents\\${a.name}.csv`),
+  // ?view=about&update=idle|checking|upToDate|available|downloading|ready|installing|unavailable|failed|none
+  update_set_auto: () => mock.update_status({}),
+  update_status: () => {
+    const u = q.get("update") ?? "idle";
+    if (u === "none") throw new Error("not in this build");
+    const base = { current: "0.5.0-rc.3", source: "github.com", channel: "preview", autoCheck: q.get("auto") === "1", unavailable: u === "unavailable" ? "This is a portable copy, not an installed one. Download the new version from the releases page." : null, error: u === "failed" ? "github.com: could not connect" : null };
+    const phase = u === "unavailable" || u === "failed" ? "idle" : u;
+    return { ...base, phase, version: "0.5.0-rc.4", notes: "Fixes to bandwidth accounting after a restart.\nSmaller history file.", received: 5_400_000, total: 13_391_466 };
+  },
   lab_status: () => ({ mode: "everyday", interface: "Wi-Fi", captureFilter: null, retainedPackets: 0, retainedBytes: 0, maxPackets: 50000, maxBytes: 1, evicted: 0, oldestUs: null, newestUs: null }),
 };
 (window as any).__TAURI_INTERNALS__ = {
@@ -125,6 +134,8 @@ const mock: Record<string, (a: any) => any> = {
 };
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 const nop = () => {};
+const { UpdateNotice } = await import("../src/update/Updates");
+const UpdateNoticeFixture = () => <UpdateNotice onOpen={nop} />;
 const nav: Nav = { push: nop, go: nop, back: nop, openApp: nop, openService: nop, investigate: nop, filterRiver: nop, inspectPackets: nop } as unknown as Nav;
 function Shell({ children }: { children: ReactNode }) {
   const [focus, setF] = useState<Focus>(EMPTY_FOCUS);
@@ -189,6 +200,12 @@ if (view === "simple") {
 } else if (view === "pulse") {
   const { default: Pulse } = await import("../src/pulse/Pulse");
   root.render(<Shell><Pulse appName={(id) => id} /></Shell>);
+} else if (view === "about") {
+  const { default: About } = await import("../src/About");
+  root.render(<Shell><About onWelcome={nop} /></Shell>);
+} else if (view === "welcome") {
+  const { default: Welcome } = await import("../src/Welcome");
+  root.render(<Shell><Welcome snapshot={null} onDone={nop} simple /><UpdateNoticeFixture /></Shell>);
 } else if (view === "waterfall") {
   const { default: Traces } = await import("../src/pulse/Traces");
   root.render(<Shell><Traces appName={(id) => id} /></Shell>);

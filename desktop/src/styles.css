@@ -375,6 +375,15 @@ details.advanced[open] > summary { margin-bottom: 24px; }
 }
 .about-section { display: flex; flex-direction: column; gap: 28px; }
 .about-section .plain-row { display: block; }
+.update-card { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; background: var(--navy-raised); }
+.update-card p { margin: 0; }
+.update-auto { display: flex; gap: 10px; align-items: flex-start; }
+.update-auto input { margin-top: 3px; accent-color: var(--glacier); }
+.update-auto .subtle { display: block; }
+.update-notice { position: fixed; right: 18px; bottom: 18px; z-index: 40; display: flex; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--navy-raised); border: 1px solid var(--divider); }
+.update-notes { white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.update-progress { display: flex; align-items: center; gap: 12px; }
+.update-progress progress { width: 260px; max-width: 60%; accent-color: var(--glacier); }
 
 .footnote { color: var(--text-2); font-size: 12px; }
 
