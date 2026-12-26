@@ -39,6 +39,7 @@ Bindu changes and Phase 0 are suspended.
 | CI didn't run for this branch | `ai-experimental.yml` also runs on `stabilization/**`, and runs the shipped build's tests on Linux and macOS | `113b3f5` |
 | Two lints new in Rust 1.101 (CI's stable) | Equivalent rewrites in `report/get_report_entries.rs` and `ai/gpu.rs` | `475a1a4` |
 | Packet Lab recording lost its end on exit | Found on `feature/native-self-update` (`7f7fa06`), cherry-picked alone. Leaving the app never closed a full-packet recording, so up to 256 KB of buffered packets (about a second) and frames still queued for the decoder were lost; errors from the last write were ignored. Every graceful end (stop, quit, restart, sign-out) now waits up to 2 s for the queue, writes the buffer, cuts off a half-written packet, syncs and closes. A failure is shown and retried, with the packets kept in memory. A recording started in the same second as the previous one no longer fails on the file name | `be76a2a` (`packets::tests`: +4, including the whole capture thread to queue to file path) |
+| Resource history never pruned in release builds | Found on `feature/native-self-update` (`c16f277`, `4246643` after that branch's rebase; same patch), cherry-picked alone. The first "an hour has passed" check subtracted `i64::MIN`: release builds (no overflow checks) wrapped to a negative number, so `sys_minute` and `hw_minute` in `ai.sqlite` grew without the documented 14-day limit; debug builds panicked and ended the resource thread. Now pruned at start, then hourly. Reviewed: it deletes only those two tables, by minute, against `HISTORY_DAYS` (14, not user-configurable); bandwidth accounting and history are separate files. After the clock is set back, pruning pauses until an hour past the last one; a clock set forward prunes against the later time (as before) | `ffd2aa1`, test `daa66d5` (isolated database file: only expired resource rows go, other tables and a bandwidth database untouched; clock set back) |
 | Endurance harness judged a wake as a stall | The period is active time (suspension measured at every 15 s step and added, up to three times the period); after a wake the worker has 45 s to resume before its health is judged; too little active time fails the run | `4ae0675` |
 
 ## rc.3 database migration
@@ -175,15 +176,30 @@ with only about 3 hours active (22:23 to about 01:20; the worker kept sampling f
 Harness fixed in `4ae0675`. The second run (`c45b467`, old harness) ended the same way after 53,846 s: its comparison is
 invalid as already noted.
 
-**Product note:** for up to one worker iteration (15 s) after a wake, the status says recording stopped responding and
-suggests a restart. It clears by itself. Minor; not changed in this sprint.
+**Product defect, open, to be corrected:** for up to one worker iteration (15 s) after a wake, the accounting status
+says bandwidth recording stopped responding and suggests a restart. It clears by itself, but the message is false. The
+heartbeat (`accounting::health`, `STALL_SECS`) is measured on a clock that keeps running in standby.
 
 **Terminations:** at 23:48:34 the second canary received `CTRL_CLOSE` (which can't be ignored), with no standby; just
 before it, other console programs (`rustc`, `node`, `cmd`, `conhost`) had started. The hidden scheduled-task consoles
 are closed by something outside Trinetra. The test binaries, in consoles of their own, survived every event.
 
-The 24-hour run and the desktop application resource test (sampler prepared in `Trinetra-endurance\desktop-resource`,
-read-only) were not started: their condition, a passing 8-hour run, was not met.
+The 24-hour run and the desktop application resource test were not started then: their condition, a passing 8-hour
+run, was not met.
+
+**Fourth 8-hour run: running since December 25, 19:59:46 (UTC−7), test binary built from `34e49cb`** (release
+without LTO; the accounting code is the same in `ffd2aa1` and `daa66d5`, which change only resource history). Owner
+approved, on AC power. The machine is kept from sleeping automatically by a temporary execution-state request
+(`SetThreadExecutionState`, system required, display not required) held by a separate keeper process. No power
+setting is changed, the display turns off normally, and Windows drops the request when the keeper ends; the keeper
+also releases it on battery. Verified with `CallNtPowerInformation(SystemExecutionState)`: system required set,
+display required not set. Expected end about 03:59 on December 26 (8 hours active; up to 24 hours if the machine is
+suspended anyway). If its summary has no problems and AC is still connected, the keeper starts the 24-hour run with
+the same binary and precautions (`Trinetra-endurance\rc4-24h`).
+
+**Desktop application resource test: running alongside, read-only,** sampling every 60 s the installed desktop app
+**v0.5.0-rc.3** (`trinetra.exe`, SHA-256 `1CC737FF…15EB`) and its child processes, plus its data folder size. It
+measures the shipped rc.3 app as used day to day, not rc.4 code.
 
 ## Remaining limitations
 
