@@ -42,6 +42,9 @@ struct Shared {
     /// Monotonic time of the worker's last completed iteration: health is judged from it, so a
     /// worker that died or hangs is never shown as running.
     beat: Mutex<Option<std::time::Instant>>,
+    /// The beat last seen too old, and when it was first seen so: a stall is reported only once
+    /// it has lasted [`STALL_GRACE_SECS`] beyond that, so a wake from sleep is not a stall.
+    stale_seen: Mutex<Option<(std::time::Instant, std::time::Instant)>>,
     /// Last problems, by stage: a good sample must not hide a failing save.
     errors: Mutex<Errors>,
 }
@@ -56,6 +59,12 @@ struct Errors {
 
 /// After this long without a completed iteration the worker is reported as stopped.
 const STALL_SECS: u64 = 3 * SAMPLE_SECS + 30;
+
+/// How long a too-old beat must stay unchanged after it is first seen before it is reported.
+/// The monotonic clock keeps running while the machine sleeps (Windows), so right after a wake
+/// the beat is as old as the sleep, though the worker is fine and completes an iteration within
+/// seconds. A worker that really stopped is still reported, this much later.
+const STALL_GRACE_SECS: u64 = 2 * SAMPLE_SECS;
 
 /// What the collector is doing, for the UI.
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -101,6 +110,7 @@ pub fn start(data_dir: Option<PathBuf>) {
             status: Mutex::default(),
             wake: (Mutex::new((0, 0)), Condvar::new()),
             beat: Mutex::new(None),
+            stale_seen: Mutex::new(None),
             errors: Mutex::default(),
         })
     });
@@ -159,7 +169,26 @@ pub fn status() -> Status {
 /// iterations, and every stage's problem, not only the latest.
 fn health(shared: &Shared, now: std::time::Instant) -> Status {
     let mut st = lock(&shared.status).clone();
-    let stalled = lock(&shared.beat).is_some_and(|b| now.saturating_duration_since(b) > Duration::from_secs(STALL_SECS));
+    let beat = *lock(&shared.beat);
+    let stalled = {
+        let mut seen = lock(&shared.stale_seen);
+        match beat.filter(|b| now.saturating_duration_since(*b) > Duration::from_secs(STALL_SECS)) {
+            None => {
+                *seen = None;
+                false
+            }
+            Some(b) => {
+                let first = match *seen {
+                    Some((sb, at)) if sb == b => at,
+                    _ => {
+                        *seen = Some((b, now));
+                        now
+                    }
+                };
+                now.saturating_duration_since(first) >= Duration::from_secs(STALL_GRACE_SECS)
+            }
+        }
+    };
     let e = lock(&shared.errors);
     let mut problems: Vec<&str> = [&e.open, &e.internal, &e.flush, &e.sample].into_iter().flatten().map(String::as_str).collect();
     let stall_msg = "Bandwidth recording stopped responding; restart Trinetra to resume it";
@@ -421,6 +450,7 @@ mod worker_tests {
             status: Mutex::new(Status { running: true, enabled: true, ..Status::default() }),
             wake: (Mutex::new((0, 0)), Condvar::new()),
             beat: Mutex::new(None),
+            stale_seen: Mutex::new(None),
             errors: Mutex::default(),
         }
     }
@@ -431,7 +461,48 @@ mod worker_tests {
         let t0 = Instant::now();
         *lock(&s.beat) = Some(t0);
         assert!(health(&s, t0 + Duration::from_secs(10)).running);
-        let st = health(&s, t0 + Duration::from_secs(STALL_SECS + 1));
+        let first = t0 + Duration::from_secs(STALL_SECS + 1);
+        assert!(health(&s, first).running, "first seen too old: given the grace");
+        assert!(health(&s, first + Duration::from_secs(STALL_GRACE_SECS - 1)).running);
+        let st = health(&s, first + Duration::from_secs(STALL_GRACE_SECS));
+        assert!(!st.running);
+        assert!(st.error.is_some_and(|e| e.contains("stopped responding")));
+        // it stays reported until the worker completes an iteration again
+        assert!(!health(&s, first + Duration::from_secs(3_600)).running);
+        let back = first + Duration::from_secs(3_601);
+        *lock(&s.beat) = Some(back);
+        let st = health(&s, back + Duration::from_secs(1));
+        assert!(st.running && st.error.is_none());
+    }
+
+    /// Right after a wake the beat is as old as the sleep: no warning while the worker resumes.
+    #[test]
+    fn a_wake_from_sleep_is_not_reported_as_a_stall() {
+        let s = shared();
+        let t0 = Instant::now();
+        *lock(&s.beat) = Some(t0);
+        let woke = t0 + Duration::from_secs(9_500);
+        let st = health(&s, woke);
+        assert!(st.running && st.error.is_none(), "{:?}", st.error);
+        *lock(&s.beat) = Some(woke + Duration::from_secs(4));
+        let st = health(&s, woke + Duration::from_secs(5));
+        assert!(st.running && st.error.is_none());
+        // a second sleep later: the same again, judged on the new beat
+        let woke = woke + Duration::from_secs(30_000);
+        assert!(health(&s, woke).running);
+        *lock(&s.beat) = Some(woke + Duration::from_secs(2));
+        assert!(health(&s, woke + Duration::from_secs(STALL_GRACE_SECS + 5)).running);
+    }
+
+    /// A worker that doesn't resume after a wake is reported once the grace has passed.
+    #[test]
+    fn a_worker_silent_after_a_wake_is_still_reported() {
+        let s = shared();
+        let t0 = Instant::now();
+        *lock(&s.beat) = Some(t0);
+        let woke = t0 + Duration::from_secs(9_500);
+        assert!(health(&s, woke).running);
+        let st = health(&s, woke + Duration::from_secs(STALL_GRACE_SECS));
         assert!(!st.running);
         assert!(st.error.is_some_and(|e| e.contains("stopped responding")));
     }
