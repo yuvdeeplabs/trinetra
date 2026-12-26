@@ -38,6 +38,8 @@ Bindu changes and Phase 0 are suspended.
 | PCAP export test failed on Windows | The test expected `HOME + "/" + name`; the code joins with the platform separator (`\` on Windows), which is correct. The expected value is now built the same way; every assertion is unchanged | `d5ddd00` |
 | CI didn't run for this branch | `ai-experimental.yml` also runs on `stabilization/**`, and runs the shipped build's tests on Linux and macOS | `113b3f5` |
 | Two lints new in Rust 1.101 (CI's stable) | Equivalent rewrites in `report/get_report_entries.rs` and `ai/gpu.rs` | `475a1a4` |
+| Packet Lab recording lost its end on exit | Found on `feature/native-self-update` (`7f7fa06`), cherry-picked alone. Leaving the app never closed a full-packet recording, so up to 256 KB of buffered packets (about a second) and frames still queued for the decoder were lost; errors from the last write were ignored. Every graceful end (stop, quit, restart, sign-out) now waits up to 2 s for the queue, writes the buffer, cuts off a half-written packet, syncs and closes. A failure is shown and retried, with the packets kept in memory. A recording started in the same second as the previous one no longer fails on the file name | `be76a2a` (`packets::tests`: +4, including the whole capture thread to queue to file path) |
+| Endurance harness judged a wake as a stall | The period is active time (suspension measured at every 15 s step and added, up to three times the period); after a wake the worker has 45 s to resume before its health is judged; too little active time fails the run | `4ae0675` |
 
 ## rc.3 database migration
 
@@ -155,11 +157,33 @@ the standby link is ruled out. The cause is a console event (Ctrl+C or close) re
 started by a scheduled task or WMI. Processes in a console of their own, such as the test binaries, have survived
 every event so far. A second canary records the event type and the processes started just before it.
 
-**Third 8-hour run, the one that counts for rc.4: running since December 24, 22:23:32** (UTC−7), with the test binary
-at `418e8d9`, started by a one-time scheduled task, with a temporary database. Expected end about 06:23 on December
-25. The 24-hour run and the desktop application resource test (sampler prepared in `Trinetra-endurance\desktop-resource`,
-read-only: CPU, memory, handles and threads of the app and its WebView2 processes, plus the data folder size) wait for
-this run to pass.
+**Third 8-hour run (December 24, 22:23:32 to December 25, 12:18:40, UTC−7, test binary `418e8d9`): FAIL, not
+valid as an 8-hour run.** The machine was in Modern Standby from 01:08:37 to 12:18:40 (Kernel-Power 506/507), apart
+from two instantaneous wakes at 03:58:05 and 12:18:40. The harness then counted wall time, so it ended after 50,110 s
+with only about 3 hours active (22:23 to about 01:20; the worker kept sampling for some minutes into standby).
+
+| Measure | Result |
+|---|---|
+| Report vs counters (after the final flush) | 10,678,171,280 B vs 10,678,739,120 B: 567,840 B (0.0053 %) below, never above |
+| Worker | 35 active rows: running, no errors, rejected 0, last sample at most 15 s old, flush at most 60 s old |
+| CPU (one core) | min 0.00 %, average 0.025 %, peak 0.04 % |
+| Memory (resident) | min 16.9 MiB, average 17.2 MiB, peak 18.4 MiB (in the first 10 minutes); flat at 17.0 to 17.6 MiB from 25 minutes on |
+| Database plus WAL | 0.15 MB at 5 minutes, 3.16 MB at 2 h 55 min, 3.30 MB at the end. The second run, also mostly in standby, ended at 4.19 MB, consistent with the WAL levelling off near 4 MB |
+| Counter resets | One adapter at each wake, counted correctly by the worker and the harness |
+| The 2 problems | Both rows were taken the instant the machine woke, before the worker's next iteration: health is judged by a heartbeat on a clock that keeps running in standby. The worker had sampled again within about 4 s of the first wake (report +3,250 B, next sample age 30,031 s at the second wake = the time since then). A measurement artefact, not a worker failure |
+
+Harness fixed in `4ae0675`. The second run (`c45b467`, old harness) ended the same way after 53,846 s: its comparison is
+invalid as already noted.
+
+**Product note:** for up to one worker iteration (15 s) after a wake, the status says recording stopped responding and
+suggests a restart. It clears by itself. Minor; not changed in this sprint.
+
+**Terminations:** at 23:48:34 the second canary received `CTRL_CLOSE` (which can't be ignored), with no standby; just
+before it, other console programs (`rustc`, `node`, `cmd`, `conhost`) had started. The hidden scheduled-task consoles
+are closed by something outside Trinetra. The test binaries, in consoles of their own, survived every event.
+
+The 24-hour run and the desktop application resource test (sampler prepared in `Trinetra-endurance\desktop-resource`,
+read-only) were not started: their condition, a passing 8-hour run, was not met.
 
 ## Remaining limitations
 
