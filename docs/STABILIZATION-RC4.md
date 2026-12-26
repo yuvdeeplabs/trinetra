@@ -264,3 +264,37 @@ the app's background cost. These rc.3 numbers are the shipped desktop app; the e
 - **Towards rc.5:** bring in `feature/native-self-update` by review after rc.4 is tagged (its two isolated fixes are
   already here), test an update from rc.4 to rc.5 on Windows, then decide on signing, which in-place updates need on
   Windows and macOS.
+
+## Fifth 8-hour run and desktop performance investigation (December 26)
+
+**Fifth 8-hour run: waiting for memory, pinned to `bb081b8`** (a worktree at that commit; the accounting code is that
+of `7ed70ca` and `03232a5`). At 11:32 commit charge was 91 % of its limit (30.6 of 33.6 GB) and another project's
+audio pipeline held three Python workers of 1.1 GB each; `llama-server` was not running, Ollama had no model loaded.
+Rather than start a run that the same contention would spoil, or a build that could push that pipeline out of memory,
+a gate (`Trinetra-endurance\rc4-8h-d\gate.ps1`) waits until, for 10 minutes in a row, commit charge is below 75 %,
+4 GB of physical memory is free, and neither `llama-server` nor a Python process above 800 MB runs. It then builds the
+test binary with one job and starts the test, the keeper (sleep prevention, 24-hour follow-up after a pass) and the
+desktop sampler. The keeper now also logs system memory once a minute (`system-memory.csv`: free physical memory,
+commit charge and limit, the three largest processes by private memory), so contention can be told apart from a
+failure. The acceptance criteria are unchanged. Nothing is terminated; Ollama is not called.
+
+**Desktop performance: first measurements (installed rc.3).** In the tray (no window, so no WebView2) the app used
+5.1 % of one core over 30 s, by thread: packet parsing (`thread_parse_packets`) 3.5 %, resource monitor 0.5 %, tray
+icon 0.5 %, everything else under 0.25 % each. The background cost is therefore capture, and it scales with traffic.
+The single open-window sample (829 MB private, 17 % CPU, 6 WebView2 processes) was taken as the window opened, so it
+includes WebView2 start-up; per-view figures still have to be measured.
+
+Candidates found by reading the front end (not changed: no feature or UI changes during the test):
+- `App.tsx` fetches the whole live snapshot every second and re-renders from the root, whether or not the window is
+  shown. Every other poll checks `isShown()`. Gating it, and splitting the snapshot so a view re-renders only what it
+  shows, is the first optimisation to measure.
+- Polls at 1 s on several pages (`AppDetail`, `Lab`, `OfflineData`, `PacketTable`) while visible.
+- The 3D views (`cosmos/Earth.tsx`, `cosmos/perf.ts`) draw with `requestAnimationFrame`; their cost is to be measured
+  per view.
+
+**Method for the per-view figures:** `Trinetra-endurance\desktop-resource\view-profile.ps1 -View <name> -Seconds 60`
+gives, for one instance, private memory, working set and CPU per role (main, WebView2 browser, renderer, GPU, utility);
+`thread-profile.ps1` gives CPU per named thread. Views: tray, open idle, Now (dashboard), Bindu (network
+visualisation), History, AI. An isolated rc.4 desktop build needs its own identifier (data folder) through
+`tauri build --config`, and a WebView2 debugging port to switch views from a script. Building and running it beside
+the endurance runs would bring back the memory contention that invalidated run 4, so it is scheduled after them.
