@@ -298,3 +298,21 @@ gives, for one instance, private memory, working set and CPU per role (main, Web
 visualisation), History, AI. An isolated rc.4 desktop build needs its own identifier (data folder) through
 `tauri build --config`, and a WebView2 debugging port to switch views from a script. Building and running it beside
 the endurance runs would bring back the memory contention that invalidated run 4, so it is scheduled after them.
+
+**Gate status, 13:54:** the gate (PID 18544) is running and has not opened. Commit charge since 11:35 ranged from 75 to
+97 % (97 % at 12:52, when a `llama-server` ran); the last readings were 75 to 76 %, just above the threshold. The test
+has not started. No build or other development runs while memory is contended.
+
+### Desktop optimisation sprint (after stabilisation)
+
+Deferred to a dedicated sprint once rc.4 is stable; none of these changes features or the UI, and each is measured
+before and after with `view-profile.ps1` and `thread-profile.ps1` on an isolated build.
+
+| # | Opportunity | Evidence | Expected effect |
+|---|---|---|---|
+| 1 | Gate the root 1 s snapshot poll in `App.tsx` on `isShown()` | Only ungated poll; re-renders from the root | No front-end CPU while hidden |
+| 2 | Split the snapshot so each view subscribes to what it shows | Whole snapshot fetched and diffed every second | Fewer re-renders in open views |
+| 3 | Review the 1 s page polls (`AppDetail`, `Lab`, `OfflineData`, `PacketTable`) | Static reading | Slower or event-driven refresh where 1 s adds nothing |
+| 4 | Measure and cap the 3D views' `requestAnimationFrame` loops (`cosmos/`) | Static reading; cost unmeasured | Lower GPU and renderer CPU on Bindu and Earth |
+| 5 | Measure WebView2 memory per view, open idle against tray | 829 MB private at window open (includes start-up) | Know whether closing to tray should release the renderer |
+| 6 | Profile packet parsing under load | 3.5 % of one core in the tray, scales with traffic | Largest background cost; optimise only with a measured benefit |
