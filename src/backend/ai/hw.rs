@@ -429,11 +429,34 @@ pub fn schema(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Deletes per-minute rows older than [`HISTORY_DAYS`].
-fn prune_minutes(c: &rusqlite::Connection, now_minute: i64) {
-    let cutoff = now_minute - HISTORY_DAYS * 1_440;
+/// Deletes per-minute rows before `cutoff` (a minute, from [`prune_cutoff`]).
+fn prune_minutes(c: &rusqlite::Connection, cutoff: i64) {
     let _ = c.execute("delete from hw_minute where minute < ?1", [cutoff]);
     let _ = c.execute("delete from sys_minute where minute < ?1", [cutoff]);
+}
+
+/// The newest minute stored in any of `tables` (each with a `minute` column), if any.
+pub(super) fn newest_minute(c: &rusqlite::Connection, tables: &[&str]) -> Option<i64> {
+    tables
+        .iter()
+        .filter_map(|t| c.query_row(&format!("select max(minute) from {t}"), [], |r| r.get::<_, Option<i64>>(0)).ok().flatten())
+        .max()
+}
+
+/// Where pruning may cut (minutes): keep [`HISTORY_DAYS`] before the wall clock, but never cut
+/// further than real elapsed time allows, so a clock that jumps forward can't delete history
+/// early. The first cut of a run (`anchor` `None`) is limited by the newest minute stored before
+/// the run (`newest_at_start`), against a jump while Trinetra was off; later cuts advance at
+/// most by the monotonic time since that first cut, against a jump while it runs. A clock set
+/// back only cuts less. Remember the first result with its time as the anchor.
+pub(super) fn prune_cutoff(anchor: Option<(i64, std::time::Instant)>, now_minute: i64, newest_at_start: Option<i64>, now: std::time::Instant) -> i64 {
+    let keep = HISTORY_DAYS * 1_440;
+    let wall = now_minute.saturating_sub(keep);
+    let bound = match anchor {
+        None => newest_at_start.map_or(wall, |n| n.saturating_sub(keep)),
+        Some((cut, at)) => cut.saturating_add(i64::try_from(now.saturating_duration_since(at).as_secs() / 60).unwrap_or(i64::MAX)),
+    };
+    wall.min(bound)
 }
 
 /// Per-minute CPU and memory rows between two minutes (inclusive), oldest first.
@@ -538,6 +561,8 @@ fn collect(db: Option<PathBuf>) {
         let _ = c.busy_timeout(Duration::from_secs(5));
         let _ = schema(c);
     }
+    let newest_at_start = store.as_ref().and_then(|c| newest_minute(c, &["sys_minute", "hw_minute"]));
+    let mut prune_anchor = None;
     let mut system = sysinfo::System::new().ok();
     let mut minute: HashMap<(i64, usize), (u32, f64, u32, f64, Option<f64>, u32, Option<f64>)> = HashMap::new();
     let mut names: Vec<(Option<String>, String)> = vec![];
@@ -789,7 +814,10 @@ fn collect(db: Option<PathBuf>) {
             && prune_due(last_prune, m)
         {
             last_prune = Some(m);
-            prune_minutes(c, m);
+            let now = std::time::Instant::now();
+            let cutoff = prune_cutoff(prune_anchor, m, newest_at_start, now);
+            prune_anchor.get_or_insert((cutoff, now));
+            prune_minutes(c, cutoff);
         }
     }
 }
@@ -822,6 +850,7 @@ fn flush_minutes(
 #[allow(clippy::float_cmp, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn at(t_s: f64, w: Option<f64>) -> GpuSample {
         #[allow(clippy::cast_possible_truncation)]
@@ -837,6 +866,25 @@ mod tests {
         // clock set back a day: no pruning until an hour past the last one, then it resumes
         assert!(!prune_due(Some(now), now - 1_440));
         assert!(prune_due(Some(now - 1_440), now - 1_440 + 60));
+    }
+
+    #[test]
+    fn a_clock_jumping_forward_does_not_delete_history_early() {
+        let keep = HISTORY_DAYS * 1_440;
+        let (now, t) = (29_970_000, Instant::now());
+        // normal: the wall clock's cutoff
+        assert_eq!(prune_cutoff(None, now, Some(now - 5), t), now - 5 - keep);
+        assert_eq!(prune_cutoff(None, now, None, t), now - keep, "nothing stored yet");
+        // the clock jumped a year forward while Trinetra was off: limited by what is stored
+        assert_eq!(prune_cutoff(None, now + 525_600, Some(now), t), now - keep);
+        // a jump while running: the cut advances only by the time that really passed
+        let anchor = Some((now - keep, t));
+        assert_eq!(prune_cutoff(anchor, now + 60, None, t + Duration::from_secs(3_600)), now - keep + 60);
+        assert_eq!(prune_cutoff(anchor, now + 525_600, None, t + Duration::from_secs(3_600)), now - keep + 60);
+        // the clock set back: it cuts less, never more
+        assert_eq!(prune_cutoff(anchor, now - 1_440, None, t + Duration::from_secs(3_600)), now - 1_440 - keep);
+        // a long run: the anchor's elapsed time doesn't drift
+        assert_eq!(prune_cutoff(anchor, now + 20_160, None, t + Duration::from_secs(20_160 * 60 + 59)), now - keep + 20_160);
     }
 
     /// On a database file of its own: only resource minutes older than the retention go; the
@@ -858,7 +906,8 @@ mod tests {
         let bandwidth = rusqlite::Connection::open(dir.join("accounting.sqlite")).unwrap();
         bandwidth.execute_batch("create table five_min(minute integer); insert into five_min values (1), (2);").unwrap();
         assert!(prune_due(None, now));
-        prune_minutes(&c, now);
+        assert_eq!(newest_minute(&c, &["sys_minute", "hw_minute"]), Some(now));
+        prune_minutes(&c, prune_cutoff(None, now, Some(now), Instant::now()));
         let minutes = |t: &str| -> Vec<i64> {
             let mut st = c.prepare(&format!("select minute from {t} order by minute")).unwrap();
             st.query_map([], |r| r.get(0)).unwrap().flatten().collect()
@@ -895,7 +944,7 @@ mod tests {
         let (avg, max, ai): (f64, f64, Option<f64>) = c.query_row("select cpu_avg, cpu_max, ai_cpu_avg from sys_minute where minute = 100", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((avg, max), (15.0, 20.0));
         assert_eq!(ai, None, "no AI share measured stays unknown, not 0");
-        prune_minutes(&c, 100 + HISTORY_DAYS * 1_440 + 1);
+        prune_minutes(&c, 101);
         let n: i64 = c.query_row("select count(*) from sys_minute", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
     }

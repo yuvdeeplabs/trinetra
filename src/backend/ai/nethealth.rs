@@ -254,6 +254,9 @@ fn run(db: Option<&Path>) {
     let mut last_dns: Option<Instant> = None;
     let mut last_env: Option<Instant> = None;
     let mut last_prune = 0i64;
+    // a clock jumping forward must not delete history early (see `hw::prune_cutoff`)
+    let newest_at_start = store.as_ref().and_then(|c| super::hw::newest_minute(c, &["net_minute"]));
+    let mut prune_anchor = None;
     loop {
         std::thread::sleep(Duration::from_millis(250));
         if super::resources_stopping() {
@@ -378,7 +381,10 @@ fn run(db: Option<&Path>) {
             && m - last_prune >= 60
         {
             last_prune = m;
-            let _ = c.execute("delete from net_minute where minute < ?1", [m - super::hw::HISTORY_DAYS * 1_440]);
+            let now = Instant::now();
+            let cutoff = super::hw::prune_cutoff(prune_anchor, m, newest_at_start, now);
+            prune_anchor.get_or_insert((cutoff, now));
+            let _ = c.execute("delete from net_minute where minute < ?1", [cutoff]);
         }
     }
 }
