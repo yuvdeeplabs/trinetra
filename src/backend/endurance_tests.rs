@@ -195,6 +195,9 @@ fn simulated_86_days_of_history_keep_every_byte_once() {
 /// 300) for its period (`TRINETRA_ENDURANCE_MINUTES` overrides the hours, for a short check). Each row: worker health and errors, sample and flush age, rejected
 /// samples, this process's CPU and memory, database size, and the report against the interface
 /// counters so far. A problem is logged and the run goes on; the test fails at the end.
+/// The period is active time: time the machine spends suspended (sleep, Modern Standby) is
+/// measured and added, up to three times the period in all. After a wake the worker has 45 s to
+/// resume before its health is judged.
 #[test]
 #[ignore = "real elapsed time: hours; run by hand (see docs/STABILIZATION-RC4.md)"]
 fn real_time_accounting_endurance() {
@@ -242,14 +245,28 @@ fn real_time_accounting_endurance() {
     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     let started = Instant::now();
     let (mut max_rss, mut first_rss, mut problems) = (0u64, None, Vec::<String>::new());
-    let (mut last_elapsed, mut slept) = (0u64, 0u64);
+    let mut slept = 0u64;
     let mut missing = std::collections::HashSet::<String>::new();
-    while started.elapsed() < Duration::from_secs(minutes * 60) {
+    // a sleep that took this much longer than asked: the process was suspended meanwhile
+    let nap = |d: Duration| {
+        let t = Instant::now();
+        std::thread::sleep(d);
+        let over = t.elapsed().saturating_sub(d);
+        if over > Duration::from_secs(30) { over.as_secs() } else { 0 }
+    };
+    let active = |slept: u64| started.elapsed().as_secs().saturating_sub(slept);
+    while active(slept) < minutes * 60 && started.elapsed() < Duration::from_secs(minutes * 180) {
         // the counters are read as often as the worker reads them, so a reset (sleep, adapter
         // restart) loses as little here as there
         let row_due = Instant::now() + Duration::from_secs(every);
+        let mut woke = false;
         while Instant::now() < row_due {
-            std::thread::sleep(Duration::from_secs(15).min(row_due.saturating_duration_since(Instant::now())));
+            let s = nap(Duration::from_secs(15).min(row_due.saturating_duration_since(Instant::now())));
+            if s > 0 {
+                slept += s;
+                woke = true;
+                println!("{} s: suspended for about {s} s", started.elapsed().as_secs());
+            }
             let now_counters = physical();
             for (id, v) in &now_counters {
                 if let Some(b) = base.get(id).filter(|b| v < *b) {
@@ -268,6 +285,21 @@ fn real_time_accounting_endurance() {
                     println!("{} s: interface {id} listed again", started.elapsed().as_secs());
                 }
                 base.insert(id, v);
+            }
+        }
+        // after a wake the worker needs one iteration to report again; a new suspension meanwhile
+        // leaves its health unjudged (the next row judges it)
+        let mut unjudged = false;
+        if woke {
+            let deadline = Instant::now() + Duration::from_secs(45);
+            while !accounting::status().running && Instant::now() < deadline {
+                let s = nap(Duration::from_secs(1));
+                if s > 0 {
+                    slept += s;
+                    unjudged = true;
+                    println!("{} s: suspended again for about {s} s", started.elapsed().as_secs());
+                    break;
+                }
             }
         }
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
@@ -289,19 +321,19 @@ fn real_time_accounting_endurance() {
             st.database_bytes,
             i128::from(outer) - i128::from(got)
         ));
+        if unjudged {
+            continue;
+        }
         if !st.running {
             problems.push(format!("{elapsed} s: worker not running ({error})"));
         }
-        // the process was suspended (sleep, Modern Standby): the worker may not have sampled yet
-        let suspended = elapsed.saturating_sub(last_elapsed) > every + 60;
-        if suspended {
-            slept += elapsed - last_elapsed - every;
-            println!("{elapsed} s: suspended for about {} s", elapsed - last_elapsed - every);
-        }
-        last_elapsed = elapsed;
-        if !(0..=120).contains(&sample_age) && !suspended {
+        if !(0..=120).contains(&sample_age) {
             problems.push(format!("{elapsed} s: last sample {sample_age} s ago: a stalled worker"));
         }
+    }
+    let active_s = active(slept);
+    if active_s < minutes * 60 {
+        problems.push(format!("only {active_s} s active of {} s: suspended about {slept} s", minutes * 60));
     }
     accounting::shutdown();
     outer += counter_delta(&base, &physical()).0;
@@ -318,7 +350,7 @@ fn real_time_accounting_endurance() {
     // bounded memory: no growth beyond 64 MiB over the run
     verdict(max_rss <= first_rss.unwrap_or(0) + 64 * 1024 * 1024, format!("memory grew: first {first_rss:?} max {max_rss}"));
     let summary = format!(
-        "minutes {minutes}: report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B, suspended about {slept} s\nproblems: {}\n{}",
+        "minutes {minutes}: active {active_s} s, suspended about {slept} s, report {got} B, counters {outer} B, rss first {first_rss:?} max {max_rss}, db {db} B\nproblems: {}\n{}",
         problems.len(),
         problems.join("\n")
     );
