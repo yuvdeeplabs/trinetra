@@ -46,6 +46,7 @@ function config(channel) {
   const u = { ...common, ...own.plugins.updater };
   const url = u.endpoints?.[0] ?? "";
   if (!own.build?.features?.includes("updater")) fail(`the ${channel} configuration doesn't enable the updater feature`);
+  if (own.build.features.includes("update-test") || !own.build.features.includes("ai")) fail(`the ${channel} configuration must enable ai and updater, and nothing for tests`);
   if (u.channel !== channel || !url.endsWith(`/updates-${channel}/latest.json`)) fail(`the ${channel} configuration names another channel`);
   if (!url.startsWith("https://") || u.requireSignedVersion !== true) fail("the feed must use HTTPS and signed versions");
   if (!u.pubkey?.trim()) fail("no public signing key: set plugins.updater.pubkey in tauri.release.conf.json (docs/AUTO-UPDATE.md)");

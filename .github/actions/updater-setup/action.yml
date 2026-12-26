@@ -1,0 +1,47 @@
+name: Updater CI setup
+description: What every job of updater-ci.yml needs, and a signing key that exists only for that job
+inputs:
+  cache: { description: Name of the build cache, required: true }
+  save-cache: { description: Whether this job stores the cache, default: "true" }
+  target: { description: Extra Rust target, default: "" }
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
+        targets: ${{ inputs.target }}
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: updater-${{ inputs.cache }}
+        save-if: ${{ inputs.save-cache }}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Linux dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang libelf-dev zlib1g-dev pkg-config libpcap-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libfontconfig1-dev libasound2-dev libx11-dev xvfb dbus libfuse2t64
+        cargo build --release -p trinetra-capture -p trinetra-ebpf
+    - name: Npcap SDK (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Invoke-WebRequest https://npcap.com/dist/npcap-sdk-1.15.zip -OutFile npcap-sdk.zip
+        Expand-Archive npcap-sdk.zip -DestinationPath npcap-sdk
+        "LIB=$env:LIB;$pwd\npcap-sdk\Lib\x64" | Out-File -Append $env:GITHUB_ENV
+    - shell: bash
+      working-directory: desktop
+      run: npm ci
+    - name: Throwaway signing key
+      shell: bash
+      run: |
+        mkdir e2e
+        password=$(node -p 'crypto.randomBytes(24).toString("hex")')
+        echo "::add-mask::$password"
+        (cd desktop && npx tauri signer generate --ci -w ../e2e/key -p "$password" > /dev/null)
+        key=$(cat e2e/key); rm e2e/key
+        echo "::add-mask::$key"
+        { echo "TAURI_SIGNING_PRIVATE_KEY=$key"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$password"; } >> "$GITHUB_ENV"

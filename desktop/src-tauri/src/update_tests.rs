@@ -192,3 +192,38 @@ fn status_is_flat_for_the_interface() {
     let v = serde_json::to_value(s).unwrap();
     assert_eq!((&v["phase"], &v["received"], &v["total"]), (&"downloading".into(), &1.into(), &serde_json::Value::Null));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_appimage_is_replaced_whole_or_not_at_all() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("trinetra-appimage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = dir.join("Trinetra.AppImage");
+    std::fs::write(&app, b"\x7fELF old").unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    replace_appimage(&app, b"not a program").unwrap_err();
+    assert_eq!(std::fs::read(&app).unwrap(), b"\x7fELF old");
+    // left behind by an update that was interrupted while writing
+    std::fs::write(dir.join("Trinetra.AppImage.update"), b"\x7fELF hal").unwrap();
+    replace_appimage(&app, b"\x7fELF new").unwrap();
+    assert_eq!(std::fs::read(&app).unwrap(), b"\x7fELF new");
+    assert_eq!(std::fs::metadata(&app).unwrap().permissions().mode() & 0o777, 0o755, "still a program");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left behind");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Both official feeds over the internet, with this system's certificates. Before the first
+/// release they don't exist; any answer from the server shows that the connection works.
+#[test]
+#[ignore = "contacts github.com"]
+fn live_official_feeds_are_reachable_over_https() {
+    for config in [include_str!("../tauri.release.stable.conf.json"), include_str!("../tauri.release.preview.conf.json")] {
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        let url: Url = config["plugins"]["updater"]["endpoints"][0].as_str().unwrap().parse().unwrap();
+        let got = tauri::async_runtime::block_on(get(url.clone(), MAX_FEED_BYTES, FEED_TIMEOUT, |_, _| true));
+        println!("{url}: {:?}", got.as_ref().map(Vec::len));
+        assert!(got.as_ref().map_or_else(|e| e.contains("(404)"), |_| true), "{got:?}");
+    }
+}

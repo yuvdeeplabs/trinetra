@@ -16,6 +16,8 @@ serde_json = "1"
 ai = ["trinetra_core/ai"]
 # In-app updates (off by default; turned on by tauri.release.*.conf.json, which also hold the key and feed)
 updater = ["dep:tauri-plugin-updater", "dep:reqwest"]
+# For the automated update test only, never in a release: remote control, and a feed on this computer
+update-test = ["updater"]
 
 [dependencies]
 trinetra_core = { package = "sniffnet", path = "../.." }

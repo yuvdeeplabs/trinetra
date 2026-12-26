@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "build": { "features": ["updater"] },
+  "build": { "features": ["ai", "updater"] },
   "plugins": {
     "updater": {
       "channel": "stable",

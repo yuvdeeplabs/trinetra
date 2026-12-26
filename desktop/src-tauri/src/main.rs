@@ -12,6 +12,8 @@ mod cmd_ux;
 mod glance;
 #[cfg(feature = "updater")]
 mod update;
+#[cfg(feature = "update-test")]
+mod update_control;
 
 use base64::Engine as _;
 use tauri::Manager as _;
@@ -366,6 +368,8 @@ fn main() {
             start_heartbeat(app.handle().clone());
             #[cfg(feature = "updater")]
             update::start_auto(app.handle().clone());
+            #[cfg(feature = "update-test")]
+            update_control::start(app.handle().clone());
             remove_companion_registration(app.handle());
             Ok(())
         })

@@ -1,0 +1,176 @@
+name: updater-ci
+
+# Validates in-app updates on Windows, Linux and macOS, in release mode, with keys made for the run and
+# thrown away with it. Publishes nothing: read-only token, no secrets, no packages kept.
+# See docs/AUTO-UPDATE.md, "CI".
+on:
+  push:
+    branches: [feature/native-self-update]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updater-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  guard:
+    name: Ordinary CI can't publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node packaging/check-workflows.mjs
+      - name: No signing key in the source
+        run: |
+          grep -q '"pubkey": ""' desktop/src-tauri/tauri.release.conf.json || echo "::notice::a production public key is configured"
+          # a minisign secret key, plain or in Tauri's base64
+          ! git grep -nIE 'untrusted comment: .*(secret|encrypted) key|dW50cnVzdGVkIGNvbW1lbnQ6IHJzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5' -- . ':!.github/workflows/updater-ci.yml'
+
+  tests:
+    name: Tests ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [Windows, Linux, macOS]
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/updater-setup
+        with:
+          cache: tests-${{ matrix.name }}
+      - name: Lints
+        shell: bash
+        run: |
+          mkdir -p desktop/dist
+          cargo clippy -p trinetra --features ai,updater,update-test -- -D warnings
+          cargo clippy -p trinetra --features ai,updater -- -D warnings
+      - name: Tests
+        shell: bash
+        run: |
+          cargo test -p trinetra --features ai,updater update::
+          cargo test -p trinetra --features ai,updater update::tests::live -- --ignored --nocapture
+
+  update:
+    name: Update ${{ matrix.name }} ${{ matrix.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [Windows, Linux, macOS]
+        channel: [preview, stable]
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/updater-setup
+        with:
+          cache: ${{ matrix.name }}
+          save-cache: ${{ matrix.channel == 'preview' }}
+      - name: The source of v0.5.0-rc.3, for its database format
+        run: git fetch --depth 1 origin tag v0.5.0-rc.3
+      - name: Build the two versions
+        shell: bash
+        run: node desktop/test/update/build.mjs "$CHANNEL" e2e
+      - name: Update, interrupt, refuse, recover
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a dbus-run-session -- node desktop/test/update/e2e.mjs e2e
+          else node desktop/test/update/e2e.mjs e2e; fi
+
+  # release.yml, step by step, with a throwaway key and without its last job
+  rehearsal:
+    name: Release rehearsal ${{ matrix.name }} ${{ matrix.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { channel: preview, name: Windows, os: windows-latest }
+          - { channel: preview, name: Linux, os: ubuntu-24.04 }
+          - { channel: preview, name: macOS, os: macos-latest, arch: aarch64 }
+          - { channel: stable, name: Windows, os: windows-latest }
+          - { channel: stable, name: Linux, os: ubuntu-24.04 }
+          - { channel: stable, name: macOS, os: macos-latest, arch: aarch64 }
+          - { channel: preview, name: Intel Mac, os: macos-latest, arch: x64, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      OUT: target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/updater-setup
+        with:
+          cache: ${{ matrix.target || matrix.name }}
+          save-cache: ${{ matrix.target != '' }}
+          target: ${{ matrix.target }}
+      - name: "a release without a key is refused"
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          git diff --exit-code
+          if node packaging/release.mjs check "$CHANNEL" "v$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"; then echo "::error::release.mjs accepted it"; exit 1; fi
+          export TAURI_CONFIG=$(node -p "JSON.stringify(require('./desktop/src-tauri/tauri.release.conf.json'))")
+          if cargo build --release -p trinetra --features ai,updater > refused.log 2>&1; then echo "::error::it was built"; exit 1; fi
+          grep "without the public signing key" refused.log
+      - name: "official packages"
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          tag=$(node desktop/test/update/rehearse.mjs "$CHANNEL" e2e/key.pub)
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          node packaging/release.mjs check "$CHANNEL" "$tag"
+          rm -rf "$OUT/bundle"
+          (cd desktop && npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --config src-tauri/tauri.release.conf.json --config "src-tauri/tauri.release.$CHANNEL.conf.json")
+          bash packaging/release-collect.sh "$CHANNEL" "$OUT" "${{ matrix.arch }}"
+      - name: "signatures and feed"
+        if: ${{ !cancelled() && env.TAG != '' }}
+        shell: bash
+        run: |
+          v=${TAG#v}
+          case "$RUNNER_OS" in
+            Windows) package="windows-x86_64=release/Trinetra_${v}_x64-setup.exe" ;;
+            Linux) package="linux-x86_64=release/Trinetra_${v}_amd64.AppImage" ;;
+            macOS) a=${{ matrix.arch }}; package="darwin-${a/x64/x86_64}=release/Trinetra_${v}_$a.app.tar.gz" ;;
+          esac
+          node packaging/release.mjs feed "$CHANNEL" "$TAG" - latest.json "$package"
+          grep '"url"' latest.json
+      - name: "the official program starts"
+        if: ${{ !cancelled() && env.TAG != '' && !matrix.target }}
+        shell: bash
+        run: |
+          app=target/release/trinetra; run=
+          [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a dbus-run-session --"
+          $run "$app" > started.log 2>&1 & p=$!
+          sleep 20
+          kill -0 $p || { echo "::error::it ended"; cat started.log; exit 1; }
+          case "$RUNNER_OS" in
+            Windows) log="$LOCALAPPDATA/app.trinetra.desktop/lifecycle.log" ;;
+            Linux) log=~/.local/share/app.trinetra.desktop/lifecycle.log ;;
+            macOS) log=~/Library/Application\ Support/app.trinetra.desktop/lifecycle.log ;;
+          esac
+          cat "$log"; grep -q "start:" "$log"; ! grep panic "$log"
+          kill $p || true

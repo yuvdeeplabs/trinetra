@@ -24,6 +24,7 @@ env:
 jobs:
   # Nothing is built unless the key, its password, the configuration and the versions fit together
   check:
+    if: github.repository == 'yuvdeeplabs/trinetra'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -96,32 +97,9 @@ jobs:
           npm ci
           npx tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} \
             --config src-tauri/tauri.release.conf.json --config "src-tauri/tauri.release.$CHANNEL.conf.json"
-      - name: The updater is in the program
+      - name: Check the program and collect the packages
         shell: bash
-        run: |
-          app=$OUT/trinetra; [ "$RUNNER_OS" = Windows ] && app=$app.exe
-          grep -aq "This build has no update key" "$app"
-          grep -aq "/updates-$CHANNEL/latest.json" "$app"
-      - name: Collect
-        shell: bash
-        run: |
-          mkdir release
-          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
-          case "$RUNNER_OS" in
-            Windows)
-              cp $OUT/bundle/nsis/*-setup.exe $OUT/bundle/nsis/*-setup.exe.sig release/
-              dir="Trinetra-$version-portable"; mkdir "$dir"
-              cp $OUT/trinetra.exe "$dir/"; cp packaging/windows/README-portable.txt "$dir/README.txt"
-              7z a "release/Trinetra_${version}_x64-portable.zip" "$dir" ;;
-            Linux)
-              cp $OUT/bundle/deb/*.deb $OUT/bundle/appimage/*.AppImage $OUT/bundle/appimage/*.AppImage.sig release/ ;;
-            macOS)
-              cp $OUT/bundle/dmg/*.dmg release/
-              # both architectures' archives have the same name
-              cp $OUT/bundle/macos/Trinetra.app.tar.gz "release/Trinetra_${version}_${{ matrix.arch }}.app.tar.gz"
-              cp $OUT/bundle/macos/Trinetra.app.tar.gz.sig "release/Trinetra_${version}_${{ matrix.arch }}.app.tar.gz.sig" ;;
-          esac
-          ls -l release
+        run: bash packaging/release-collect.sh "$CHANNEL" "$OUT" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.name }}

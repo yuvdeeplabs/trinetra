@@ -5,14 +5,20 @@ fn require_update_configuration() {
     let config: serde_json::Value = std::env::var("TAURI_CONFIG").ok().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
     let updater = &config["plugins"]["updater"];
     let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().trim().to_owned();
+    let test = std::env::var_os("CARGO_FEATURE_UPDATE_TEST").is_some();
+    let feed = if test { "http://127.0.0.1:" } else { "https://" };
     let missing = if text(&updater["pubkey"]).is_empty() {
         "the public signing key (plugins.updater.pubkey)"
-    } else if !text(&updater["endpoints"][0]).starts_with("https://") {
+    } else if !text(&updater["endpoints"][0]).starts_with(feed) {
         "an HTTPS feed address (plugins.updater.endpoints)"
     } else if !["stable", "preview"].contains(&text(&updater["channel"]).as_str()) {
         "the release channel (plugins.updater.channel)"
     } else if updater["requireSignedVersion"] != true {
         "requireSignedVersion"
+    } else if !test
+        && ["dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"].iter().any(|k| updater[k] == true)
+    {
+        "secure connections (a plugins.updater.dangerous... setting is on)"
     } else {
         return;
     };

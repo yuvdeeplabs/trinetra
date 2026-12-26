@@ -216,9 +216,9 @@ fn unavailable<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     }
 }
 
-/// HTTPS only; debug builds also accept this computer, for tests.
+/// HTTPS only; debug and test builds also accept this computer.
 fn secure(url: &Url) -> bool {
-    url.scheme() == "https" || (cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+    url.scheme() == "https" || (cfg!(any(debug_assertions, feature = "update-test")) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
 }
 
 /// GET with a size cap; `on_chunk` gets (bytes so far, announced size) and ends the transfer
@@ -367,7 +367,8 @@ async fn check(app: &AppHandle, auto: bool) -> Result<(), String> {
         let mut s = state.lock();
         match s.phase {
             Phase::Idle | Phase::UpToDate => {}
-            Phase::Available { .. } if !auto => {}
+            // from Ready too: the way on when the downloaded package can't be installed
+            Phase::Available { .. } | Phase::Ready { .. } if !auto => {}
             // already found, or being installed: nothing for an automatic check to add
             _ if auto => return Ok(()),
             _ => return Err("an update is already in progress".into()),
@@ -448,6 +449,42 @@ fn install(before: impl FnOnce() -> Result<(), String>, installer: impl FnOnce()
     installer()
 }
 
+/// Puts the verified package in place of this copy (on Windows: starts its installer and ends).
+fn replace_app(update: &Update, package: &[u8]) -> Result<(), String> {
+    // the plugin moves the AppImage away before it writes the new one, so an interruption
+    // in between would leave no app at all
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        return replace_appimage(Path::new(&appimage), package);
+    }
+    update.install(package).map_err(|e| e.to_string())
+}
+
+/// Written completely next to the old file, then renamed over it: whenever this is interrupted,
+/// the path holds either the old version or the new one.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn replace_appimage(appimage: &Path, package: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    if !package.starts_with(b"\x7fELF") {
+        return Err("the update is not an AppImage".into());
+    }
+    let mut name = appimage.file_name().ok_or("the AppImage has no name")?.to_owned();
+    name.push(".update");
+    let new = appimage.with_file_name(name);
+    let written = (|| {
+        let permissions = std::fs::metadata(appimage)?.permissions();
+        let mut file = std::fs::File::create(&new)?;
+        file.write_all(package)?;
+        file.set_permissions(permissions)?;
+        file.sync_all()?;
+        std::fs::rename(&new, appimage)
+    })();
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        e.to_string()
+    })
+}
+
 /// Installs the downloaded release and restarts. Doesn't return when it succeeds.
 #[tauri::command(async)]
 pub fn update_install(app: AppHandle) -> Result<Status, String> {
@@ -464,7 +501,7 @@ pub fn update_install(app: AppHandle) -> Result<Status, String> {
         s.phase = Phase::Installing { version: update.version.clone() };
         (update, package)
     };
-    let result = install(crate::before_update, || update.install(&package).map_err(|e| e.to_string()));
+    let result = install(crate::before_update, || replace_app(&update, &package));
     // Windows: only reached when the installer could not be started. If that was after
     // monitoring was shut down for it, only a restart brings the app back.
     let stopped = app.state::<State>().stopped.load(Ordering::Relaxed);

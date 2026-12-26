@@ -172,6 +172,7 @@ export default function Updates() {
                         <>
                             <p className="subtle">Monitoring stops for the moment it takes to install, and a packet recording is ended and saved. History and settings are kept.</p>
                             {button("Install and restart", "update_install")}
+                            {error && button("Check again", "update_check")}
                         </>
                     )}
                 </>
