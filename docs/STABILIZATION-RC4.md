@@ -40,6 +40,8 @@ Bindu changes and Phase 0 are suspended.
 | Two lints new in Rust 1.101 (CI's stable) | Equivalent rewrites in `report/get_report_entries.rs` and `ai/gpu.rs` | `475a1a4` |
 | Packet Lab recording lost its end on exit | Found on `feature/native-self-update` (`7f7fa06`), cherry-picked alone. Leaving the app never closed a full-packet recording, so up to 256 KB of buffered packets (about a second) and frames still queued for the decoder were lost; errors from the last write were ignored. Every graceful end (stop, quit, restart, sign-out) now waits up to 2 s for the queue, writes the buffer, cuts off a half-written packet, syncs and closes. A failure is shown and retried, with the packets kept in memory. A recording started in the same second as the previous one no longer fails on the file name | `be76a2a` (`packets::tests`: +4, including the whole capture thread to queue to file path) |
 | Resource history never pruned in release builds | Found on `feature/native-self-update` (`c16f277`, `4246643` after that branch's rebase; same patch), cherry-picked alone. The first "an hour has passed" check subtracted `i64::MIN`: release builds (no overflow checks) wrapped to a negative number, so `sys_minute` and `hw_minute` in `ai.sqlite` grew without the documented 14-day limit; debug builds panicked and ended the resource thread. Now pruned at start, then hourly. Reviewed: it deletes only those two tables, by minute, against `HISTORY_DAYS` (14, not user-configurable); bandwidth accounting and history are separate files. After the clock is set back, pruning pauses until an hour past the last one; a clock set forward prunes against the later time (as before) | `ffd2aa1`, test `daa66d5` (isolated database file: only expired resource rows go, other tables and a bandwidth database untouched; clock set back) |
+| False "recording stopped responding" after a wake | The heartbeat is judged on a monotonic clock that keeps running in Windows sleep, so for up to 15 s after a wake the status suggested a restart. A too-old beat is now reported only when it stays unchanged 30 s after it is first seen; a worker that really stopped is still reported, at most 30 s later | `7ed70ca` (`worker_tests`: wake, second wake, silent worker after a wake, stall then recovery) |
+| A clock jumping forward deleted resource history | Pruning cut 14 days before the wall clock, so a clock set a year ahead deleted every resource and network-health minute. The first cut of a run is limited by the newest stored minute, later cuts by the monotonic time since then; a clock set back only cuts less. Rows are kept at most about twice the retention after a long time off, never deleted early | `03232a5` (`a_clock_jumping_forward_does_not_delete_history_early`) |
 | Endurance harness judged a wake as a stall | The period is active time (suspension measured at every 15 s step and added, up to three times the period); after a wake the worker has 45 s to resume before its health is judged; too little active time fails the run | `4ae0675` |
 
 ## rc.3 database migration
@@ -176,9 +178,8 @@ with only about 3 hours active (22:23 to about 01:20; the worker kept sampling f
 Harness fixed in `4ae0675`. The second run (`c45b467`, old harness) ended the same way after 53,846 s: its comparison is
 invalid as already noted.
 
-**Product defect, open, to be corrected:** for up to one worker iteration (15 s) after a wake, the accounting status
-says bandwidth recording stopped responding and suggests a restart. It clears by itself, but the message is false. The
-heartbeat (`accounting::health`, `STALL_SECS`) is measured on a clock that keeps running in standby.
+**Product defect, corrected in `7ed70ca`:** for up to one worker iteration (15 s) after a wake, the accounting status
+said bandwidth recording stopped responding and suggested a restart.
 
 **Terminations:** at 23:48:34 the second canary received `CTRL_CLOSE` (which can't be ignored), with no standby; just
 before it, other console programs (`rustc`, `node`, `cmd`, `conhost`) had started. The hidden scheduled-task consoles
@@ -217,3 +218,49 @@ measures the shipped rc.3 app as used day to day, not rc.4 code.
   arm64; that is a CI machine, not a desktop with real traffic.
 - An rc.3 build run on this database after rc.4 cannot see the new counted set: a bucket it counts after the clock
   was set back may be counted twice by rc.3 itself. rc.4 adopts what rc.3 counted, but can't undo that.
+
+## Fourth 8-hour run and desktop resource test (December 25 to 26)
+
+**Run 4 (`34e49cb`, 19:59:46 to 04:02:54): FAIL by its criteria, from memory exhaustion outside Trinetra.** Sleep
+prevention worked: 28,974 s active, 0 s suspended, the keeper held the request on AC throughout and released it at
+the end. The 24-hour run was correctly not started.
+
+| Measure | Result |
+|---|---|
+| Report vs counters (after the final flush) | 3,447,738,336 B vs 3,447,741,097 B: 2,761 B (0.00008 %) below |
+| CPU (one core) | average 0.03 %, peak 0.09 % |
+| Memory (resident) | 14.6 to 18.4 MiB before the starvation; no growth |
+| Database plus WAL | 4.19 MB from about 3.5 hours on, unchanged to the end: the WAL levelled off as expected |
+| Rejected samples | 0 |
+| The 4 problems | Two stalls: at 17,623 s the last sample was 242 s old, at 19,073 s 660 s old. Windows logged low virtual memory at 00:45:18 (Resource-Exhaustion-Detector 2004, `llama-server.exe` about 19 GB, not part of Trinetra). Every process was starved: the test's resident memory fell to 0.4 MB (paged out), its own rows came 514 s and 850 s apart instead of 300 s, and the separate desktop sampler has gaps of 320 s and 978 s at the same times. The worker reported the stall truthfully, resumed without help and lost nothing |
+
+**Desktop resource test (installed v0.5.0-rc.3, not rc.4 code), 8.0 hours, window closed (tray) except once:**
+
+| Measure | `trinetra.exe` alone (450 samples) |
+|---|---|
+| CPU (one core) | average 2.35 %, peak 7.9 % |
+| Private memory | 99.7 to 107.3 MB; first hour 106.2, last 40 minutes 104.4: no growth |
+| Working set | 18.5 to 79.8 MB (trimmed under the memory pressure) |
+| Handles, threads | 665 to 812 (average 706), 46 to 49 |
+| Data folder | 37.45 to 37.71 MB (+0.26 MB in 8 hours) |
+
+With the window open (one sample, 21:07): 7 processes (the app and 6 WebView2), 456 MB working set, 829 MB private,
+3,869 handles, 256 threads, 17 % CPU. WebView2 exists only while the window is open, so the tray figures above are
+the app's background cost. These rc.3 numbers are the shipped desktop app; the endurance figures are the rc.4 engine.
+
+## Release readiness (December 26)
+
+**Not ready.** The code corrections are complete and pass CI; one valid 8-hour run is missing.
+
+- **Blockers:** an 8-hour run that passes at `03232a5` or later (the stall fix changes the accounting status code),
+  with no other heavy memory load on the machine; then the 24-hour run.
+- **Tested binary vs HEAD:** the endurance binary is `34e49cb`. Since then: `ffd2aa1` and `03232a5` (resource
+  history), `daa66d5` (tests), `7ed70ca` (accounting status after a wake), documentation.
+- **Platforms:** Windows tested on this machine; Linux and macOS arm64 tested in CI (unit tests, build, Clippy) only.
+  Not run: a Linux desktop with eBPF and real traffic, a macOS desktop, an Intel Mac (compile check only).
+- **To produce rc.4 artifacts:** version to `0.5.0-rc.4` (workspace and desktop `Cargo.toml`, `tauri.conf.json`),
+  release notes, the Windows installer build at the approved commit, and the owner's approval for the tag and the
+  pre-release. Installers remain unsigned (no certificate).
+- **Towards rc.5:** bring in `feature/native-self-update` by review after rc.4 is tagged (its two isolated fixes are
+  already here), test an update from rc.4 to rc.5 on Windows, then decide on signing, which in-place updates need on
+  Windows and macOS.
