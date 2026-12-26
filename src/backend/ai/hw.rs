@@ -834,6 +834,42 @@ mod tests {
         assert!(prune_due(None, now), "at start");
         assert!(!prune_due(Some(now), now + 59));
         assert!(prune_due(Some(now), now + 60));
+        // clock set back a day: no pruning until an hour past the last one, then it resumes
+        assert!(!prune_due(Some(now), now - 1_440));
+        assert!(prune_due(Some(now - 1_440), now - 1_440 + 60));
+    }
+
+    /// On a database file of its own: only resource minutes older than the retention go; the
+    /// other tables of `ai.sqlite` and a separate bandwidth database are not touched.
+    #[test]
+    fn pruning_deletes_only_expired_resource_minutes() {
+        let dir = std::env::temp_dir().join(format!("trinetra-hw-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 29_970_000;
+        let keep_from = now - HISTORY_DAYS * 1_440;
+        let c = rusqlite::Connection::open(dir.join("ai.sqlite")).unwrap();
+        schema(&c).unwrap();
+        c.execute_batch("create table other(minute integer); insert into other values (1), (2);").unwrap();
+        for m in [1, keep_from - 1, keep_from, now - 60, now] {
+            c.execute("insert into sys_minute(minute, samples) values (?1, 1)", [m]).unwrap();
+            c.execute("insert into hw_minute(minute, hwid, name, samples) values (?1, 'g', 'gpu', 1)", [m]).unwrap();
+        }
+        let bandwidth = rusqlite::Connection::open(dir.join("accounting.sqlite")).unwrap();
+        bandwidth.execute_batch("create table five_min(minute integer); insert into five_min values (1), (2);").unwrap();
+        assert!(prune_due(None, now));
+        prune_minutes(&c, now);
+        let minutes = |t: &str| -> Vec<i64> {
+            let mut st = c.prepare(&format!("select minute from {t} order by minute")).unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert_eq!(minutes("sys_minute"), [keep_from, now - 60, now]);
+        assert_eq!(minutes("hw_minute"), [keep_from, now - 60, now]);
+        assert_eq!(minutes("other"), [1, 2]);
+        let n: i64 = bandwidth.query_row("select count(*) from five_min", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        drop((c, bandwidth));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
