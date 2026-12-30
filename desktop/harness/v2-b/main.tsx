@@ -84,7 +84,7 @@ function Page() {
     <main className="content" style={{ height: "100vh" }}>
       <div className="page">
         {view === "tokens" && <Tokens onSession={(s) => (setId(s), setView("session"))} onApp={note("app")} />}
-        {view === "session" && <Session id={id} onBack={() => setView("tokens")} onApp={note("app")} />}
+        {view === "session" && <Session id={id} onApp={note("app")} />}
         {view === "insights" && <Insights onLink={note("link")} />}
         {view === "settings" && <AiIntegration />}
       </div>

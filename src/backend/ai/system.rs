@@ -778,7 +778,23 @@ pub struct Explore {
     pub files: Vec<super::files::FileEvent>,
     pub tokens: Option<tokens::query::Tok>,
     pub insights: Vec<super::insights::Insight>,
+    /// Where its traffic went, most first (None: its traffic can't be told from other programs')
+    pub destinations: Option<Vec<Destination>>,
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Destination {
+    /// "network" or "service"
+    pub kind: &'static str,
+    /// Empty: not identified
+    pub name: String,
+    pub asn: Option<String>,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+}
+
+const MAX_DESTINATIONS: usize = 200;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -852,6 +868,32 @@ impl Monitor {
             e.1 += a.bandwidth.rate_out as f64;
         }
         out
+    }
+
+    /// Networks and services one program exchanged data with, from the 5-minute history.
+    /// `net_id`: its id there while it runs; otherwise the only recorded program of that name.
+    fn destinations(&self, app: &AppRow, net_id: Option<&str>, from_ms: i64, to_ms: i64) -> Option<Vec<Destination>> {
+        let bounds = [from_ms / 1000 - 299, (to_ms / 1000).max(from_ms / 1000 + 1)];
+        let state = self.lock();
+        let id = net_id.map(str::to_owned).or_else(|| {
+            let meta = state.history.app_meta();
+            let mut same = meta.iter().filter(|(k, m)| **k == app.id || m.0 == app.name).map(|(k, _)| k.clone());
+            let first = same.next();
+            first.filter(|_| same.next().is_none())
+        })?;
+        let mut out: Vec<Destination> = [("network", history::Pair::AppNetwork), ("service", history::Pair::AppService)]
+            .into_iter()
+            .flat_map(|(kind, pair)| state.history.usage(pair, &bounds).cells.into_iter().map(move |c| (kind, c)))
+            .filter(|(_, c)| c.a == id)
+            .map(|(kind, c)| {
+                let network = kind == "network";
+                Destination { kind, name: if network { c.label } else { c.b.clone() }, asn: (network && !c.b.is_empty()).then_some(c.b), bytes_in: c.bytes_in, bytes_out: c.bytes_out }
+            })
+            .collect();
+        drop(state);
+        out.sort_by_key(|d| std::cmp::Reverse(d.bytes_in + d.bytes_out));
+        out.truncate(MAX_DESTINATIONS);
+        Some(out)
     }
 
     /// The id used here for each of the network view's applications that runs now.
@@ -932,8 +974,10 @@ impl Monitor {
                 files: vec![],
                 tokens: None,
                 insights: vec![],
+                destinations: None,
             }
         };
+        x.destinations = self.destinations(&x.app, net.get(&x.app.id).map(|n| n.2.as_str()), from_ms, to_ms);
         if let Some((i, o, _)) = net.get(&x.app.id) {
             (x.app.net_in_bps, x.app.net_out_bps) = (Some(*i), Some(*o));
         }

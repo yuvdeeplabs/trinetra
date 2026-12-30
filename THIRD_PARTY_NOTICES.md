@@ -89,6 +89,9 @@ system's GPU performance counters. For NVIDIA GPUs it loads the driver's own NVM
 time if present (not bundled, not linked); only if that fails does it start `nvidia-smi` (installed
 with NVIDIA's driver) as a separate, hidden program. No vendor SDK is linked.
 
+The local AI gateway adds `hyper-rustls` and `rustls` (Apache-2.0, ISC or MIT). File activity adds
+`notify` (CC0-1.0) with `inotify` (ISC, Linux) and `kqueue` (MIT, macOS). `memchr` (Unlicense or MIT).
+
 ## Frontend packages (bundled into the app's interface)
 React and React DOM (MIT), `@tauri-apps/api` (Apache-2.0 OR MIT).
 

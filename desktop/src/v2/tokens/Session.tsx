@@ -10,12 +10,11 @@ import { Legend, MixBar, StackChart, useHidden, useWidth, type Column } from "./
 import { Failed, Figure, reasoningRow } from "./Tokens";
 import "./tokens.css";
 
-export default function Session({ id, onBack, onApp }: { id: string; onBack: () => void; onApp: (id: string) => void }) {
+export default function Session({ id, onApp }: { id: string; onApp: (id: string) => void }) {
   const live = useLivePoll<{ id: string; d: SessionDetail }>(async () => ({ id, d: await tokSession(id) }), [id], 15_000);
   const d = live.value?.id === id ? live.value.d : undefined;
   return (
     <div className="v2 tk">
-      <button className="v2-link" onClick={onBack}>← Tokens</button>
       {live.error && <Failed what={d ? "The session could not be refreshed; the last state is shown." : "The session can't be read."} error={live.error} retry={live.refresh} />}
       {!d && !live.error && <p className="v2-dim">Loading…</p>}
       {d && <Detail d={d} onApp={onApp} />}

@@ -21,7 +21,8 @@ Tested: ran on real hardware or a CI machine. Supported: implemented, not yet ru
 - **Program files:** without administrator rights Windows gives the path of fewer than half of the processes.
   The others are named by their process name.
 - **Publisher and version** are what the file declares. The signature is not checked.
-- **GPU memory per program can add up to more than the card has:** Windows counts shared surfaces once per program.
+- **GPU memory per program can add up to more than the card has:** Windows counts shared surfaces once per program. A program's
+  figure above what the whole card has in use (the desktop compositor's often is) is shown as unknown.
 - **Memory:** what is in use is split into programs' own memory, compressed memory, kernel memory and memory
   waiting to be written. The rest is shared libraries, mapped files, GPU memory in RAM, page tables and
   drivers. Windows lists those only for administrators, so it is shown as one line.

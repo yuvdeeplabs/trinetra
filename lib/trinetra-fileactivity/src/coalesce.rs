@@ -1,12 +1,14 @@
 //! Turns raw notifications into changes. Pure: time is a parameter and nothing touches the disk.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::Op;
 use crate::rules::fold;
 
 /// Paths waiting for their window to end; beyond this the oldest is released early.
 const MAX_PENDING: usize = 10_000;
+/// Files remembered as existing.
+const MAX_KNOWN: usize = 10_000;
 /// Unmatched rename sources.
 const MAX_FROM: usize = 1_024;
 
@@ -62,6 +64,10 @@ pub(crate) struct Coalescer {
     sources: VecDeque<Source>,
     ready: Vec<Change>,
     seq: u64,
+    /// Files created or renamed here and not gone since. macOS repeats "created" with every later
+    /// change of a file for a while: for one of these it means a change.
+    known: HashSet<String>,
+    known_order: VecDeque<String>,
     /// Files created and deleted within one window.
     pub temporary: u64,
 }
@@ -75,6 +81,8 @@ impl Coalescer {
             sources: VecDeque::new(),
             ready: Vec::new(),
             seq: 0,
+            known: HashSet::new(),
+            known_order: VecDeque::new(),
             temporary: 0,
         }
     }
@@ -175,6 +183,23 @@ impl Coalescer {
         );
     }
 
+    fn remember(&mut self, key: String) {
+        if self.known_order.len() >= MAX_KNOWN
+            && let Some(old) = self.known_order.pop_front()
+        {
+            self.known.remove(&old);
+        }
+        if self.known.insert(key.clone()) {
+            self.known_order.push_back(key);
+        }
+    }
+
+    fn forget(&mut self, key: &str) {
+        if self.known.remove(key) {
+            self.known_order.retain(|k| k != key);
+        }
+    }
+
     fn fresh(&mut self, op: Op, path: String, from: Option<String>, now: u64, t_ms: i64) {
         self.insert(
             Change {
@@ -189,7 +214,12 @@ impl Coalescer {
     }
 
     fn create(&mut self, path: String, now: u64, t_ms: i64) {
-        match self.pending.get_mut(&fold(&path)) {
+        let key = fold(&path);
+        if self.known.contains(&key) && !self.pending.contains_key(&key) {
+            return self.modify(path, now, t_ms);
+        }
+        self.remember(key.clone());
+        match self.pending.get_mut(&key) {
             Some(p) => {
                 // deleted and written again: replaced
                 if p.change.op == Op::Delete {
@@ -218,6 +248,7 @@ impl Coalescer {
 
     fn remove(&mut self, path: String, now: u64, t_ms: i64) {
         let key = fold(&path);
+        self.forget(&key);
         match self.pending.get_mut(&key) {
             Some(p) => match p.change.op {
                 Op::Create => {
@@ -240,6 +271,8 @@ impl Coalescer {
 
     fn rename(&mut self, from: String, to: String, now: u64, t_ms: i64) {
         let old = fold(&from);
+        self.forget(&old);
+        let new = fold(&to);
         let was = self.pending.get(&old).map(|p| p.change.op);
         let saving = scratch(&from) && !scratch(&to);
         if was == Some(Op::Create) || saving {
@@ -282,6 +315,7 @@ impl Coalescer {
             };
             self.insert(change, now);
         }
+        self.remember(new);
     }
 }
 
@@ -443,5 +477,24 @@ mod tests {
             c.push(Remove(s("t")), 0, 0);
         }
         assert!(c.order.len() <= 2 * MAX_PENDING);
+    }
+
+    #[test]
+    fn a_repeated_created_flag_is_a_change() {
+        let mut c = Coalescer::new(10);
+        let ops = |c: &mut Coalescer, raw: Vec<Raw>, now: u64| -> Vec<(Op, String)> {
+            for r in raw {
+                c.push(r, now, 0);
+            }
+            c.flush(now + 10).into_iter().map(|x| (x.op, x.path)).collect()
+        };
+        let p = |s: &str| s.to_string();
+        assert_eq!(ops(&mut c, vec![Create(p("/a")), Modify(p("/a"))], 0), [(Op::Create, p("/a"))]);
+        // as macOS reports a later write, a rename and a deletion
+        assert_eq!(ops(&mut c, vec![Create(p("/a")), Modify(p("/a"))], 100), [(Op::Modify, p("/a"))]);
+        assert_eq!(ops(&mut c, vec![Create(p("/a")), From(p("/a"), None), To(p("/b"), None)], 200), [(Op::Rename, p("/b"))]);
+        assert_eq!(ops(&mut c, vec![Create(p("/b")), Remove(p("/b"))], 300), [(Op::Delete, p("/b"))]);
+        // really new again
+        assert_eq!(ops(&mut c, vec![Create(p("/b"))], 400), [(Op::Create, p("/b"))]);
     }
 }

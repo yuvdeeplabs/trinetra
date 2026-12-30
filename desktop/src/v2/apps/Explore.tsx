@@ -2,10 +2,10 @@
 // findings, all for the same period.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLivePoll } from "../../glance/live";
-import { appExplore, type AppExplore as Data, type FileEvent, type Insight, type ProcRow, type Tok } from "../api";
+import { appExplore, type AppExplore as Data, type Destination, type FileEvent, type Insight, type ProcRow, type Tok } from "../api";
 import { Links, Models, SHARED_VRAM } from "../now/details";
 import { appDisk } from "../now/resources";
-import { BarRow, Empty, Evidence, Facts, Segments, Table, TimeChart, fmtDateTime, fmtDuration, fmtMb, fmtNum, fmtPct, fmtRange, fmtRate, fmtTokens, fmtUsd, type Column, type Range, type Series, type Unit } from "../parts";
+import { BarRow, Empty, Evidence, Facts, Segments, Table, TimeChart, fmtBytes, fmtDateTime, fmtDuration, fmtMb, fmtNum, fmtPct, fmtRange, fmtRate, fmtTokens, fmtUsd, type Column, type Range, type Series, type Unit } from "../parts";
 import "./apps.css";
 
 export interface AppExploreProps {
@@ -18,7 +18,7 @@ export interface AppExploreProps {
   onRange: (fromMs: number, toMs: number) => void;
   onAddress: (address: string) => void;
 }
-type Tab = "overview" | "processes" | "links" | "cpu" | "gpu" | "files" | "ai" | "insights";
+type Tab = "overview" | "processes" | "links" | "network" | "cpu" | "gpu" | "files" | "ai" | "insights";
 const SPANS = [
   { id: "900000", label: "15 min" },
   { id: "3600000", label: "1 h" },
@@ -67,6 +67,7 @@ export default function AppExplore(p: AppExploreProps) {
     { id: "overview", label: "Overview" },
     { id: "processes", label: `Processes${n(d.procs.length)}` },
     { id: "links", label: `Dependencies${n(d.links.length)}` },
+    { id: "network", label: "Network" },
     { id: "cpu", label: "CPU and memory" },
     { id: "gpu", label: "GPU" },
     { id: "files", label: `Files${n(d.files.length)}` },
@@ -95,6 +96,7 @@ export default function AppExplore(p: AppExploreProps) {
         {tab === "overview" && <Overview d={d} />}
         {tab === "processes" && <Processes procs={d.procs} />}
         {tab === "links" && <Dependencies d={d} onApp={openApp} />}
+        {tab === "network" && <Network list={d.destinations} />}
         {tab === "cpu" && <Minutes d={d} range={range} onRange={zoom} onHistory={p.onHistory} which="cpu" />}
         {tab === "gpu" && <Minutes d={d} range={range} onRange={zoom} onHistory={p.onHistory} which="gpu" />}
         {tab === "files" && <Files files={d.files} onSession={p.onSession} />}
@@ -166,6 +168,33 @@ function Processes({ procs }: { procs: ProcRow[] }) {
           {procs.filter((p) => p.vramMb).length > 1 && ` ${SHARED_VRAM}`}
         </p>
       )}
+    </>
+  );
+}
+
+const destName = (d: Destination) => d.name || (d.asn ? d.asn : "Not identified");
+const DEST: Column<Destination>[] = [
+  { key: "name", label: "Name", value: destName, render: (d) => <>{destName(d)}{d.name && d.asn ? <span className="v2-dim"> {d.asn}</span> : null}</> },
+  { key: "in", label: "Received", value: (d) => d.bytesIn, render: (d) => fmtBytes(d.bytesIn) },
+  { key: "out", label: "Sent", value: (d) => d.bytesOut, render: (d) => fmtBytes(d.bytesOut) },
+];
+
+function Network({ list }: { list: Destination[] | null }) {
+  if (!list)
+    return <Empty compact title="This program's traffic can't be told apart">Several applications share its program file, or none of its traffic has been recorded. Live Sessions in Tools lists every connection.</Empty>;
+  const of = (kind: Destination["kind"]) => list.filter((d) => d.kind === kind);
+  const key = (d: Destination) => `${d.kind} ${d.asn} ${d.name}`;
+  return (
+    <>
+      <section className="v2-section">
+        <h2>Networks it exchanged data with</h2>
+        <Table label="Networks" rows={of("network")} rowKey={key} columns={DEST} defaultSort={{ key: "in", dir: "desc" }} empty={<Empty compact title="No traffic recorded in this period">Traffic is stored in steps of 5 minutes.</Empty>} />
+      </section>
+      <section className="v2-section">
+        <h2>Services</h2>
+        <Table label="Services" rows={of("service")} rowKey={key} columns={DEST} defaultSort={{ key: "in", dir: "desc" }} empty={<Empty compact title="No service recognised in this period">The networks above still show where the traffic went.</Empty>} />
+        <p className="v2-note">Stored in steps of 5 minutes. A network is who the address belongs to; it isn't proof of who runs the service, and says nothing about intent.</p>
+      </section>
     </>
   );
 }

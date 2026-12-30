@@ -304,6 +304,16 @@ export interface AppExplore {
   files: FileEvent[];
   tokens: Tok | null;
   insights: Insight[];
+  /** null: its traffic can't be told from other programs' */
+  destinations: Destination[] | null;
+}
+export interface Destination {
+  kind: "network" | "service";
+  /** empty: not identified */
+  name: string;
+  asn: string | null;
+  bytesIn: number;
+  bytesOut: number;
 }
 /** `sinceMs`: only points after it (0 = the last 15 minutes) */
 export const systemNow = (sinceMs: number) => invoke<SystemNow>("system_now", { sinceMs });

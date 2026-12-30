@@ -52,7 +52,7 @@ export default function V2Page({ frame, notice }: { frame: Frame; notice?: React
       page = frame.v2 ? <Program key={frame.v2} id={frame.v2} period={frame.period} /> : <AppsList onApp={app} />;
       break;
     case "tokens":
-      page = frame.v2 ? <Session id={frame.v2} onBack={nav.back} onApp={app} /> : <Tokens onSession={session} onApp={app} />;
+      page = frame.v2 ? <Session id={frame.v2} onApp={app} /> : <Tokens onSession={session} onApp={app} />;
       break;
     case "explore":
       page = <History from={frame.period} onApp={(v2, a, b) => nav.push({ section: "programs", v2, period: [a, b] })} onProject={() => nav.push({ section: "tokens" })} onInsight={() => nav.push({ section: "insights" })} />;

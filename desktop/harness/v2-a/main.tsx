@@ -89,6 +89,7 @@ function explore(id: string, from: number, to: number): Explored {
   return {
     app: few ? { ...a, publisher: null, version: null, exe: null } : a, users: few ? [] : ["DESKTOP\\someone"], startedMs: few ? null : now - 9_300_000, path: few ? null : a.exe,
     procs: few ? [] : Array.from({ length: count }, (_, i) => ({ id: `p${i}`, pid: 4000 + i * 88, parentId: i === 0 ? "outside" : i === 23 ? null : `p${i < 4 ? 0 : i % 3 === 0 ? i - 2 : (i % 3) + 1}`, name: i ? (i % 3 ? "helper.exe" : "renderer.exe") : `${a.name}.exe`, exe: a.exe, user: "DESKTOP\\someone", startedMs: now - 9_300_000 + i * 60_000, services: i === 2 ? ["ExampleUpdate", "ExampleSync"] : [], cpuPct: Math.max(0, 5 / (i + 1) + 0.4 * wave(now, i)), privateMb: 900 / (i + 1) + 20, wsMb: 1000 / (i + 1), gpuPct: i === 1 ? 88 : i > 6 ? null : 0, vramMb: i === 1 ? 10_600 : i > 6 ? null : 0, gpuSharedMb: null, readBps: i ? 0 : 412_000, writeBps: i ? 1200 * i : 96_000 })),
+    destinations: few ? null : [],
     links: few ? [] : s.links, models: few ? [] : s.models,
     minutes: few ? [] : Array.from({ length: Math.min(1440, Math.floor((to - from) / 60_000)) }, (_, i) => { const t = from + i * 60_000; return i % 90 > 80 ? [t, null, null, null, null, null] : [t, cl(8 + 7 * wave(t / 20, 1)), 1300 + 400 * wave(t / 60, 2), cl(40 + 50 * wave(t / 30, 3)), 9000 + 1800 * wave(t / 50, 3), Math.max(0, 700_000 * (1 + wave(t / 20, 5)))]; }),
     files: few ? [] : [
