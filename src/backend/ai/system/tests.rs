@@ -62,8 +62,9 @@ fn minutes_hours_and_a_clock_ahead() {
     let hour: (f64, f64) = s.db.query_row("select cpu, mem from app_use where span = 3600", [], |r| Ok((r.get(0)?, r.get(1)?))).expect("hour");
     assert_eq!(hour, (10.0, 100.0), "half an hour of 20 % is 10 % of the hour; memory is averaged while it ran");
     let n = |q: &str| s.db.query_row(q, [], |r| r.get::<_, i64>(0)).expect("count");
+    s.db.execute("insert into sys_use(span,t,n,cpu,cpu_max) values(60,?1,30,10,50)", [now + 300 * 86_400 - 60]).expect("row");
     s.roll(now + 300 * 86_400).expect("roll");
-    assert_eq!(n("select count(*) from sys_use where span = 60"), 60, "a jump ahead deletes nothing");
+    assert_eq!(n("select count(*) from sys_use where span = 60"), 61, "a jump ahead deletes nothing");
 }
 
 #[test]
@@ -72,6 +73,28 @@ fn bins_follow_the_stored_resolution() {
     assert_eq!(bin_width(now - 3600, now, 60, now), (60, 60));
     assert_eq!(bin_width(now - 86_400, now, 300, now), (60, 300));
     assert_eq!(bin_width(now - 30 * 86_400, now, 300, now), (3600, 10_800));
+}
+
+#[test]
+fn a_minute_is_handed_over_and_stored() {
+    let mut store = Store::open(std::path::Path::new(":memory:")).expect("db");
+    let mut s = Sys { apps: vec![AppRow { id: "a".into(), name: "A".into(), cpu_pct: Some(50.0), ..AppRow::default() }], ..Sys::default() };
+    s.points.push_back(vec![Some(0.0), Some(20.0), None, None, None, None, None]);
+    let (mut m, mut rolled) = (Minute::default(), 0);
+    let at = |s: &mut Sys, ts_ms: i64| {
+        let mut x = pi::Sample::default();
+        x.ts_ms = ts_ms;
+        s.sample = Some(x);
+    };
+    at(&mut s, 600_000);
+    assert!(m.add(&s).is_none());
+    at(&mut s, 602_000);
+    assert!(m.add(&s).is_none());
+    at(&mut s, 660_000);
+    m.add(&s).expect("the first minute").write(Some(&mut store), &mut rolled);
+    let row: (i64, i64, f64, Option<f64>) = store.db.query_row("select t, n, cpu, mem from sys_use", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).expect("row");
+    assert_eq!(row, (600, 2, 20.0, None), "memory wasn't measured: null, not zero");
+    assert_eq!(store.db.query_row("select cpu from app_use", [], |r| r.get::<_, f64>(0)).expect("app"), 50.0);
 }
 
 /// This computer, read only: `cargo test … system_live -- --ignored --nocapture`

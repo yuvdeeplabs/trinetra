@@ -29,7 +29,7 @@ impl Drop for Dir {
 }
 
 fn read(st: &mut Store, source: &str, p: &Path) -> u64 {
-    st.ingest(source, p, std::fs::metadata(p).expect("file").len(), 0).expect("ingested")
+    st.ingest(source, p, std::fs::metadata(p).expect("file").len(), 0, &|| true).expect("ingested")
 }
 
 fn claude_row(id: &str, at: &str, u: (i64, i64, i64, i64), extra: &str, content: &str) -> String {
@@ -211,7 +211,7 @@ fn deleted_history_is_not_imported_again() {
     let p = d.write("p/S1.jsonl", &claude_row("m1", "2026-12-28T10:00:00Z", (1, 0, 0, 1), "", "[]"));
     let mut st = d.store();
     let after = ms("2026-12-28T12:00:00Z").expect("time");
-    st.ingest("claude_code", &p, std::fs::metadata(&p).expect("file").len(), after).expect("read");
+    st.ingest("claude_code", &p, std::fs::metadata(&p).expect("file").len(), after, &|| true).expect("read");
     assert!(stored(&st.db).is_empty());
 }
 
@@ -244,12 +244,12 @@ fn real_records() {
         let t = std::time::Instant::now();
         let files = roots.files(id);
         for (p, n) in &files {
-            st.ingest(id, p, *n, 0).expect("read");
+            st.ingest(id, p, *n, 0, &|| true).expect("read");
         }
         let first = t.elapsed();
         let t = std::time::Instant::now();
         for (p, n) in &files {
-            st.ingest(id, p, *n, 0).expect("read");
+            st.ingest(id, p, *n, 0, &|| true).expect("read");
         }
         eprintln!("{id}: {} files, first {first:?}, unchanged {:?}", files.len(), t.elapsed());
     }
@@ -268,4 +268,32 @@ fn real_records() {
 
 fn unix_ms() -> i64 {
     crate::backend::ai::unix_us() / 1000
+}
+
+#[test]
+fn two_loaded_ollama_models_leave_the_model_unknown() {
+    let load = |c: char| format!("time=2026-12-29T19:00:00.000-07:00 level=INFO msg=\"loading model via llama-server\" model=C:\\x\\sha256-{}\n", c.to_string().repeat(64));
+    let runners = |n: u8| format!("time=2026-12-29T19:00:01.000-07:00 level=INFO msg=\"loaded runners\" count={n}\n");
+    let post = "[GIN] 2026/12/29 - 19:05:49 | 200 | 9.67s | 127.0.0.1 | POST \"/api/chat\"\n";
+    let model = |text: String| {
+        let (mut st, mut out) = (FileState::default(), Out::default());
+        text.lines().for_each(|l| ollama::line(l.as_bytes(), &mut st, &mut out));
+        out.events[0].model.clone()
+    };
+    assert!(model(load('a') + &runners(1) + post).is_some());
+    assert_eq!(model(load('a') + &runners(1) + &load('b') + &runners(2) + post), None);
+}
+
+#[test]
+fn a_withdrawn_source_adds_nothing_more() {
+    let dir = std::env::temp_dir().join(format!("trinetra-withdrawn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let p = dir.join("server.log");
+    std::fs::write(&p, "[GIN] 2026/12/29 - 19:05:49 | 200 | 9.67s | 127.0.0.1 | POST \"/api/chat\"\n").expect("log");
+    let mut st = Store::open(&dir.join("o.sqlite")).expect("db");
+    st.ingest("ollama_log", &p, std::fs::metadata(&p).expect("file").len(), 0, &|| false).expect("stopped");
+    let n: i64 = st.db.query_row("select (select count(*) from ai_event) + (select count(*) from ai_file)", [], |r| r.get(0)).expect("count");
+    assert_eq!(n, 0);
+    drop(st);
+    let _ = std::fs::remove_dir_all(&dir);
 }

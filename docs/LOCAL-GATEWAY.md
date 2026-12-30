@@ -138,7 +138,7 @@ Measured on the Windows development machine, unoptimized build, fake upstream on
 
 For Continue, only the needed lines change. The preview masks keys and unknown values. A backup is
 written first (on Linux and macOS readable only by you; on Windows it has the rights of its folder).
-The backup is a full copy, including any keys in the file. Restoring gives back the exact file, or, if
+The backup is a full copy, including any keys in the file; it is removed once the exact file is back. Restoring gives back the exact file, or, if
 it was edited since, reverts only the gateway's lines. Ollama models on another computer are left
 alone. Layouts that can't be edited safely (inline lists, anchors) are refused. While the gateway is
 off, connected models don't answer.

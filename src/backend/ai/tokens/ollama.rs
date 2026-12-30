@@ -40,6 +40,9 @@ pub(super) fn line(raw: &[u8], st: &mut FileState, out: &mut Out) {
         if s.contains("msg=\"loading model via llama-server\"") || s.contains("msg=\"starting runner\"") {
             st.model = after(&s, "sha256-").map(|h| h.chars().take_while(char::is_ascii_hexdigit).collect::<String>()).filter(|h| h.len() == 64);
             st.tasks.clear(); // a new engine numbers its tasks from zero
+            st.several = false;
+        } else if s.contains("msg=\"loaded runners\"") {
+            st.several = after(&s, "count=").and_then(number).is_some_and(|n| n > 1);
         }
         return;
     }
@@ -103,14 +106,14 @@ fn access(s: &str, st: &mut FileState, out: &mut Out) {
     let n = |f: fn(&Task) -> Option<i64>| task.as_ref().and_then(f);
     let (prompt, evaluated, output) = (n(|x| x.prompt), n(|x| x.evaluated), n(|x| x.output));
     out.events.push(Event {
-        id: format!("ollama:{t}:{}:{}:{}", prompt.unwrap_or(-1), output.unwrap_or(-1), took.map_or(-1.0, |x| x)),
+        id: format!("ollama:{t}:{}:{}:{}", prompt.unwrap_or(-1), output.unwrap_or(-1), took.unwrap_or(-1.0)),
         t,
         source: "ollama_log",
         app: "Ollama (program not known)".into(),
         client: Some(path.to_owned()),
         provider: "Ollama".into(),
         place: "local",
-        model: st.model.as_deref().map(super::blob_names),
+        model: st.model.as_deref().filter(|_| !st.several).map(super::blob_names),
         uncached: evaluated.or(prompt),
         cache_read: prompt.zip(evaluated).map(|(p, e)| (p - e).max(0)),
         output,

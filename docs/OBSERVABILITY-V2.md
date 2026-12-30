@@ -15,6 +15,7 @@ back, and which program causes it"; the second is "what did AI use".
 | Tools, Labs | Packets, sessions, lookups; Mosaic, Bindu, Halo, River and other experiments | existing |
 
 `Ctrl+Shift+Space` opens Now from anywhere (changeable in Settings). `Ctrl+Shift+Escape` is left to the system.
+VS Code and Visual Studio use the same keys for parameter hints; change or remove the shortcut if you need them there.
 
 ## Engine
 
@@ -48,4 +49,5 @@ The interface reaches all of it through one command, `v2` (`desktop/src-tauri/sr
 - The browser companion is no longer part of the product. Data it stored can still be read.
 - Watching for countries was left out: the stored history is per network, not per country. Watching for
   networks by name is available.
+- Traffic of a program file that several applications run (WebView2, for example) is not credited to one of them.
 - GPU work done for several clients of one engine is not divided between them: nothing measures that.

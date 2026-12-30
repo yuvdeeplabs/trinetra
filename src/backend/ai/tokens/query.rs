@@ -42,7 +42,7 @@ fn plus(a: &mut Option<f64>, b: Option<f64>) {
 impl Tok {
     fn add(&mut self, e: &Row) {
         self.calls += 1;
-        self.failed += i64::from(e.status != "ok");
+        self.failed += i64::from(e.status == "error");
         if e.uncached.is_none() && e.output.is_none() {
             self.unknown_calls += 1;
         } else {
@@ -192,7 +192,7 @@ fn key(e: &Row, d: Dim) -> String {
     let o = |v: &Option<String>| v.clone().unwrap_or_default();
     match d {
         Dim::App => e.app.clone(),
-        Dim::Project => e.project.as_deref().map(project_key).unwrap_or_default(),
+        Dim::Project => e.project.as_deref().map_or_default(project_key),
         Dim::Branch => o(&e.branch),
         Dim::Provider => e.provider.clone(),
         Dim::Model => o(&e.model),
@@ -219,9 +219,8 @@ fn label(e: &Row, d: Dim, k: &str) -> String {
     match d {
         Dim::Project => last_part(k).into(),
         Dim::Session => title(e.project.as_deref(), e.t),
-        Dim::Agent if k == "main" => "Main conversation".into(),
+        Dim::Agent | Dim::AgentType if k == "main" => "Main conversation".into(),
         Dim::Agent => format!("{} {}", e.agent_type.as_deref().unwrap_or("sub-agent"), &k[..k.char_indices().nth(8).map_or(k.len(), |(i, _)| i)]),
-        Dim::AgentType if k == "main" => "Main conversation".into(),
         Dim::Place => match k {
             "local" => "This computer",
             "cloud" => "Cloud",
@@ -254,7 +253,7 @@ fn label(e: &Row, d: Dim, k: &str) -> String {
 /// A session's name: its project and when it started. (The programs' own titles are made from the
 /// conversation's text, so they aren't read.)
 fn title(project: Option<&str>, start: i64) -> String {
-    let when = jiff::Timestamp::from_millisecond(start).map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%b %-d, %H:%M").to_string()).unwrap_or_default();
+    let when = jiff::Timestamp::from_millisecond(start).map_or_default(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%b %-d, %H:%M").to_string());
     format!("{} · {when}", project.map_or("No project", last_part))
 }
 
@@ -557,7 +556,7 @@ pub(super) fn session_in(db: &Connection, id: &str) -> Result<Session, String> {
             kinds.insert(a.clone(), k.clone());
         }
         agents.entry(a).or_default().add(e);
-        let day = jiff::Timestamp::from_millisecond(e.t).map(|t| t.to_zoned(jiff::tz::TimeZone::system()).date().to_string()).unwrap_or_default();
+        let day = jiff::Timestamp::from_millisecond(e.t).map_or_default(|t| t.to_zoned(jiff::tz::TimeZone::system()).date().to_string());
         let d = days.entry(day).or_default();
         d.0.add(e);
         // sub-agents start with a context of their own: only the main conversation's growth counts
@@ -741,7 +740,7 @@ pub fn export(q: &Query, json: bool) -> Result<String, String> {
             list.push(e);
         }
     })?;
-    let when = |t: i64| jiff::Timestamp::from_millisecond(t).map(|t| t.to_string()).unwrap_or_default();
+    let when = |t: i64| jiff::Timestamp::from_millisecond(t).map_or_default(|t| t.to_string());
     if json {
         let v: Vec<serde_json::Value> = list
             .iter()
@@ -757,8 +756,8 @@ pub fn export(q: &Query, json: bool) -> Result<String, String> {
     }
     let mut s = String::from("time,id,sources,app,client,provider,place,model,session,agent,agent_type,project,branch,uncached_input,cache_read,cache_write,output,reasoning_in_output,latency_ms,status,billing,reported_usd,estimated_api_equivalent_usd\r\n");
     for e in &list {
-        let n = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
-        let f = |v: Option<f64>| v.map(|v| v.to_string()).unwrap_or_default();
+        let n = |v: Option<i64>| v.map_or_default(|v| v.to_string());
+        let f = |v: Option<f64>| v.map_or_default(|v| v.to_string());
         let o = |v: &Option<String>| v.clone().unwrap_or_default();
         let cells = [
             when(e.t), e.id.clone(), e.source.replace(',', "+"), e.app.clone(), o(&e.client), e.provider.clone(), e.place.clone(), o(&e.model), o(&e.session), o(&e.agent),

@@ -7,7 +7,7 @@
 //! points in memory; per minute the [`APPS_PER_MINUTE`] heaviest applications in `observatory.sqlite`
 //! for [`MINUTE_DAYS`] days, then hourly for [`HOUR_DAYS`]; [`MAX_LINKS`] links.
 
-#![allow(clippy::cast_precision_loss)]
+#![allow(clippy::many_single_char_names, clippy::similar_names, clippy::cast_precision_loss, clippy::needless_for_each, clippy::type_complexity, clippy::struct_field_names)]
 
 use super::{hw, tokens};
 use crate::backend::{Monitor, app_summaries, history, names};
@@ -258,7 +258,8 @@ struct Sys {
     gpu_points: Vec<VecDeque<Point>>,
     pressure: Option<Pressure>,
     /// (exe path in lower case, application), to find an application's network traffic
-    by_exe: HashMap<String, String>,
+    /// (None: several applications run this program, so its traffic can't be given to one)
+    by_exe: HashMap<String, Option<String>>,
     error: Option<String>,
     period: Duration,
     cost_ms: f64,
@@ -304,6 +305,7 @@ fn collect() {
     let mut sampler = pi::Sampler::new();
     let mut store = tokens::db_path().and_then(|p| Store::open(&p).ok());
     let mut minute = Minute::default();
+    let mut rolled = 0;
     let (mut services_at, mut models_at): (Option<Instant>, Option<Instant>) = (None, None);
     while !super::resources_stopping() {
         let t = Instant::now();
@@ -325,7 +327,11 @@ fn collect() {
         if store.is_none() {
             store = tokens::db_path().and_then(|p| Store::open(&p).ok());
         }
-        minute.add(&sys(), store.as_mut());
+        // written without holding the readings: the database can keep a writer waiting
+        let done = minute.add(&sys());
+        if let Some(done) = done {
+            done.write(store.as_mut(), &mut rolled);
+        }
         let period = if watched { WATCHED } else { BACKGROUND };
         {
             let mut s = sys();
@@ -340,7 +346,10 @@ fn collect() {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    minute.flush(store.as_mut(), i64::MAX);
+    let rest = minute.take(&sys(), None);
+    if let Some(rest) = rest {
+        rest.write(store.as_mut(), &mut rolled);
+    }
 }
 
 fn take(sample: pi::Sample, links: &[pi::LocalLink]) {
@@ -369,7 +378,12 @@ fn take(sample: pi::Sample, links: &[pi::LocalLink]) {
         }
     }
     let apps: Vec<AppRow> = groups.iter().map(|(id, procs)| app_row(id, procs, &s.known)).collect();
-    s.by_exe = exes.iter().filter_map(|(id, e)| Some((e.to_lowercase().replace('/', "\\"), app_of.get(id)?.clone()))).collect();
+    let mut by_exe: HashMap<String, Option<String>> = HashMap::new();
+    for (id, e) in &exes {
+        let Some(app) = app_of.get(id) else { continue };
+        by_exe.entry(e.to_lowercase().replace('/', "\\")).and_modify(|a| *a = a.take().filter(|a| a == app)).or_insert_with(|| Some(app.clone()));
+    }
+    s.by_exe = by_exe;
     let now = sample.ts_ms;
     note_links(&mut s.links, links, &sample.procs, &app_of, &apps, now);
     let (net_in, net_out) = network();
@@ -398,7 +412,7 @@ fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>) -> App
     // the process the application is named after: the one whose path is the id, else the oldest
     let main = procs
         .iter()
-        .min_by_key(|p| (!ident(p).and_then(|i| i.exe.as_deref()).is_some_and(|e| e.to_lowercase().replace('\\', "/") == id), p.started_ms.unwrap_or(i64::MAX)))
+        .min_by_key(|p| (ident(p).and_then(|i| i.exe.as_deref()).is_none_or(|e| e.to_lowercase().replace('\\', "/") != id), p.started_ms.unwrap_or(i64::MAX)))
         .copied();
     let i = main.and_then(ident);
     let exe = i.and_then(|i| i.exe.clone());
@@ -489,12 +503,15 @@ pub(super) fn who(pid: u32) -> Option<(Option<i64>, Option<String>, String)> {
 }
 
 /// The one application writing at least 1 MB/s and four fifths of everything written now, if any.
+/// Programs' output includes pipes and the network, so the disks must show those writes too.
 pub(super) fn only_writer() -> Option<String> {
     let s = sys();
+    let x = s.sample.as_ref().filter(|x| (now_ms() - x.ts_ms).abs() < 3000)?;
+    let disk = x.system.disk_write_bps?;
     let mut v: Vec<(f64, &AppRow)> = s.apps.iter().filter_map(|a| Some((a.write_bps?, a))).collect();
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
     let all: f64 = v.iter().map(|x| x.0).sum();
-    v.first().filter(|x| x.0 > 1e6 && x.0 > all * 0.8).map(|x| x.1.name.clone())
+    v.first().filter(|x| x.0 > 1e6 && x.0 > all * 0.8 && disk > x.0 * 0.5).map(|x| x.1.name.clone())
 }
 
 // ------------------------------------------------------------------------------------------ models
@@ -603,27 +620,34 @@ impl Store {
     /// Averages the finished hours not averaged yet (also those before a pause) and drops what is past its time. `now`: unix seconds.
     fn roll(&self, now: i64) -> rusqlite::Result<()> {
         let hour = now - now.rem_euclid(HOUR);
+        // a program is absent from the minutes it did little in: its load is divided by all the
+        // minutes recorded in that hour, its memory by those it was seen in
         self.db.execute(
-            "insert or replace into app_use select 3600, t - t % 3600, app, sum(n), sum(cpu*n)/60, sum(mem*n)/sum(case when mem is not null then n end), sum(gpu*n)/60,
-               sum(vram*n)/sum(case when vram is not null then n end), sum(io*n)/60
-             from (select t, app, 1 as n, cpu, mem, gpu, vram, io from app_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600)) group by t - t % 3600, app",
+            "insert or replace into app_use select 3600, h, app, count(*), sum(cpu)/m, avg(mem), sum(gpu)/m, avg(vram), sum(io)/m
+             from (select t - t % 3600 as h, app, cpu, mem, gpu, vram, io from app_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600 and t <= ?1))
+             join (select t - t % 3600 as mh, cast(count(*) as real) as m from sys_use where span = 60 group by 1) on mh = h group by h, app",
             [hour],
         )?;
         self.db.execute(
             "insert or replace into sys_use select 3600, t - t % 3600, count(*), avg(cpu), max(cpu_max), avg(mem), avg(gpu), avg(vram), avg(disk), avg(net_in), avg(net_out)
-             from sys_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600) group by t - t % 3600",
+             from sys_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600 and t <= ?1) group by t - t % 3600",
             [hour],
         )?;
-        // the newest row bounds the cut: a clock that jumped ahead can't empty the history
+        // only after an hour recorded at this time: a clock that jumped ahead can't empty the history
+        let steady: i64 = self.db.query_row("select count(*) from sys_use where span = 60 and t > ?1 - 7200 and t <= ?1", [now], |r| r.get(0))?;
+        if steady < 60 {
+            return Ok(());
+        }
         for (span, days) in [(MINUTE, MINUTE_DAYS), (HOUR, HOUR_DAYS)] {
             for table in ["app_use", "sys_use"] {
                 self.db.execute(
-                    &format!("delete from {table} where span = ?1 and t < min(?2, coalesce((select max(t) from sys_use where span = 60 and t < ?2 + ?3 * 86400 - 120), 0)) - ?3 * 86400"),
+                    &format!("delete from {table} where span = ?1 and t < ?2 - ?3 * 86400"),
                     params![span, now, days],
                 )?;
             }
         }
         self.db.execute("delete from link_use where last < ?1", [now - HOUR_DAYS * 86_400])?;
+        self.db.execute("delete from app where id not in (select app from app_use union select client from link_use union select server from link_use)", [])?;
         Ok(())
     }
 }
@@ -651,15 +675,24 @@ struct Minute {
     cpu_max: Option<f64>,
     /// cpu, private memory, gpu, vram, input/output
     apps: HashMap<String, (String, [Avg; 5])>,
-    rolled: i64,
+}
+
+/// A finished minute with what else belongs to it.
+struct Done {
+    minute: Minute,
+    links: Vec<Link>,
+    /// The minute that began (None: Trinetra is closing)
+    next: Option<i64>,
 }
 
 impl Minute {
-    fn add(&mut self, s: &Sys, store: Option<&mut Store>) {
-        let Some(x) = &s.sample else { return };
+    /// Adds the newest reading; returns the minute before when a new one begins.
+    fn add(&mut self, s: &Sys) -> Option<Done> {
+        let x = s.sample.as_ref()?;
         let m = x.ts_ms.div_euclid(60_000);
+        let mut done = None;
         if m != self.minute {
-            self.flush(store, m);
+            done = self.take(s, Some(m));
             self.minute = m;
         }
         self.n += 1;
@@ -676,21 +709,29 @@ impl Minute {
                 v.add(x);
             }
         }
+        done
     }
 
-    fn flush(&mut self, store: Option<&mut Store>, next: i64) {
-        let done = std::mem::take(self);
-        self.rolled = done.rolled;
-        let (Some(store), true) = (store, done.n > 0) else { return };
+    fn take(&mut self, s: &Sys, next: Option<i64>) -> Option<Done> {
+        let minute = std::mem::take(self);
+        let from = minute.minute * 60_000 - 60_000;
+        let links = s.links.iter().filter(|l| l.last_ms >= from && l.client_pid != std::process::id()).cloned().collect();
+        (minute.n > 0).then_some(Done { minute, links, next })
+    }
+}
+
+impl Done {
+    /// `rolled`: the hour whose averages were made last.
+    fn write(self, store: Option<&mut Store>, rolled: &mut i64) {
+        let (done, links) = (self.minute, self.links);
+        let Some(store) = store else { return };
         let t = done.minute * 60;
         let mut apps: Vec<(&String, &String, [Option<f64>; 5])> = done.apps.iter().map(|(k, (n, v))| (k, n, v.map(Avg::get))).collect();
         // the heaviest by any measure: 1 % of the processor counts like 100 MB, 1 % of the GPU or 100 MB of its memory
         let weight = |v: &[Option<f64>; 5]| v[0].unwrap_or(0.0) * 100.0 + v[1].unwrap_or(0.0) + v[2].unwrap_or(0.0) * 100.0 + v[3].unwrap_or(0.0) + v[4].unwrap_or(0.0) / 10_000.0;
         apps.sort_by(|a, b| weight(&b.2).total_cmp(&weight(&a.2)));
         apps.truncate(APPS_PER_MINUTE);
-        let links: Vec<Link> = sys().links.iter().filter(|l| l.last_ms >= t * 1000 - 60_000 && l.client_pid != std::process::id()).cloned().collect();
-        let hour = next.min(i64::MAX / 120).div_euclid(60);
-        let roll = hour != self.rolled;
+        let roll = self.next.filter(|m| m.div_euclid(60) != *rolled);
         let run = || -> rusqlite::Result<()> {
             let tx = store.db.unchecked_transaction()?;
             let v = done.sys.map(Avg::get);
@@ -703,14 +744,13 @@ impl Minute {
                 let (c, s) = (store.app(&l.client_id, &l.client_name)?, store.app(&l.server_id, &l.server_name)?);
                 store.db.prepare_cached("insert into link_use values(?1,?2,?3,?4,?5) on conflict do update set first = min(first, excluded.first), last = max(last, excluded.last)")?.execute(params![c, s, l.port, l.first_ms / 1000, l.last_ms / 1000])?;
             }
-            if roll && next != i64::MAX {
-                store.roll(next * 60)?;
+            if let Some(m) = roll {
+                store.roll(m * 60)?;
             }
             tx.commit()
         };
         match run() {
-            Ok(()) if roll => self.rolled = hour,
-            Ok(()) => {}
+            Ok(()) => *rolled = roll.map_or(*rolled, |m| m.div_euclid(60)),
             Err(e) => sys().error = Some(format!("per-minute history isn't being saved: {e}")),
         }
     }
@@ -806,7 +846,7 @@ impl Monitor {
             if a.path.is_empty() {
                 continue;
             }
-            let Some(id) = s.by_exe.get(&a.path.to_lowercase().replace('/', "\\")) else { continue };
+            let Some(Some(id)) = s.by_exe.get(&a.path.to_lowercase().replace('/', "\\")) else { continue };
             let e = out.entry(id.clone()).or_insert((0.0, 0.0, a.id));
             e.0 += a.bandwidth.rate_in as f64;
             e.1 += a.bandwidth.rate_out as f64;
@@ -826,6 +866,7 @@ impl Monitor {
         let net = self.net_by_app();
         let hw = hw::snapshot();
         let capture_error = self.lock().message.clone();
+        let files = super::files::collector();
         let s = sys();
         let mut apps = s.apps.clone();
         for a in &mut apps {
@@ -852,7 +893,7 @@ impl Monitor {
             pressure: s.pressure.clone(),
             points: after(&s.points),
             gpu_points: s.gpu_points.iter().map(after).collect(),
-            collectors: collectors(&s, &hw, capture_error),
+            collectors: collectors(&s, &hw, capture_error, files),
         }
     }
 
@@ -979,7 +1020,7 @@ impl Monitor {
         } else if q.app.is_some() {
             h.notes.push(if net_id.is_some() { "Traffic per program is stored in steps of 5 minutes: zoom out to see it." } else { "This program's traffic can't be matched while it isn't running." }.into());
         }
-        let tokens_app = q.app.as_ref().map(|a| sys().apps.iter().find(|x| x.id == *a).and_then(tokens_name).unwrap_or("").to_owned());
+        let tokens_app = q.app.as_ref().map(|a| tokens_name(&AppRow { id: a.clone(), ..AppRow::default() }).unwrap_or("").to_owned());
         if let Ok(t) = tokens::query::totals(start * 1000, end * 1000, i64::try_from(n).unwrap_or(1), tokens_app.as_deref()) {
             h.bins.iter_mut().zip(t).for_each(|(b, t)| b.tokens = t);
         }
@@ -1003,8 +1044,8 @@ impl Monitor {
                 h.apps.push(HistoryApp { id: key.to_owned(), name, net_bytes: Some(bytes), ..HistoryApp::default() });
             }
         }
-        let filter = tokens_app.map(|a| HashMap::from([(tokens::query::Dim::App, a)])).unwrap_or_default();
-        h.tokens = tokens::query::query(&tokens::query::Query { from_ms: start * 1000, to_ms: end * 1000, group_by: tokens::query::Dim::Project, filter, bins: 1 }).map(|a| a.groups).unwrap_or_default();
+        let filter = tokens_app.map_or_default(|a| HashMap::from([(tokens::query::Dim::App, a)]));
+        h.tokens = tokens::query::query(&tokens::query::Query { from_ms: start * 1000, to_ms: end * 1000, group_by: tokens::query::Dim::Project, filter, bins: 1 }).map_or_default(|a| a.groups);
         h.insights = super::insights::stored(start * 1000, end * 1000).unwrap_or_default().into_iter().filter(|i| q.app.is_none() || i.app_id == q.app).collect();
         h.oldest_ms = oldest.map(|o| o * 1000);
         if span == HOUR {
@@ -1092,7 +1133,7 @@ fn gpu_row(g: &pi::Gpu, hw: &hw::Status) -> Gpu {
     }
 }
 
-fn collectors(s: &Sys, hw: &hw::Status, capture: Option<String>) -> Vec<Collector> {
+fn collectors(s: &Sys, hw: &hw::Status, capture: Option<String>, files: Collector) -> Vec<Collector> {
     let last = s.sample.as_ref().map(|x| x.ts_ms);
     let every = i64::try_from(s.period.as_millis()).ok();
     let user = || "None needed beyond the signed-in user".to_owned();
@@ -1133,7 +1174,7 @@ fn collectors(s: &Sys, hw: &hw::Status, capture: Option<String>) -> Vec<Collecto
         fix: (!on).then(|| "Check that monitoring isn't paused and that Npcap is installed.".into()),
         ..Collector::default()
     });
-    v.push(super::files::collector());
+    v.push(files);
     v
 }
 

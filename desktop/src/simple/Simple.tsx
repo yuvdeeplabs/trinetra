@@ -335,7 +335,7 @@ export function Settings({ onClose, paused, setPaused, live, open }: { onClose: 
               </span>
               {confirm ? (
                 <span className="sm-confirm">
-                  <button className="sm-btn danger" onClick={() => deleteHistory().then(() => (setConfirm(false), setMsg("History deleted.")), fail("Deleting history"))}>
+                  <button className="sm-btn danger" onClick={() => deleteHistory().then(() => (window.dispatchEvent(new Event("trinetra-history-deleted")), setConfirm(false), setMsg("History deleted.")), fail("Deleting history"))}>
                     Delete all
                   </button>
                   <button className="sm-btn" onClick={() => setConfirm(false)}>

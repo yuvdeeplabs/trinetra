@@ -28,15 +28,16 @@ const loadSaved = (): Saved[] => {
   }
 };
 
-// answers for finished periods don't change; bounded, oldest out
-const cache = new Map<string, HistoryResult>();
+// going back and forth asks again only after a minute; bounded, oldest out
+const cache = new Map<string, { at: number; r: HistoryResult }>();
+window.addEventListener("trinetra-history-deleted", () => cache.clear());
 async function load(q: HistoryQuery): Promise<HistoryResult> {
   const key = JSON.stringify(q);
   const hit = cache.get(key);
-  if (hit) return hit;
+  if (hit && Date.now() - hit.at < 60_000) return hit.r;
   const r = await historyQuery(q);
   if (q.toMs < Date.now() - 120_000) {
-    cache.set(key, r);
+    cache.set(key, { at: Date.now(), r });
     if (cache.size > 40) cache.delete(cache.keys().next().value!);
   }
   return r;
@@ -125,6 +126,7 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
       (e) => {
         if (gone) return;
         setError(String(e));
+        setData(null); // what is shown belongs to another period
         setBusy(false);
       },
     );

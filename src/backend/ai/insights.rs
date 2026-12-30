@@ -2,6 +2,8 @@
 //! the numbers behind it and what they were compared with. A country or a new destination says where
 //! traffic went, not that anything is wrong. Nothing is blocked.
 
+#![allow(clippy::many_single_char_names, clippy::similar_names, clippy::cast_precision_loss, clippy::needless_for_each, clippy::type_complexity, clippy::struct_field_names)]
+
 use super::tokens;
 use crate::backend::{Monitor, history};
 use rusqlite::{Connection, params};
@@ -192,7 +194,7 @@ fn of_store(db: &Connection, hour: i64, s: Sensitivity) -> rusqlite::Result<Vec<
     }
     // tokens
     let mut st = db.prepare(
-        "select t / 3600000 * 3600, sum(coalesce(uncached,0) + coalesce(cache_read,0) + coalesce(cache_write,0) + coalesce(output,0)), sum(status <> 'ok'), count(*)
+        "select t / 3600000 * 3600, sum(coalesce(uncached,0) + coalesce(cache_read,0) + coalesce(cache_write,0) + coalesce(output,0)), sum(status = 'error'), count(*)
          from ai_event where t >= (?1 - 30 * 86400) * 1000 and t < (?1 + 3600) * 1000 group by 1",
     )?;
     let rows: Vec<(i64, f64, i64, i64)> = st.query_map([hour], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
@@ -397,7 +399,8 @@ pub fn dismiss(id: &str, always: bool) -> Result<(), String> {
 impl Monitor {
     /// Looks at each finished hour once; called from its own thread.
     fn find_insights(&self, from_hour: i64) -> Result<i64, String> {
-        let hour = (super::unix_us() / 1_000_000).div_euclid(HOUR) * HOUR - HOUR;
+        // some minutes after the hour, so its averages and the last usage records are stored
+        let hour = (super::unix_us() / 1_000_000 - 300).div_euclid(HOUR) * HOUR - HOUR;
         // hours missed while Trinetra was closed, a day at most
         let mut h = from_hour.max(hour - 23 * HOUR);
         let (db, p) = (open()?, prefs(None)?);
@@ -446,6 +449,9 @@ impl Monitor {
         let today = jiff::Zoned::now().start_of_day().map_err(|e| e.to_string())?;
         let yesterday = today.yesterday().and_then(|d| d.start_of_day()).map_err(|e| e.to_string())?;
         let (now, t0, y0) = (super::unix_us() / 1000, today.timestamp().as_millisecond(), yesterday.timestamp().as_millisecond());
+        // new destinations can be told only after two recorded days
+        let bounds: Vec<i64> = (0..=24 * 14).map(|i| now / 1000 - (24 * 14 - i) * HOUR).collect();
+        let knows_network = self.lock().history.usage(history::Pair::AppNetwork, &bounds).covered.iter().filter(|c| **c > 0.5).count() >= 48;
         let mut summary = vec![];
         for (label, a, b) in [("Today", t0, now + 1), ("Yesterday", y0, t0)] {
             let v = list(&db, a, b).map_err(|e| e.to_string())?;
@@ -455,7 +461,7 @@ impl Monitor {
                 findings: v.iter().filter(|i| !i.dismissed).count(),
                 tokens: tokens::query::totals(a, b, 1, None).ok().and_then(|t| t[0]),
                 net_bytes: u.covered.first().is_some_and(|c| *c > 0.0).then(|| u.cells.iter().map(|c| c.bytes_in + c.bytes_out).sum()),
-                new_destinations: Some(v.iter().filter(|i| i.kind == "new_destination").count()),
+                new_destinations: knows_network.then(|| v.iter().filter(|i| i.kind == "new_destination" && !i.dismissed).count()),
             });
         }
         let hours: i64 = db.query_row("select count(*) from sys_use where span = 3600", [], |r| r.get(0)).unwrap_or(0);

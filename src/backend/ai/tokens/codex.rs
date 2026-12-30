@@ -85,9 +85,11 @@ fn parse<T: serde::de::DeserializeOwned>(line: &[u8], out: &mut Out) -> Option<R
 
 pub(super) fn line(line: &[u8], st: &mut FileState, out: &mut Out) {
     if is(line, "session_meta") {
-        let Some(m) = parse::<Meta>(line, out).map(|r| r.payload) else { return };
+        let Some(r) = parse::<Meta>(line, out) else { return };
+        let (m, written) = (r.payload, r.timestamp.as_deref().and_then(ms));
         // a forked chat repeats its parent's header after its own: the first one counts
         if st.thread.is_none() {
+            st.started = written;
             st.session = m.session_id.or_else(|| m.id.clone());
             st.thread = m.id;
             st.project = m.cwd;
@@ -120,7 +122,8 @@ pub(super) fn line(line: &[u8], st: &mut FileState, out: &mut Out) {
         }
         let (Some(i), Some(t)) = (r.payload.info, r.timestamp.as_deref().and_then(ms)) else { return };
         let total = i.total_token_usage.total_tokens.unwrap_or(0);
-        if !st.has_records && st.last_total != Some(total) {
+        // rows older than the chat's own header were copied from the chat it was forked from
+        if !st.has_records && st.last_total != Some(total) && st.started.is_none_or(|s| t >= s) {
             let id = format!("codex:{}:{total}", st.thread.as_deref().unwrap_or("?"));
             out.events.push(event(st, id, t, &i.last_token_usage));
         }

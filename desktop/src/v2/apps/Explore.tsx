@@ -112,7 +112,7 @@ function Overview({ d }: { d: Data }) {
   const services = [...new Set(d.procs.flatMap((p) => p.services))];
   return (
     <>
-      <Facts items={[["CPU", fmtPct(a.cpuPct)], ["RAM of its own", fmtMb(a.ramMb)], ["Memory, committed", fmtMb(a.privateMb)], ["GPU", fmtPct(a.gpuPct)], ["GPU memory", fmtMb(a.vramMb)], ["Disk", fmtRate(appDisk(a))], ["Network in", fmtRate(a.netInBps)], ["Network out", fmtRate(a.netOutBps)], ["Processes", fmtNum(a.processes)]]} />
+      <Facts items={[["CPU", fmtPct(a.cpuPct)], ["RAM of its own", fmtMb(a.ramMb)], ["Memory, committed", fmtMb(a.privateMb)], ["GPU", fmtPct(a.gpuPct)], ["GPU memory", fmtMb(a.vramMb)], ["Input and output", fmtRate(appDisk(a))], ["Network in", fmtRate(a.netInBps)], ["Network out", fmtRate(a.netOutBps)], ["Processes", fmtNum(a.processes)]]} />
       <section className="v2-section">
         <h2>Identity</h2>
         <dl className="v2-props">
@@ -194,7 +194,7 @@ function Minutes({ d, range, onRange, onHistory, which }: { d: Data; range: Rang
     const make = (title: string, sub: string, unit: Unit, col: number, color: string, minTop: number) => ({ title, sub, unit, minTop, series: [{ key: "v", name: title, color, values: d.minutes.map((m) => m[col]) }] as Series[] });
     return {
       t: d.minutes.map((m) => m[0]!),
-      list: which === "cpu" ? [make("CPU", "% of all cores", "pct", 1, "var(--v2-c1)", 5), make("Committed memory", "what it asked for; not all of it is in RAM", "mb", 2, "var(--v2-c7)", 64), make("Disk", "read and write together", "rate", 5, "var(--v2-c1)", 1e5)] : [make("GPU use", "% busy", "pct", 3, "var(--v2-c3)", 5), make("GPU memory", "dedicated", "mb", 4, "var(--v2-c3)", 64)],
+      list: which === "cpu" ? [make("CPU", "% of all cores", "pct", 1, "var(--v2-c1)", 5), make("Committed memory", "what it asked for; not all of it is in RAM", "mb", 2, "var(--v2-c7)", 64), make("Input and output", "files, pipes, devices and network together", "rate", 5, "var(--v2-c1)", 1e5)] : [make("GPU use", "% busy", "pct", 3, "var(--v2-c3)", 5), make("GPU memory", "dedicated", "mb", 4, "var(--v2-c3)", 64)],
     };
   }, [d.minutes, which]);
   if (!d.minutes.length)

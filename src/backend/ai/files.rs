@@ -92,24 +92,27 @@ pub fn start() {
 }
 
 fn apply(c: Config) {
-    let mut r = running();
-    // dropping the old watcher closes its queue, which ends its writer thread
-    if let Some(w) = r.watcher.take() {
+    // one change at a time; the state itself stays free while folders are opened, which can be slow
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    // stopping the old watcher closes its queue, which ends its writer thread
+    let old = running().watcher.take();
+    if let Some(w) = old {
         w.stop();
     }
-    r.error = None;
+    let (mut watcher, mut error) = (None, None);
     if c.enabled {
         let (tx, rx) = sync_channel(QUEUE);
         match fa::Watcher::start(fa::Config { folders: c.folders.iter().map(PathBuf::from).collect(), excluded: c.excluded.clone(), ..fa::Config::default() }, tx) {
             Ok(w) => {
-                r.watcher = Some(w);
+                watcher = Some(w);
                 let days = c.retention_days;
                 super::spawn_resource("files", move || write(&rx, days));
             }
-            Err(e) => r.error = Some(e),
+            Err(e) => error = Some(e),
         }
     }
-    r.config = Some(c);
+    *running() = Running { config: Some(c), watcher, error };
 }
 
 fn write(rx: &Receiver<fa::Event>, days: i64) {
@@ -126,8 +129,9 @@ fn write(rx: &Receiver<fa::Event>, days: i64) {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let writer = system::only_writer();
         let batch: Vec<fa::Event> = std::iter::once(first).chain(rx.try_iter().take(1000)).collect();
+        // a crowd of changes has no single likely author
+        let writer = if batch.len() <= 50 { system::only_writer() } else { None };
         let run = || -> rusqlite::Result<()> {
             let tx = db.unchecked_transaction()?;
             for e in &batch {
@@ -242,7 +246,7 @@ fn query_in(db: &Connection, from: i64, to: i64, app: Option<&str>, path: Option
                 e.how = format!("seen on disk, and {}", o.how);
             } else if let Some(w) = r.get::<_, Option<String>>(4)? {
                 (e.app_name, e.basis) = (Some(w), "inferred");
-                e.how = "correlated: the only program writing much at that moment".into();
+                e.how = "correlated: the only program writing much to disk in those seconds".into();
             }
             out.push(e);
         }

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Claude Code, plan or API key | Its session records in `~/.claude/projects` | Input, cache read, cache write, output per answer; session, project, branch, agent | Whether a plan or a key paid; its records don't say |
 | Codex CLI and IDE, plan or API key | Its session records in `~/.codex/sessions` | Input, cached input, output, reasoning per answer; plan | – |
-| Ollama, used directly | Its server log | Prompt, reused prompt and output tokens, durations | Which program asked, and the session |
+| Ollama, used directly | Its server log | Prompt, reused prompt and output tokens, durations | Which program asked, and the session. The model, while more than one is loaded |
 | Any program through the gateway | Counts in the provider's answer | What the provider states, plus the program | Programs not connected to it |
 | Programs that send OpenTelemetry | The local receiver | What they report | Depends on the program |
 | llama.cpp and other local engines, used directly | – | – | Tokens unavailable; process, GPU and connections are seen |

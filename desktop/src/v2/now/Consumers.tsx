@@ -23,7 +23,7 @@ const USE: (Column<AppRow> & { part?: string })[] = [
   { key: "mem", label: "Committed", value: (a) => a.privateMb, render: (a) => fmtMb(a.privateMb), title: "Private memory the program asked for. Part of it may be compressed or in the page file, so it is not its RAM use" },
   { key: "gpu", label: "GPU", value: (a) => a.gpuPct, render: (a) => fmtPct(a.gpuPct), title: "% busy, its busiest GPU engine" },
   { key: "vram", label: "GPU mem.", value: (a) => a.vramMb, render: (a) => fmtMb(a.vramMb), title: "Dedicated GPU memory. Surfaces that programs share are counted in each of them" },
-  { key: "disk", label: "Disk", value: appDisk, render: (a) => fmtRate(appDisk(a)), title: "Read and write together" },
+  { key: "disk", label: "I/O", value: appDisk, render: (a) => fmtRate(appDisk(a)), title: "Everything the program reads and writes: files, pipes, devices and network together" },
   { part: "disk", key: "read", label: "Read", value: (a) => a.readBps, render: (a) => fmtRate(a.readBps) },
   { part: "disk", key: "write", label: "Write", value: (a) => a.writeBps, render: (a) => fmtRate(a.writeBps) },
   { key: "net", label: "Network", value: appNet, render: (a) => fmtRate(appNet(a)), title: "In and out together" },

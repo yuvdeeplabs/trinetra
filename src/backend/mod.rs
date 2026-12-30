@@ -657,14 +657,19 @@ impl Monitor {
     /// Forgets all recorded history, on disk and in memory.
     ///
     /// # Errors
-    /// When the database can't be changed; then nothing was deleted.
+    /// When a store can't be changed; the others are deleted all the same.
     pub fn delete_history(&self) -> Result<(), String> {
+        let network = self.lock().history.delete_all();
         #[cfg(feature = "ai")]
-        ai::tokens::delete_all()?;
-        ai::system::delete_all()?;
-        ai::files::delete_all()?;
-        ai::insights::delete_all()?;
-        self.lock().history.delete_all()
+        {
+            let failed: Vec<String> = [("network use", network), ("AI use", ai::tokens::delete_all()), ("programs", ai::system::delete_all()), ("file activity", ai::files::delete_all()), ("insights", ai::insights::delete_all())]
+                .into_iter()
+                .filter_map(|(what, r)| r.err().map(|e| format!("{what}: {e}")))
+                .collect();
+            if failed.is_empty() { Ok(()) } else { Err(format!("Not everything was deleted ({})", failed.join("; "))) }
+        }
+        #[cfg(not(feature = "ai"))]
+        network
     }
 
     /// Daily summary since `since` (unix seconds, e.g. local midnight).
@@ -1346,6 +1351,7 @@ fn tick(s: &mut State, mut msg: InfoTraffic, hosts: Vec<HostMessage>) {
     s.last_interval = msg.tot_data_info;
     let b = Bandwidth::from_data(&msg.tot_data_info);
     #[cfg(feature = "ai")]
+    #[allow(clippy::cast_precision_loss)]
     ai::system::note_network(b.total_in as f64, b.total_out as f64);
     s.timeline.push_back([b.total_in, b.total_out]);
     if s.timeline.len() > TIMELINE_LEN {

@@ -11,7 +11,7 @@
 //! the whole input for every provider, and `reasoning` is a part of `output`, never added to it. A
 //! count nobody stated is NULL.
 
-#![allow(clippy::cast_precision_loss)]
+#![allow(clippy::many_single_char_names, clippy::similar_names, clippy::cast_precision_loss, clippy::needless_for_each, clippy::type_complexity, clippy::struct_field_names)]
 
 mod claude;
 mod codex;
@@ -102,6 +102,10 @@ pub struct FileState {
     has_records: bool,
     last_total: Option<i64>,
     tasks: ollama::Tasks,
+    /// More than one model is loaded: the log doesn't say which one a call used
+    several: bool,
+    /// When a chat's own header was written
+    started: Option<i64>,
 }
 
 #[derive(Default)]
@@ -216,7 +220,7 @@ fn ollama_models() -> &'static (HashMap<String, String>, Vec<String>) {
             let (Some(tag), Some(model)) = (p.file_name(), p.parent().and_then(Path::file_name)) else { continue };
             let name = format!("{}:{}", model.to_string_lossy(), tag.to_string_lossy());
             let Some(v) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
-            let weights = v["layers"].as_array().into_iter().flatten().find(|l| l["mediaType"].as_str().is_some_and(|m| m.ends_with(".model")));
+            let weights = v["layers"].as_array().into_iter().flatten().find(|l| l["mediaType"].as_str().is_some_and(|m| m.rsplit('.').next() == Some("model")));
             if let Some(h) = weights.and_then(|l| l["digest"].as_str()).and_then(|d| d.strip_prefix("sha256:")) {
                 by.entry(h.to_owned()).or_default().push(name.clone());
             }
@@ -256,6 +260,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
             "pragma journal_mode=wal; pragma synchronous=normal;
+             create table if not exists ai_merged(id text primary key, t integer not null) without rowid;
              create table if not exists ai_event(id text primary key, t integer not null, source text not null, app text not null,
                client text, provider text not null, place text not null, model text, session text, agent text, agent_type text, project text,
                branch text, uncached integer, cache_read integer, cache_write integer, cache_write_1h integer, output integer,
@@ -329,7 +334,10 @@ impl Store {
     ///
     /// # Errors
     /// When the file can't be read or the database can't be written; what was committed stays.
-    fn ingest(&mut self, source: &str, path: &Path, size: u64, not_before: i64) -> Result<u64, String> {
+    ///
+    /// `wanted` is asked with the database locked: once the user deleted the history or withdrew
+    /// the source, nothing more is added.
+    fn ingest(&mut self, source: &str, path: &Path, size: u64, not_before: i64, wanted: &dyn Fn() -> bool) -> Result<u64, String> {
         let key = path.to_string_lossy().into_owned();
         let known: Option<(i64, i64, String, String)> = self
             .db
@@ -388,8 +396,11 @@ impl Store {
             // an unfinished last line leaves size behind pos: recorded size is what was seen
             let state = serde_json::to_string(&st).map_err(|e| e.to_string())?;
             let earliest = out.events.iter().map(|e| e.t).min();
-            (|| {
+            let kept = (|| {
                 let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                if !wanted() {
+                    return Ok(false);
+                }
                 Self::add(&tx, &out.events, &out.tools, not_before)?;
                 if let (Some(_), Some(s)) = (&st.plan, &st.session) {
                     tx.execute("update ai_event set billing = 'subscription' where session = ?1 and billing = 'not_stated' and provider = 'OpenAI'", [s])?;
@@ -404,10 +415,13 @@ impl Store {
                     params![key, source, if end { int(size) } else { int(pos) }, int(pos), head, state, int(out.malformed)],
                 )?;
                 tx.commit()?;
-                earliest.map_or(Ok(()), |t| self.reconcile(t))
+                if let Some(t) = earliest {
+                    self.reconcile(t)?;
+                }
+                Ok(true)
             })()
             .map_err(|e: rusqlite::Error| e.to_string())?;
-            if end || super::resources_stopping() {
+            if end || !kept || super::resources_stopping() {
                 return Ok(read);
             }
         }
@@ -416,21 +430,28 @@ impl Store {
     /// The engine's log also sees calls that a program or the gateway recorded itself. A local call
     /// with the same counts at the same time is that call: the log's copy goes, its duration stays.
     fn reconcile(&self, since: i64) -> rusqlite::Result<()> {
+        // a log read again (renamed, rotated) brings back calls that were already joined
+        self.db.execute("delete from ai_event where source = 'ollama_log' and id in (select id from ai_merged)", [])?;
         let mut st = self.db.prepare_cached(
             "select o.id, e.id, o.latency_ms from ai_event o join ai_event e on e.t between o.t - coalesce(o.latency_ms, 0) - 15000 and o.t + 15000
-             where o.source = 'ollama_log' and e.source <> 'ollama_log' and e.place <> 'cloud' and o.t >= ?1 - 900000
+             where o.source = 'ollama_log' and instr(e.source, 'ollama_log') = 0 and e.place <> 'cloud' and o.t >= ?1 - 900000
                and o.output > 0 and e.output = o.output
                and (coalesce(e.uncached,0) + coalesce(e.cache_read,0) + coalesce(e.cache_write,0) in (o.uncached + coalesce(o.cache_read,0), o.uncached)
-                    or e.uncached = o.uncached + coalesce(o.cache_read,0))",
+                    or e.uncached = o.uncached + coalesce(o.cache_read,0))
+             order by abs(e.t + coalesce(e.latency_ms, 0) - o.t)",
         )?;
         let pairs: Vec<(String, String, Option<f64>)> = st.query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        // one of the log's calls for each call, the nearest in time first
+        let mut used = std::collections::HashSet::new();
         for (log, own, latency) in pairs {
-            if self.db.execute("delete from ai_event where id = ?1", [&log])? == 1 {
+            if !used.contains(&own) && self.db.execute("delete from ai_event where id = ?1", [&log])? == 1 {
                 self.db.execute(
                     "update ai_event set latency_ms = coalesce(latency_ms, ?2), place = 'local', billing = 'local',
                        source = case when instr(source, 'ollama_log') then source else source||',ollama_log' end where id = ?1",
                     params![own, latency],
                 )?;
+                self.db.execute("insert or ignore into ai_merged select ?1, t from ai_event where id = ?2", [&log, &own])?;
+                used.insert(own);
             }
         }
         Ok(())
@@ -440,6 +461,7 @@ impl Store {
         let cutoff = now_ms - days.max(1) * 86_400_000;
         self.db.execute("delete from ai_event where t < ?1", [cutoff])?;
         self.db.execute("delete from ai_tool where t < ?1", [cutoff])?;
+        self.db.execute("delete from ai_merged where t < ?1", [cutoff])?;
         self.db.execute("delete from ai_event where rowid in (select rowid from ai_event order by t desc limit -1 offset ?1)", [MAX_EVENTS])?;
         self.db.execute("delete from ai_tool where rowid in (select rowid from ai_tool order by t desc limit -1 offset ?1)", [MAX_EVENTS])?;
         Ok(())
@@ -586,7 +608,23 @@ pub fn delete_all() -> Result<(), String> {
     let new = Settings { not_before_ms: super::unix_us() / 1000, ..guard(&s.settings).clone() };
     save(s, new)?;
     let st = Store::open(&s.dir.join("observatory.sqlite")).map_err(|e| e.to_string())?;
-    st.db.execute_batch("delete from ai_event; delete from ai_tool; vacuum; pragma wal_checkpoint(truncate);").map_err(|e| e.to_string())
+    // where reading had got to goes too: it names record files. Files not written since are skipped.
+    st.db.execute_batch("begin immediate; delete from ai_event; delete from ai_tool; delete from ai_file; delete from ai_merged; commit;").map_err(|e| e.to_string())?;
+    // the rows are gone; giving the space back may fail when someone is reading
+    let _ = st.db.execute_batch("vacuum; pragma wal_checkpoint(truncate);");
+    Ok(())
+}
+
+/// Record files and their size per source. Walking the folders takes a while: at most once a minute.
+fn record_files(roots: &Roots) -> Vec<(usize, u64)> {
+    static SEEN: Mutex<Option<(std::time::Instant, Vec<(usize, u64)>)>> = Mutex::new(None);
+    let mut held = guard(&SEEN);
+    if let Some((_, v)) = held.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60)) {
+        return v.clone();
+    }
+    let v: Vec<(usize, u64)> = SOURCES.iter().map(|(id, ..)| roots.files(id)).map(|f| (f.len(), f.iter().map(|x| x.1).sum())).collect();
+    *held = Some((std::time::Instant::now(), v.clone()));
+    v
 }
 
 /// # Errors
@@ -596,24 +634,25 @@ pub fn status() -> Result<Status, String> {
     let set = guard(&s.settings).clone();
     let path = s.dir.join("observatory.sqlite");
     let roots = Roots::of_user();
-    let db = query::read_only(&path).ok();
+    let counts: Vec<(String, i64, Option<i64>)> = query::read_only(&path)
+        .ok()
+        .and_then(|d| d.prepare("select source, count(*), max(t) from ai_event group by source").and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()).ok())
+        .unwrap_or_default();
+    let seen = record_files(&roots);
     let mut sources = vec![];
-    for (id, name, note) in SOURCES {
-        let files = roots.files(id);
-        let counts = db.as_ref().and_then(|d| {
-            d.query_row("select count(*), max(t) from ai_event where instr(','||source||',', ','||?1||',')", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))).ok()
-        });
+    for ((id, name, note), (files, bytes)) in SOURCES.iter().zip(seen) {
+        let own = counts.iter().filter(|c| c.0.split(',').any(|s| s == *id));
         let p = guard(&s.progress);
         sources.push(SourceStatus {
             id,
             name,
-            detected: !files.is_empty(),
+            detected: files > 0,
             enabled: set.sources.iter().any(|x| x == id),
             path: roots.of(id).iter().find(|r| r.is_dir()).map(|r| r.to_string_lossy().into_owned()),
-            files: files.len(),
-            bytes: files.iter().map(|f| f.1).sum(),
-            events: counts.map_or(0, |c| c.0),
-            last_event_ms: counts.and_then(|c| c.1),
+            files,
+            bytes,
+            events: own.clone().map(|c| c.1).sum(),
+            last_event_ms: own.filter_map(|c| c.2).max(),
             last_scan_ms: p.last_scan_ms,
             error: p.errors.get(id).cloned(),
             note,
@@ -681,6 +720,11 @@ fn worker() {
     }
 }
 
+fn written_ms(p: &Path) -> Option<i64> {
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    i64::try_from(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
 fn scan(store: &mut Store, roots: &Roots, set: &Settings, s: &Service) {
     let sizes: HashMap<String, i64> = store
         .db
@@ -690,7 +734,11 @@ fn scan(store: &mut Store, roots: &Roots, set: &Settings, s: &Service) {
     let mut todo = vec![];
     for (id, ..) in SOURCES.iter().filter(|(id, ..)| set.sources.iter().any(|x| x == id)) {
         guard(&s.progress).errors.remove(id);
-        todo.extend(roots.files(id).into_iter().filter(|(p, n)| sizes.get(p.to_string_lossy().as_ref()) != Some(&int(*n))).map(|(p, n)| (*id, p, n)));
+        todo.extend(roots.files(id).into_iter().filter(|(p, n)| match sizes.get(p.to_string_lossy().as_ref()) {
+            Some(known) => *known != int(*n),
+            // not written since the history was deleted: nothing in it is wanted
+            None => set.not_before_ms == 0 || written_ms(p).is_none_or(|t| t >= set.not_before_ms),
+        }).map(|(p, n)| (*id, p, n)));
     }
     {
         let mut p = guard(&s.progress);
@@ -700,7 +748,7 @@ fn scan(store: &mut Store, roots: &Roots, set: &Settings, s: &Service) {
         if super::resources_stopping() || *guard(&s.settings) != *set {
             break;
         }
-        if let Err(e) = store.ingest(id, &path, size, set.not_before_ms) {
+        if let Err(e) = store.ingest(id, &path, size, set.not_before_ms, &|| *guard(&s.settings) == *set) {
             // the file name is left out: a project's name can be private
             guard(&s.progress).errors.insert(id, format!("a record file couldn't be read: {e}"));
         }
@@ -714,7 +762,8 @@ fn scan(store: &mut Store, roots: &Roots, set: &Settings, s: &Service) {
 /// Calls that programs reported over OpenTelemetry, for sessions without records of their own.
 fn from_telemetry(store: &mut Store, from_ns: i64, not_before: i64, now: i64) -> i64 {
     let Some(ai) = super::db_path() else { return from_ns };
-    let Ok(recs) = super::telemetry::Store::open(&ai).and_then(|t| t.records((from_ns - 600_000_000_000).max(0), None, super::telemetry::MAX_RECORDS)) else {
+    let since = (from_ns - 600_000_000_000).max(0);
+    let Ok(recs) = super::telemetry::Store::open(&ai).and_then(|t| t.records(since, None, super::telemetry::MAX_RECORDS)) else {
         return from_ns;
     };
     if recs.last().is_none_or(|r| r.ts_ns <= from_ns) {
@@ -728,7 +777,19 @@ fn from_telemetry(store: &mut Store, from_ns: i64, not_before: i64, now: i64) ->
         .unwrap_or_default();
     let events: Vec<Event> =
         super::telemetry::attrib::model_calls(&recs).0.iter().filter(|c| c.session.as_ref().is_none_or(|s| !own.contains(s))).map(of_telemetry).collect();
-    if !events.is_empty() && store.add_live(&events, not_before).is_err() {
+    // a call can first arrive as an event and later as a span, which describes it better: what was
+    // stored of this stretch is replaced as a whole
+    let whole = i64::try_from(recs.len()).is_ok_and(|n| n < super::telemetry::MAX_RECORDS);
+    let replace = |store: &mut Store| -> rusqlite::Result<()> {
+        let tx = store.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if whole {
+            tx.execute("delete from ai_event where substr(source, 1, 4) = 'otlp' and t >= ?1", [since / 1_000_000])?;
+        }
+        Store::add(&tx, &events, &[], not_before)?;
+        tx.commit()?;
+        events.iter().map(|e| e.t).min().map_or(Ok(()), |t| store.reconcile(t))
+    };
+    if replace(store).is_err() {
         return from_ns;
     }
     newest

@@ -271,6 +271,15 @@ pub fn restore(client: &str, home: &Path, backup_dir: &Path) -> Result<Restored,
     };
     replace(&path, &current, restored.as_bytes())?;
     let _ = fs::rename(&record_path, record_path.with_extension("restored"));
+    // the original is back in place: copies of it, which can hold keys, have no more use
+    if matches!(how, Restored::Exact)
+        && let Ok(list) = fs::read_dir(backup_dir)
+    {
+        let ours = |n: &str| n.strip_prefix(client).and_then(|r| r.strip_prefix('-')?.strip_suffix(".bak")).is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()));
+        for f in list.flatten().filter(|f| f.file_name().to_str().is_some_and(ours)) {
+            let _ = fs::remove_file(f.path());
+        }
+    }
     Ok(how)
 }
 
