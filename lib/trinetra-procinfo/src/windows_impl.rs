@@ -896,9 +896,13 @@ struct ProcessIdInfo {
     name_ptr: *mut u16,
 }
 
-pub fn protected_name(pid: u32) -> Option<String> {
+pub fn can_open(pid: u32) -> bool {
     // SAFETY: plain values in, handle out (closed at once).
-    if unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map(Handle).is_ok() {
+    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map(Handle).is_ok()
+}
+
+pub fn protected_name(pid: u32) -> Option<String> {
+    if can_open(pid) {
         return None;
     }
     let mut path = [0u16; 1024];

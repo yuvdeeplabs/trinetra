@@ -215,11 +215,13 @@ fn live_port_owner_and_protected_name() {
     assert_eq!((protected_name(me), protected_name(u32::MAX - 1)), (None, None));
     // the RPC endpoint mapper: a protected service
     let rpc = port_owner(135, false).unwrap().unwrap();
-    assert_eq!(protected_name(rpc).as_deref(), Some("svchost.exe"));
+    // an administrator may open it: then it isn't protected, and the caller's own lookup names it
+    let expected = if crate::imp::can_open(rpc) { None } else { Some("svchost.exe") };
+    assert_eq!(protected_name(rpc).as_deref(), expected);
     let t = Instant::now();
     (0..20).for_each(|_| drop(protected_name(rpc)));
     let start = t.elapsed().as_secs_f64() * 50.0;
     let t = Instant::now();
-    (0..20).for_each(|_| drop(port_owner(135, false)));
+    (0..20).for_each(|_| _ = port_owner(135, false));
     println!("protected_name {start:.2} ms, port_owner {:.2} ms", t.elapsed().as_secs_f64() * 50.0);
 }
