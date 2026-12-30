@@ -21,6 +21,8 @@ $end = (Get-Date).AddHours($Hours)
 while ((Get-Date) -lt $end) {
   $now = Get-Process -Id $RootPid -ErrorAction SilentlyContinue
   if (-not $now -or $now.StartTime -ne $started) { "$(Unix) the app ended" | Out-File (Join-Path $Out "ended.txt") -Encoding ascii; break }
+  # a query that fails once (after a resume, or a file being read) costs one sample, not the run
+  try {
   # its descendants (the web view), found by parent and start time because ids are reused
   $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate
   $born = @{}; foreach ($p in $all) { $born[[int]$p.ProcessId] = $p.CreationDate }
@@ -31,5 +33,6 @@ while ((Get-Date) -lt $end) {
   $inv = [Globalization.CultureInfo]::InvariantCulture
   [string]::Format($inv, "{0},{1},{2:f2},{3:f1},{4:f1},{5},{6}", (Unix), $ps.Count, $cpu, (($ps | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB), ($now.PrivateMemorySize64 / 1MB), ($ps | Measure-Object HandleCount -Sum).Sum, ($ps | ForEach-Object { $_.Threads.Count } | Measure-Object -Sum).Sum) | Out-File $app -Append -Encoding ascii
   Adapters | Out-File $net -Append -Encoding ascii
+  } catch { try { "$(Unix) $($_.Exception.Message)" | Out-File (Join-Path $Out "errors.txt") -Append -Encoding ascii } catch {} }
   Start-Sleep -Seconds $EverySeconds
 }
