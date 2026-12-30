@@ -1,6 +1,6 @@
 // Tools, the fifth destination: engineering depth in three places. Usage at the top because it
 // answers most questions; Network and AI below it, each tool with what it is for in plain words.
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatRate } from "../api";
 import { useLivePoll } from "../glance/live";
 import { lab } from "../lab/api";
@@ -9,6 +9,8 @@ import { parseTarget } from "../ui/target";
 import Chart from "../usage/Chart";
 import { fromPreset, useUsage } from "../usage/Explorer";
 import { DIM, fmt, groupRows, measureOf, nameOf, seriesOf, type Preset, type View } from "../usage/model";
+import { tokQuery, type TokResult } from "../v2/api";
+import { fmtTokens } from "../v2/parts/fmt";
 import { liveSessions } from "./api";
 import "./tools.css";
 
@@ -73,7 +75,48 @@ function Glance({ title, preset, onOpen, appName }: { title: string; preset: Pre
           </ul>
         </>
       ) : (
-        <p className="tl-none">{error ? "History can’t be read right now." : !data ? "Reading history…" : v.subject === "ai" ? "No AI program has reported requests in this time. That isn’t the same as no AI use." : "Nothing recorded yet."}</p>
+        <p className="tl-none">{error ? "History can’t be read right now." : !data ? "Reading history…" : "Nothing recorded yet."}</p>
+      )}
+    </section>
+  );
+}
+
+/** The same records as AI & Tokens, so the two never disagree */
+function AiGlance({ onOpen }: { onOpen: Open }) {
+  const [r, setR] = useState<TokResult | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let on = true;
+    const toMs = Date.now();
+    tokQuery({ fromMs: toMs - 7 * 86_400_000, toMs, groupBy: "model", filter: {}, bins: 1 }).then(
+      (x) => on && setR(x),
+      () => on && setError(true),
+    );
+    return () => void (on = false);
+  }, []);
+  const top = r?.groups.slice(0, 5) ?? [];
+  const max = Math.max(1, ...top.map((g) => g.tok.total));
+  return (
+    <section className="tl-glance">
+      <button className="tl-glancehead" onClick={() => onOpen("tokens")}>
+        <span>
+          <b>AI tokens, last 7 days</b>
+          <small>by model</small>
+        </span>
+        <span className="tl-num">{r ? (r.total.calls ? fmtTokens(r.total.total) : "–") : error ? "–" : "…"}</span>
+      </button>
+      {top.length > 0 ? (
+        <ul className="tl-models">
+          {top.map((g) => (
+            <li key={g.key}>
+              <span>{g.label || "Model not stated"}</span>
+              <i style={{ width: `${(g.tok.total * 100) / max}%` }} />
+              <b>{fmtTokens(g.tok.total)}</b>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tl-none">{error ? "AI use can’t be read right now." : !r ? "Reading AI use…" : "No recorded AI use in this time. Choose which programs’ records to read in AI & Tokens."}</p>
       )}
     </section>
   );
@@ -113,7 +156,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
         </div>
         <div className="tl-glances">
           <Glance title="Network, last 24 hours" preset={{ subject: "network", measure: "bytes", group: "app", hours: 24 }} onOpen={onOpen} appName={appName} />
-          <Glance title="AI requests, last 7 days" preset={{ subject: "ai", measure: "calls", group: "model", hours: 168 }} onOpen={onOpen} appName={appName} />
+          <AiGlance onOpen={onOpen} />
         </div>
       </section>
 
@@ -165,7 +208,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
             </h2>
           </div>
           <Tool glyph="traces" name="Agent runs" what="Each agent task step by step: model calls, tools, waiting, outcome" onClick={() => onOpen("traces")} />
-          <Tool glyph="models" name="Models and tokens" what="Requests and reported tokens by app, provider and model" onClick={() => onOpen("usage", { subject: "ai", measure: "tokens", group: "model" })} />
+          <Tool glyph="models" name="Models and tokens" what="Tokens by app, project, model and session" onClick={() => onOpen("tokens")} />
           <Tool glyph="toolcalls" name="Tool calls" what="Which tools agents used, how long they took, what failed" onClick={() => onOpen("usage", { subject: "ai", measure: "tools", group: "tool" })} />
           <Tool glyph="ai" name="Services and hardware" what="AI services in use, local engines and the graphics chips they run on" onClick={() => onOpen("ai")} />
         </section>

@@ -316,7 +316,9 @@ fn engine_node(instance: &str) -> Option<u32> {
 
 /// Raw counter arrays -> adapters and processes. Utilisation follows Task Manager: an engine's
 /// load is the sum over processes, an adapter's (and a process's) is its busiest engine.
-/// Memory readings above what the adapter or computer has are dropped.
+/// Memory readings above what the adapter or computer has are dropped, and so is a process's above
+/// what its whole adapter has in use: Windows counts surfaces shared with the desktop compositor
+/// again and again.
 fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], mem: [&[(String, f64)]; 4]) -> (Vec<Gpu>, HashMap<u32, ProcGpu>) {
     let [proc_dedicated, proc_shared, dedicated, shared] = mem;
     let software: HashSet<u64> = adapters.iter().filter(|a| a.software).map(|a| a.luid).collect();
@@ -385,8 +387,10 @@ fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], m
                 continue;
             }
             let v = v / MIB;
+            // both counters are read at nearly the same moment: a little more is only that
+            let in_use = gpus.get(&i.luid).and_then(|g| if is_shared { g.shared_used_mb } else { g.dedicated_used_mb }).map(|m| m * 1.1 + 64.0);
             let limit = if is_shared { total_mb } else { capacity(i.luid).unwrap_or(total_mb) };
-            if v > limit {
+            if v > in_use.map_or(limit, |m| m.min(limit)) {
                 continue;
             }
             let p = procs.entry(pid).or_default();
@@ -892,12 +896,14 @@ mod tests {
         let m = |pid: u32, mib: f64| (format!("pid_{pid}_luid_0x00000000_0x00000001_phys_0"), mib * MIB);
         let a = |mib: f64| vec![("luid_0x00000000_0x00000001_phys_0".to_owned(), mib * MIB)];
         let engines = vec![e(1, 0, "3D", 20.0), e(2, 0, "3D", 30.0), e(2, 1, "Copy", 70.0), e(1, 2, "Copy", 5.0)];
-        let pd = vec![m(1, 766_617.0), m(2, 100.0)];
+        // 3 is within the adapter's 12 GB, but the whole adapter has only 4 GB in use
+        let pd = vec![m(1, 766_617.0), m(2, 100.0), m(3, 5130.0)];
         let (gpus, procs) = gpu_reading(&[adapter], 16000.0, &engines, [&pd, &[], &a(4000.0), &a(99_999.0)]);
         assert_eq!(gpus[0].util_pct, Some(70.0));
         assert_eq!(gpus[0].engines, vec![("3D".to_owned(), 50.0), ("Copy".to_owned(), 70.0)]);
         assert_eq!((gpus[0].dedicated_used_mb, gpus[0].shared_used_mb), (Some(4000.0), None));
         assert_eq!((procs[&1].dedicated_mb, procs[&1].util), (None, Some(20.0)));
+        assert!(procs.get(&3).is_none_or(|p| p.dedicated_mb.is_none()));
         assert_eq!((procs[&2].dedicated_mb, procs[&2].util), (Some(100.0), Some(70.0)));
     }
 

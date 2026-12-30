@@ -252,7 +252,8 @@ const Dials = memo(function Dials({ list, selected, onPick }: { list: Resource[]
 const STATE = { degraded: "incomplete", off: "off", unavailable: "not available", ok: "" };
 export function Health({ list }: { list: CollectorHealth[] }) {
   const [all, setAll] = useState(false);
-  const bad = list.filter((c) => c.state !== "ok").sort((a, b) => +(b.state === "unavailable") - +(a.state === "unavailable"));
+  // "off" is the user's own choice, not a fault
+  const bad = list.filter((c) => c.state !== "ok" && c.state !== "off").sort((a, b) => +(b.state === "unavailable") - +(a.state === "unavailable"));
   if (!bad.length) return null;
   const shown = all ? bad : bad.slice(0, 2);
   return (
