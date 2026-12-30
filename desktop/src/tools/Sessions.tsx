@@ -27,7 +27,7 @@ const KEY = "trinetra.sessions.addresses";
 const PAGE = 100;
 let last: View = { q: "", app: "", protocol: "", where: "all", idle: false, own: true, sort: "rate", desc: true };
 
-const SOURCE: Record<string, string> = { tls: "from the connection’s handshake", quic: "from the connection’s handshake", dns: "from a DNS answer", browser: "from the browser companion" };
+const SOURCE: Record<string, string> = { tls: "from the connection’s handshake", quic: "from the connection’s handshake", dns: "from a DNS answer", browser: "reported by the browser (older record)" };
 const port = (a: string, p: number | null) => (p == null ? a : a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`);
 const placeOf = (s: Session) => s.hostname ?? s.service ?? (s.organisation || s.remoteAddress);
 const total = (s: Session) => s.bytesIn + s.bytesOut;

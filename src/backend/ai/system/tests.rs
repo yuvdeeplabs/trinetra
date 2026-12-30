@@ -1,0 +1,98 @@
+use super::*;
+
+fn proc(pid: u32, name: &str, vram: Option<f64>) -> pi::Proc {
+    pi::Proc { id: format!("{pid}-1"), pid, name: name.into(), vram_mb: vram, ..pi::Proc::default() }
+}
+
+#[test]
+fn pressure_holds_until_another_is_clearly_higher() {
+    let mut s = pi::Sample::default();
+    s.ts_ms = 100_000;
+    s.system.mem.total_mb = 1000.0;
+    let ring = |cpu: f64, mem: f64| VecDeque::from([vec![Some(99_000.0), Some(cpu), Some(mem), None, None, None, None]]);
+    let first = pressure(&ring(60.0, 500.0), &[], &s, None).expect("one");
+    assert_eq!(first.resource, "cpu");
+    let kept = pressure(&ring(60.0, 680.0), &[], &s, Some(&first)).expect("one");
+    assert_eq!(kept.resource, "cpu", "8 points more isn't enough");
+    assert_eq!(pressure(&ring(60.0, 800.0), &[], &s, Some(&first)).expect("one").resource, "memory");
+    assert_eq!(pressure(&VecDeque::new(), &[], &s, None), None, "nothing measured");
+}
+
+#[test]
+fn links_open_close_and_are_forgotten() {
+    let procs = [proc(1, "client.exe", None), proc(2, "ollama.exe", None)];
+    let app_of = HashMap::from([("1-1".to_owned(), "c".to_owned()), ("2-1".to_owned(), "o".to_owned())]);
+    let l = pi::LocalLink { client_pid: 1, client_port: 50000, server_pid: 2, server_port: 11434, server_addr: std::net::IpAddr::from([127, 0, 0, 1]), state: "established".into() };
+    let mut v = vec![];
+    note_links(&mut v, &[l.clone(), l.clone()], &procs, &app_of, &[], 1000);
+    assert_eq!((v.len(), v[0].connections, v[0].open), (1, 2, true));
+    note_links(&mut v, &[], &procs, &app_of, &[], 5000);
+    assert_eq!((v[0].open, v[0].last_ms), (false, 1000));
+    note_links(&mut v, &[], &procs, &app_of, &[], 1000 + LINK_KEEP_MS);
+    assert!(v.is_empty());
+}
+
+#[test]
+fn a_loaded_model_names_its_worker_only_when_unambiguous() {
+    let mut s = Sys::default();
+    let mut x = pi::Sample::default();
+    x.procs = vec![proc(1, "ollama.exe", None), proc(2, "llama-server.exe", Some(5000.0)), proc(3, "llama-server.exe", Some(9000.0))];
+    s.app_of = x.procs.iter().map(|p| (p.id.clone(), "c:/x/ollama/ollama.exe".to_owned())).collect();
+    s.sample = Some(x);
+    let mb = 1_048_576u64;
+    let v = serde_json::json!({"models": [{"name": "a", "size_vram": 5100 * mb}, {"name": "b", "size_vram": 20 * mb}]});
+    let m = parse_models(&v, 11434, &s);
+    assert_eq!((m[0].worker_pid, m[0].worker_basis), (Some(2), "inferred"));
+    assert_eq!((m[1].worker_pid, m[1].worker_basis), (None, "unavailable"));
+}
+
+#[test]
+fn minutes_hours_and_a_clock_ahead() {
+    let s = Store::open(std::path::Path::new(":memory:")).expect("db");
+    let now = 1_800_000_000 / HOUR * HOUR + 120;
+    let a = s.app("k", "App").expect("app");
+    for i in 1..=60 {
+        let t = now - 120 - i * 60;
+        s.db.execute("insert into sys_use(span,t,n,cpu,cpu_max) values(60,?1,30,10,50)", [t]).expect("row");
+        if i <= 30 {
+            s.db.execute("insert into app_use(span,t,app,n,cpu,mem) values(60,?1,?2,30,20,100)", [t, a]).expect("row");
+        }
+    }
+    s.roll(now).expect("roll");
+    let hour: (f64, f64) = s.db.query_row("select cpu, mem from app_use where span = 3600", [], |r| Ok((r.get(0)?, r.get(1)?))).expect("hour");
+    assert_eq!(hour, (10.0, 100.0), "half an hour of 20 % is 10 % of the hour; memory is averaged while it ran");
+    let n = |q: &str| s.db.query_row(q, [], |r| r.get::<_, i64>(0)).expect("count");
+    s.roll(now + 300 * 86_400).expect("roll");
+    assert_eq!(n("select count(*) from sys_use where span = 60"), 60, "a jump ahead deletes nothing");
+}
+
+#[test]
+fn bins_follow_the_stored_resolution() {
+    let now = 1_800_000_000;
+    assert_eq!(bin_width(now - 3600, now, 60, now), (60, 60));
+    assert_eq!(bin_width(now - 86_400, now, 300, now), (60, 300));
+    assert_eq!(bin_width(now - 30 * 86_400, now, 300, now), (3600, 10_800));
+}
+
+/// This computer, read only: `cargo test … system_live -- --ignored --nocapture`
+#[test]
+#[ignore = "reads this computer's processes"]
+fn system_live() {
+    let mut sampler = pi::Sampler::new();
+    take(sampler.sample(), &pi::local_links());
+    std::thread::sleep(Duration::from_secs(2));
+    let t = Instant::now();
+    take(sampler.sample(), &pi::local_links());
+    println!("sample and join {:?}", t.elapsed());
+    println!("{:#?}", models());
+    let s = sys();
+    println!("{:#?}\n{:?}", Memory::of(s.sample.as_ref().expect("sample")), s.pressure);
+    let mut apps = s.apps.clone();
+    apps.sort_by(|a, b| b.private_mb.unwrap_or(0.0).total_cmp(&a.private_mb.unwrap_or(0.0)));
+    for a in apps.iter().take(12) {
+        println!("{} | {} | {:?} | {} procs | cpu {:?} | {:?} MB | gpu {:?} | vram {:?}", a.name, a.id.rsplit('/').next().unwrap_or(""), a.publisher, a.processes, a.cpu_pct, a.private_mb, a.gpu_pct, a.vram_mb);
+    }
+    for l in s.links.iter().take(20) {
+        println!("{} -> {}:{} x{}", l.client_name, l.server_name, l.port, l.connections);
+    }
+}

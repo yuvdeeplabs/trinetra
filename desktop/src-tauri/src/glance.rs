@@ -55,6 +55,30 @@ const SECTIONS: &[&str] = &[
 /// Closes the flyout on Escape; injected by Tauri, so the CSP is unaffected.
 const ESCAPE_SCRIPT: &str = "window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.__TAURI_INTERNALS__.invoke('glance_dismiss');}});";
 
+/// What a global shortcut does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Flyout,
+    Overlay,
+    Main,
+}
+impl Action {
+    fn slot(self, g: &Glance) -> &Mutex<Hotkey> {
+        match self {
+            Self::Flyout => &g.hotkey,
+            Self::Overlay => &g.overlay_hotkey,
+            Self::Main => &g.main_hotkey,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Flyout => "Glance",
+            Self::Overlay => "overlay",
+            Self::Main => "Open Trinetra",
+        }
+    }
+}
+
 #[derive(Default)]
 struct Hotkey {
     active: Option<Shortcut>,
@@ -81,6 +105,8 @@ struct Glance {
     hotkey: Mutex<Hotkey>,
     /// Shows or hides the gaming overlay (AI builds)
     overlay_hotkey: Mutex<Hotkey>,
+    /// Opens the main window on Now (AI builds)
+    main_hotkey: Mutex<Hotkey>,
     tray: Mutex<Option<TrayIcon<Wry>>>,
     menu: Mutex<Option<MenuHandles>>,
     /// Where a tray icon is actually visible (closing the main window keeps the app running)
@@ -131,6 +157,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         dirty: AtomicBool::new(false),
         hotkey: Mutex::new(Hotkey::default()),
         overlay_hotkey: Mutex::new(Hotkey::default()),
+        main_hotkey: Mutex::new(Hotkey::default()),
         tray: Mutex::new(None),
         menu: Mutex::new(None),
         tray_available: AtomicBool::new(false),
@@ -153,8 +180,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 if event.state != ShortcutState::Pressed {
                     return;
                 }
-                let overlay = lock(&app.state::<Glance>().overlay_hotkey).active.is_some_and(|s| s.id() == shortcut.id());
-                if overlay {
+                let is = |a: Action| lock(a.slot(&app.state::<Glance>())).active.is_some_and(|s| s.id() == shortcut.id());
+                if is(Action::Main) {
+                    off_main(app, |app| {
+                        let _ = open_main(app, Some("now"));
+                    });
+                } else if is(Action::Overlay) {
                     off_main(app, |app| {
                         let _ = set_floating(app, "overlay", !is_open(app, "overlay"));
                     });
@@ -171,9 +202,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         lock(&app.state::<Glance>().hotkey).error = Some(e);
     }
     if cfg!(feature = "ai") {
-        let initial = loaded.overlay_hotkey.clone();
-        if let Err(e) = apply_shortcut(&handle, &initial, true) {
-            lock(&app.state::<Glance>().overlay_hotkey).error = Some(e);
+        for (action, initial) in [(Action::Overlay, loaded.overlay_hotkey.clone()), (Action::Main, loaded.main_hotkey.clone())] {
+            if let Err(e) = apply_shortcut(&handle, &initial, action) {
+                lock(action.slot(&app.state::<Glance>())).error = Some(e);
+            }
         }
     }
 
@@ -906,19 +938,18 @@ fn quit(app: &AppHandle, by: &str) {
 /// Registers `accelerator` (empty: none) in place of the current shortcut. On failure the
 /// previous shortcut stays registered.
 fn apply_hotkey(app: &AppHandle, accelerator: &str) -> Result<(), String> {
-    apply_shortcut(app, accelerator, false)
+    apply_shortcut(app, accelerator, Action::Flyout)
 }
 
-/// Registers the flyout's (`overlay` false) or the overlay's shortcut, replacing the previous one.
-fn apply_shortcut(app: &AppHandle, accelerator: &str, overlay: bool) -> Result<(), String> {
+/// Registers the shortcut of `action`, replacing the previous one.
+fn apply_shortcut(app: &AppHandle, accelerator: &str, action: Action) -> Result<(), String> {
     let next = settings::validate_hotkey(accelerator)?;
     let g = app.state::<Glance>();
-    let slot = if overlay { &g.overlay_hotkey } else { &g.hotkey };
-    let other = if overlay { &g.hotkey } else { &g.overlay_hotkey };
+    let slot = action.slot(&g);
     if let Some(n) = next
-        && lock(other).active.is_some_and(|o| o.id() == n.id())
+        && let Some(other) = [Action::Flyout, Action::Overlay, Action::Main].into_iter().find(|a| *a != action && lock(a.slot(&g)).active.is_some_and(|o| o.id() == n.id()))
     {
-        return Err(format!("\"{}\" is already the {} shortcut.", accelerator.trim(), if overlay { "Glance" } else { "overlay" }));
+        return Err(format!("\"{}\" is already the {} shortcut.", accelerator.trim(), other.name()));
     }
     // register outside the lock: the plugin may wait for the main thread
     let old = lock(slot).active.take();
@@ -968,6 +999,9 @@ pub struct GlanceSettings {
     pub overlay_hotkey_error: Option<String>,
     pub default_overlay_hotkey: &'static str,
     pub overlay_hide_over_trinetra: bool,
+    pub main_hotkey: String,
+    pub main_hotkey_active: bool,
+    pub main_hotkey_error: Option<String>,
     /// This build has the live widget and the gaming overlay
     pub live_windows: bool,
 }
@@ -980,6 +1014,7 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
     // one guard each: temporaries in this struct expression live until its end, so locking the same
     // mutex twice inside it deadlocked this thread (and left the hotkey locks held)
     let ohk = lock(&g.overlay_hotkey);
+    let mhk = lock(&g.main_hotkey);
     GlanceSettings {
         hotkey: s.hotkey,
         default_hotkey: settings::DEFAULT_HOTKEY,
@@ -999,6 +1034,9 @@ pub fn glance_settings(app: AppHandle) -> GlanceSettings {
         overlay_hotkey_error: ohk.error.clone(),
         default_overlay_hotkey: settings::DEFAULT_OVERLAY_HOTKEY,
         overlay_hide_over_trinetra: s.overlay_hide_over_trinetra,
+        main_hotkey: s.main_hotkey,
+        main_hotkey_active: mhk.active.is_some(),
+        main_hotkey_error: mhk.error.clone(),
         live_windows: cfg!(feature = "ai"),
     }
 }
@@ -1009,6 +1047,16 @@ pub fn glance_set_hotkey(app: AppHandle, accelerator: String) -> Result<(), Stri
     apply_hotkey(&app, &accelerator)?;
     let g = app.state::<Glance>();
     g.update(|s| s.hotkey = accelerator.trim().to_string());
+    g.flush();
+    Ok(())
+}
+
+/// Sets the global shortcut that opens Trinetra on Now ("" disables it).
+#[tauri::command]
+pub async fn glance_set_main_hotkey(app: AppHandle, accelerator: String) -> Result<(), String> {
+    apply_shortcut(&app, &accelerator, Action::Main)?;
+    let g = app.state::<Glance>();
+    g.update(|s| s.main_hotkey = accelerator.trim().to_string());
     g.flush();
     Ok(())
 }
@@ -1127,7 +1175,7 @@ pub async fn live_overlay_options(app: AppHandle, hotkey: Option<String>, hide_o
     }
     let g = app.state::<Glance>();
     if let Some(h) = hotkey {
-        apply_shortcut(&app, &h, true)?;
+        apply_shortcut(&app, &h, Action::Overlay)?;
         g.update(|s| s.overlay_hotkey = h.trim().to_string());
     }
     if let Some(v) = hide_over_trinetra {

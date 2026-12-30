@@ -30,7 +30,7 @@ const SOURCE = {
   tls: "requested in this connection’s TLS handshake",
   quic: "requested in this connection’s QUIC handshake",
   dns: "from a DNS answer for this address",
-  browser: "reported by the Firefox companion for this address",
+  browser: "reported by the browser for this address (older record)",
 } as const;
 
 function ConnectionList({ connections, onOpen }: { connections: ConnectionSummary[]; onOpen: (id: string) => void }) {

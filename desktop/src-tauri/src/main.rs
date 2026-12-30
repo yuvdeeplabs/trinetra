@@ -8,6 +8,7 @@ mod lifecycle;
 mod cmd_atlas;
 mod cmd_lab;
 mod cmd_tools;
+mod cmd_v2;
 mod cmd_ux;
 mod glance;
 
@@ -392,6 +393,7 @@ fn main() {
             // --- Platform workstream (glance) ---
             glance::glance_settings,
             glance::glance_set_hotkey,
+            glance::glance_set_main_hotkey,
             glance::glance_open_main,
             glance::glance_set_widget,
             glance::glance_set_hud,
@@ -429,6 +431,10 @@ fn main() {
             cmd_tools::usage_ai,
             cmd_tools::tools_save_csv,
             // --- end Tools ---
+            // --- Observability V2 (cmd_v2) ---
+            cmd_v2::v2,
+            cmd_v2::tokens_export,
+            // --- end Observability V2 ---
         ])
         .build(tauri::generate_context!())
         .map(|app| {

@@ -1,0 +1,25 @@
+.st { gap: 30px !important; max-width: 1000px !important; margin: 0 !important; }
+.st > section + section { padding-top: 22px; border-top: 1px solid var(--v2-line); }
+.st h3 { padding-top: 6px; }
+.st section section > .tk-head :is(h2, .v2-grow) { display: none; }
+.tk-self { align-self: flex-start; }
+.st-port { width: 76px; }
+.st-list > li { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 1px solid var(--v2-grid); }
+.st-list small { color: var(--v2-text-2); font-size: 12px; max-width: 88ch; }
+.st-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.st-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; }
+.st-name strong { font-weight: 600; }
+.st-preview { display: flex; flex-direction: column; gap: 9px; margin: 6px 0; padding: 12px; border: 1px solid var(--v2-line); border-radius: 5px; background: var(--v2-raised); }
+.st-preview pre { margin: 0; max-height: 300px; overflow: auto; padding: 8px 0; border: 1px solid var(--v2-line); border-radius: 4px; background: var(--v2-bg); font: 12px/1.55 "Cascadia Mono", Consolas, monospace; }
+.st-preview pre span { display: block; width: max-content; min-width: 100%; padding: 0 10px; white-space: pre; }
+.st-preview [data-d="add"] { background: color-mix(in srgb, var(--v2-c6) 20%, transparent); }
+.st-preview [data-d="del"] { background: color-mix(in srgb, var(--v2-c8) 20%, transparent); }
+.st-preview [data-d="at"] { color: var(--v2-text-2); }
+.st-files { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 20px; }
+.st-files > label { display: flex; flex-direction: column; gap: 4px; color: var(--v2-text-2); font-size: 12px; }
+.st-files textarea { resize: vertical; font: 12px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre; overflow-x: auto; }
+.st-days { grid-column: 1 / -1; }
+.st-days input { width: 90px; }
+.st-send { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+.st-agree { display: flex; gap: 9px; }
+@container v2 (max-width: 560px) { .st-files { grid-template-columns: minmax(0, 1fr); } }

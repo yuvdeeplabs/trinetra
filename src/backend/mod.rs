@@ -390,6 +390,7 @@ struct State {
 }
 
 /// Live monitoring session on the default interface.
+#[cfg_attr(feature = "ai", derive(Clone))]
 pub struct Monitor {
     state: Arc<Mutex<State>>,
     browser: Arc<Mutex<browser::BrowserActivity>>,
@@ -516,11 +517,14 @@ impl Monitor {
         } else {
             None
         };
-        Self {
+        let monitor = Self {
             state,
             browser,
             browser_error,
-        }
+        };
+        #[cfg(feature = "ai")]
+        monitor.clone().start_insights();
+        monitor
     }
 
     /// Website activity reported by the browser companion, with bytes measured from captured
@@ -657,6 +661,9 @@ impl Monitor {
     pub fn delete_history(&self) -> Result<(), String> {
         #[cfg(feature = "ai")]
         ai::tokens::delete_all()?;
+        ai::system::delete_all()?;
+        ai::files::delete_all()?;
+        ai::insights::delete_all()?;
         self.lock().history.delete_all()
     }
 
@@ -1338,6 +1345,8 @@ fn tick(s: &mut State, mut msg: InfoTraffic, hosts: Vec<HostMessage>) {
     mark(&mut phases, 1);
     s.last_interval = msg.tot_data_info;
     let b = Bandwidth::from_data(&msg.tot_data_info);
+    #[cfg(feature = "ai")]
+    ai::system::note_network(b.total_in as f64, b.total_out as f64);
     s.timeline.push_back([b.total_in, b.total_out]);
     if s.timeline.len() > TIMELINE_LEN {
         s.timeline.pop_front();

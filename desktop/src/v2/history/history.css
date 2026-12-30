@@ -1,0 +1,9 @@
+.hx, .v2.hx { width: 100%; }
+.hx-charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
+.hx-check { display: inline-flex; gap: 6px; align-items: center; min-height: 28px; }
+.hx-found, .hx-tokens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.hx-found .v2-link { text-align: left; }
+.hx-tokens { flex-direction: column; max-width: 520px; }
+.hx-tokens li { display: flex; justify-content: space-between; gap: 16px; }
+.hx-tokens span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-saved { display: inline-flex; gap: 4px; padding-right: 10px; }

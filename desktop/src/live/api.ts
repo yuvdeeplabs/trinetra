@@ -170,5 +170,10 @@ export interface GlanceWindows {
   defaultOverlayHotkey: string;
   overlayHideOverTrinetra: boolean;
   liveWindows: boolean;
+  mainHotkey: string;
+  mainHotkeyActive: boolean;
+  mainHotkeyError: string | null;
 }
+/** Shortcut that opens Trinetra on Now from anywhere ("" disables it) */
+export const setMainHotkey = (accelerator: string) => invoke<void>("glance_set_main_hotkey", { accelerator });
 export const glanceWindows = () => invoke<GlanceWindows>("glance_settings");

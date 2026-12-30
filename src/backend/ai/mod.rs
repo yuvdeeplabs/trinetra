@@ -28,6 +28,11 @@ mod loopback;
 pub mod report;
 mod store;
 pub mod telemetry;
+pub mod tokens;
+pub mod files;
+pub mod gateway;
+pub mod insights;
+pub mod system;
 pub mod usage;
 
 use catalog::{AiService, Location};
@@ -288,6 +293,18 @@ pub fn init_resources(data_dir: Option<&std::path::Path>) {
     }
     hw::start(db_path);
     nethealth::start(data_dir.map(std::path::Path::to_path_buf));
+    observe(data_dir.map(std::path::Path::to_path_buf));
+}
+
+/// Usage records, processes and file activity: each has its own consent or needs none, so they run
+/// whether or not AI observability is on.
+fn observe(data_dir: Option<PathBuf>) {
+    if let Some(d) = data_dir {
+        tokens::start(d);
+        files::start();
+        gateway::start();
+    }
+    system::start();
 }
 
 pub fn init(data_dir: Option<PathBuf>) {
@@ -299,6 +316,7 @@ pub fn init(data_dir: Option<PathBuf>) {
         let _ = DB_PATH.set(p.clone());
     }
     let data_dir_for_health = data_dir.clone();
+    let tokens_dir = data_dir.clone();
     // one schema initialisation (WAL switch and tables) before any writer thread opens the file
     let schema_error = db_path.as_ref().and_then(|p| init_schema(p).err());
     let (tx, rx) = sync_channel(QUEUE_FRAMES);
@@ -320,6 +338,7 @@ pub fn init(data_dir: Option<PathBuf>) {
         loopback::start();
         hw::start(db_path.clone());
         nethealth::start(data_dir_for_health);
+        observe(tokens_dir);
         telemetry::otlp::start(db_path, otlp_port());
     }
 }

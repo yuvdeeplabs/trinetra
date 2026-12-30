@@ -12,6 +12,8 @@ use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 pub const DEFAULT_HOTKEY: &str = "CommandOrControl+Alt+Shift+T";
 /// Shows or hides the gaming overlay (AI builds); same three-modifier rule
 pub const DEFAULT_OVERLAY_HOTKEY: &str = "CommandOrControl+Alt+Shift+O";
+/// Opens Trinetra on Now (AI builds). Ctrl+Shift+Escape stays the system's.
+pub const DEFAULT_MAIN_HOTKEY: &str = "CommandOrControl+Shift+Space";
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ACCELERATOR_LEN: usize = 64;
 pub const FILE_NAME: &str = "glance.json";
@@ -44,6 +46,8 @@ pub struct Settings {
     pub overlay_offset: (i32, i32),
     /// Global shortcut that shows or hides the overlay; empty disables it
     pub overlay_hotkey: String,
+    /// Global shortcut that opens Trinetra on Now (AI builds); empty disables it
+    pub main_hotkey: String,
     /// Hide the overlay while Trinetra's main window is in front
     pub overlay_hide_over_trinetra: bool,
 }
@@ -60,6 +64,7 @@ impl Default for Settings {
             overlay_monitor: None,
             overlay_offset: (0, 0),
             overlay_hotkey: DEFAULT_OVERLAY_HOTKEY.to_string(),
+            main_hotkey: DEFAULT_MAIN_HOTKEY.to_string(),
             overlay_hide_over_trinetra: true,
         }
     }
@@ -89,6 +94,9 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
             }
             if s.overlay_hotkey.len() > MAX_ACCELERATOR_LEN {
                 s.overlay_hotkey = DEFAULT_OVERLAY_HOTKEY.to_string();
+            }
+            if s.main_hotkey.len() > MAX_ACCELERATOR_LEN {
+                s.main_hotkey = DEFAULT_MAIN_HOTKEY.to_string();
             }
             s.overlay_offset = (s.overlay_offset.0.clamp(-4000, 4000), s.overlay_offset.1.clamp(-4000, 4000));
             if s.overlay_monitor.as_ref().is_some_and(|m| m.len() > 256) {

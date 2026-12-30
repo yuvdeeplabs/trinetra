@@ -26,6 +26,7 @@ import Monitor, { type NetMode, type ResId } from "./simple/Monitor";
 import { DESTS, destOf, HaloPage, InstrumentsPage, LensBar, PAGE_NAMES, Settings, Timeline, TopBar } from "./simple/Simple";
 import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
+import V2Page, { V2_SECTIONS } from "./v2/Views";
 import Tools from "./tools/Tools";
 import Sessions from "./tools/Sessions";
 import Explorer from "./usage/Explorer";
@@ -104,9 +105,9 @@ function AllApps({ s, icons, onOpenApp }: { s: NowSnapshot; icons: Record<string
   );
 }
 
-const HOME_NAMES: Partial<Record<Section, string>> = { monitor: "Now", now: "Now" };
+const HOME_NAMES: Partial<Record<Section, string>> = {};
 /** Pages of the shell that draw their own full-width layout */
-const HOMES = new Set<Section>(["monitor", "now", "timeline", "halo", "instruments", "tools", "sessions", "usage"]);
+const HOMES = new Set<Section>([...V2_SECTIONS, "monitor", "timeline", "halo", "instruments", "tools", "sessions", "usage"]);
 
 /** Monitor with its live feed; the selected resource is remembered between visits */
 function MonitorPage({ snapshot, appName, onOpen, onResume }: { snapshot: NowSnapshot; appName: (id: string) => string; onOpen: (where: string) => void; onResume: () => void }) {
@@ -174,8 +175,8 @@ export default function App() {
       .then((s) => {
         setAiBuilt(s.built);
         aiRef.current = s.built;
-        // AI builds open on Monitor (unless the user already moved)
-        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "monitor" }] : st));
+        // AI builds open on Now (unless the user already moved)
+        if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "now" }] : st));
       })
       .catch(() => setAiBuilt(false))
       .finally(() => setShellKnown(true));
@@ -251,12 +252,13 @@ export default function App() {
   // Glance (tray, flyout, hotkey) asks the main window to show a section: event "navigate", payload a Section
   useEffect(() => {
     const off = listen<Section>("navigate", (e) => {
-      const to = e.payload;
+      // the old names of pages that have a V2 counterpart
+      const to = aiRef.current && e.payload === "apps" ? "programs" : aiRef.current && e.payload === "history" ? "explore" : e.payload;
       // AI builds: the widget's "now" is Now's overview; a tool opens over Tools, so Back leads there
       if (!aiRef.current) setStack([{ section: to }]);
-      else if (to === "now" || to === "monitor") setStack([{ section: "monitor" }]);
-      else if (destOf(to)) setStack([{ section: to }]);
-      else setStack([{ section: "tools" }, { section: to }]);
+      else if (to === "now" || to === "monitor") setStack([{ section: "now" }]);
+      else if (V2_SECTIONS.has(to) || to === "tools") setStack([{ section: to }]);
+      else setStack([{ section: destOf(to) ? "labs" : "tools" }, { section: to }]);
     });
     return () => {
       off.then((f) => f());
@@ -335,7 +337,7 @@ export default function App() {
         onDone={() => {
           localStorage.setItem("trinetra.onboarded", "1");
           setOnboarded(true);
-          setStack([{ section: aiBuilt ? "monitor" : "metro" }]);
+          setStack([{ section: aiBuilt ? "now" : "metro" }]);
         }}
       />
     );
@@ -348,6 +350,8 @@ export default function App() {
         </p>
       </>
     );
+  } else if (aiBuilt && V2_SECTIONS.has(top.section)) {
+    page = <V2Page frame={top} notice={top.section === "now" && <GapNotice s={snapshot} />} />;
   } else if (top.section === "atlas") {
     page = <Atlas target={top.target} tab={top.atlasTab} />;
   } else if (top.section === "bindu") {
@@ -387,7 +391,7 @@ export default function App() {
     page = <History appName={appName} daily={aiBuilt} />;
   } else if (top.section === "ai") {
     page = <AI />;
-  } else if ((top.section === "monitor" || top.section === "now") && aiBuilt) {
+  } else if (top.section === "monitor" && aiBuilt) {
     page = <MonitorPage snapshot={snapshot} appName={appName} onResume={resume} onOpen={(w) => (w.startsWith("app:") ? openApp(w.slice(4)) : nav.push({ section: w as Section }))} />;
   } else if (top.section === "halo" && aiBuilt) {
     page = (
@@ -499,7 +503,7 @@ export default function App() {
                 setPaused={(v) => setPaused(v).then(() => fetchNow().then(setSnapshot))}
                 open={(sec) => {
                   setSettings(false);
-                  setStack(sec === "about" || sec === "history" ? [{ section: stack[0].section }, { section: sec }] : [{ section: sec }]);
+                  setStack(sec === "about" || sec === "history" || sec === "aisettings" ? [{ section: stack[0].section }, { section: sec }] : [{ section: sec }]);
                 }}
               />
             )}

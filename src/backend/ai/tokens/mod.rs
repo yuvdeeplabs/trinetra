@@ -407,7 +407,7 @@ impl Store {
                 earliest.map_or(Ok(()), |t| self.reconcile(t))
             })()
             .map_err(|e: rusqlite::Error| e.to_string())?;
-            if end || super::stopping() {
+            if end || super::resources_stopping() {
                 return Ok(read);
             }
         }
@@ -539,7 +539,7 @@ pub fn db_path() -> Option<PathBuf> {
 pub fn start(dir: PathBuf) {
     let settings = std::fs::read(dir.join("tokens.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if SERVICE.set(Service { dir, settings: Mutex::new(settings), progress: Mutex::default(), wake: std::sync::Condvar::new() }).is_ok() {
-        super::spawn("tokens", worker);
+        super::spawn_resource("tokens", worker);
     }
 }
 
@@ -656,7 +656,7 @@ fn worker() {
     };
     let roots = Roots::of_user();
     let (mut pruned, mut otlp_from) = (0, 0);
-    while !super::stopping() {
+    while !super::resources_stopping() {
         let set = guard(&s.settings).clone();
         scan(&mut store, &roots, &set, s);
         let now = super::unix_us() / 1000;
@@ -669,7 +669,7 @@ fn worker() {
         // short waits, so an exit isn't held up
         let mut waited = Duration::ZERO;
         let mut g = Some(g);
-        while waited < SCAN_EVERY && !super::stopping() {
+        while waited < SCAN_EVERY && !super::resources_stopping() {
             let Some(held) = g.take() else { break };
             let (held, r) = s.wake.wait_timeout(held, Duration::from_millis(500)).unwrap_or_else(PoisonError::into_inner);
             if !r.timed_out() {
@@ -697,7 +697,7 @@ fn scan(store: &mut Store, roots: &Roots, set: &Settings, s: &Service) {
         (p.scanning, p.scanned, p.to_scan) = (todo.len() > 3, 0, todo.len());
     }
     for (id, path, size) in todo {
-        if super::stopping() || *guard(&s.settings) != *set {
+        if super::resources_stopping() || *guard(&s.settings) != *set {
             break;
         }
         if let Err(e) = store.ingest(id, &path, size, set.not_before_ms) {

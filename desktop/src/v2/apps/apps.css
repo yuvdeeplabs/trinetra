@@ -1,0 +1,6 @@
+.v2-props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 20px; }
+.v2-props dt { color: var(--v2-text-2); }
+.v2-props dd { overflow-wrap: anywhere; }
+.v2-insights { display: flex; flex-direction: column; }
+.v2-insights li { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-bottom: 1px solid var(--v2-grid); }
+.v2-insights p { max-width: 96ch; }

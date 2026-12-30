@@ -1,6 +1,9 @@
 // Observability V2: the typed contract between the views in this folder and the Rust side
 // (OWNER: lead). Every nullable number means "not available", never zero.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauri } from "@tauri-apps/api/core";
+
+/** All commands of this contract go through one Tauri command, except those that open a dialog. */
+const invoke = <T>(name: string, args: Record<string, unknown> = {}) => tauri<T>("v2", { name, args });
 
 /** Where a value comes from. `measured`: an OS or driver counter; `reported`: stated by the provider
  * or the program itself; the rest as named. */
@@ -148,7 +151,7 @@ export const tokConsent = (sources: string[]) => invoke<TokStatus>("tokens_conse
 export const tokQuery = (query: TokQuery) => invoke<TokResult>("tokens_query", { query });
 export const tokSession = (id: string) => invoke<SessionDetail>("tokens_session", { id });
 /** Asks where to save; null when cancelled */
-export const tokExport = (query: TokQuery, format: "csv" | "json") => invoke<string | null>("tokens_export", { query, format });
+export const tokExport = (query: TokQuery, format: "csv" | "json") => tauri<string | null>("tokens_export", { query, format });
 export const tokBudget = (set?: Budget) => invoke<Budget>("tokens_budget", { set: set ?? null });
 
 // --------------------------------------------------------------------------- system, processes
@@ -215,6 +218,9 @@ export interface AppRow {
   what: string | null;
   processes: number;
   cpuPct: number | null;
+  /** physical memory only this program uses */
+  ramMb: number | null;
+  /** memory it asked for (committed), wherever it is now: not RAM use */
   privateMb: number | null;
   gpuPct: number | null;
   vramMb: number | null;
@@ -420,6 +426,8 @@ export interface GatewayStatus {
   eventsDropped: number;
   providers: { id: string; name: string; upstream: string; reachable: boolean | null; detail: string | null }[];
   clients: GatewayClient[];
+  /** settings for programs configured by hand (filled while it runs); `value` contains the local key: hide it until asked */
+  instructions: { client: string; setting: string; value: string; note: string }[];
 }
 export interface ConfigChange {
   client: string;

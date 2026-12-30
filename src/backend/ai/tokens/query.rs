@@ -102,7 +102,7 @@ impl Row {
     }
 }
 
-pub(super) fn read_only(path: &Path) -> Result<Connection, String> {
+pub(crate) fn read_only(path: &Path) -> Result<Connection, String> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
     Ok(db)

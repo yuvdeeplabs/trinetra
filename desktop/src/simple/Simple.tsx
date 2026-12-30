@@ -8,7 +8,7 @@ import { useLive, type LiveState } from "../live/useLive";
 import { CockpitBoard, useConditions } from "../live/Instruments";
 import LongRange, { DETAIL_MAX } from "../pulse/LongRange";
 import Customize from "../live/Customize";
-import { glanceWindows, setOverlay, type GlanceWindows } from "../live/api";
+import { glanceWindows, setMainHotkey, setOverlay, type GlanceWindows } from "../live/api";
 import { setWidget } from "../glance/platform";
 import { aiSetEnabled, aiStatus, type AiStatus } from "../ai/aiApi";
 import { deleteHistory } from "../api";
@@ -24,7 +24,7 @@ import "../pulse/pulse.css";
 import "./eye.css";
 import "./simple.css";
 
-export type Tab = "now" | "bindu" | "river" | "halo" | "tools";
+export type Tab = "now" | "tokens" | "programs" | "explore" | "insights" | "tools";
 interface Dest {
   id: Tab;
   label: string;
@@ -34,18 +34,30 @@ interface Dest {
   lenses: [string, string][];
 }
 export const DESTS: Dest[] = [
-  { id: "now", label: "Now", what: "How your computer is doing", glyph: "M4 15a8 8 0 0 1 16 0M12 15l4-5", lenses: [["monitor", "Overview"], ["mosaic", "Mosaic"], ["instruments", "Instruments"]] },
-  { id: "bindu", label: "Bindu", what: "Who talks to whom", glyph: "M2 12c4-6.5 16-6.5 20 0-4 6.5-16 6.5-20 0zM12 8.5c1.2 1 1.2 6 0 7-1.2-1-1.2-6 0-7z", lenses: [["bindu", "Bindu"], ["metro", "Metro"]] },
-  { id: "river", label: "River", what: "Traffic as it flows", glyph: "M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0", lenses: [["river", "River"]] },
-  { id: "halo", label: "Halo", what: "The rhythm of your days", glyph: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8", lenses: [["halo", "Halo"], ["timeline", "Timeline"]] },
-  { id: "tools", label: "Tools", what: "Look closer", glyph: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4", lenses: [["tools", "Tools"]] },
+  { id: "now", label: "Now", what: "How your computer is doing", glyph: "M4 15a8 8 0 0 1 16 0M12 15l4-5", lenses: [["now", "Now"]] },
+  { id: "tokens", label: "AI & Tokens", what: "What AI programs used", glyph: "M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM5 17v4M3 19h4", lenses: [["tokens", "AI & Tokens"]] },
+  { id: "programs", label: "Apps", what: "Every program and what it does", glyph: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", lenses: [["programs", "Apps"]] },
+  { id: "explore", label: "History", what: "Any period, in every measure", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", lenses: [["explore", "History"]] },
+  { id: "insights", label: "Insights", what: "What was out of the ordinary", glyph: "M4 18l5-6 4 3 7-9M16 6h4v4", lenses: [["insights", "Insights"]] },
+  { id: "tools", label: "Tools", what: "Look closer", glyph: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4", lenses: [["tools", "Tools"], ["labs", "Labs"]] },
 ];
+const LABS = new Set(["monitor", "mosaic", "instruments", "bindu", "metro", "river", "halo", "timeline", "pulse"]);
 /** The destination a page belongs to (null: a tool, opened over whatever was there) */
-export const destOf = (section: string): Tab | null => DESTS.find((d) => d.lenses.some(([k]) => k === section) || (d.id === "now" && section === "now") || (d.id === "halo" && section === "pulse"))?.id ?? null;
+export const destOf = (section: string): Tab | null => DESTS.find((d) => d.lenses.some(([k]) => k === section))?.id ?? (LABS.has(section) ? "tools" : null);
 
 /** Page names for the back link */
 export const PAGE_NAMES: Record<string, string> = {
   sessions: "Live Sessions",
+  monitor: "Monitor",
+  mosaic: "Mosaic",
+  instruments: "Instruments",
+  bindu: "Bindu",
+  metro: "Metro",
+  river: "River",
+  halo: "Halo",
+  timeline: "Timeline",
+  pulse: "Timeline in detail",
+  aisettings: "AI integration",
   usage: "Usage Explorer",
   connections: "Apps, services and countries",
   traces: "Agent runs",
@@ -78,7 +90,7 @@ export function TopBar({ tab, onTab, paused, onResume, onSettings }: { tab: Tab 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      const i = ["1", "2", "3", "4", "5"].indexOf(e.key);
+      const i = ["1", "2", "3", "4", "5", "6"].indexOf(e.key);
       if (i >= 0) {
         e.preventDefault();
         onTab(DESTS[i].id);
@@ -124,7 +136,7 @@ export function LensBar({ tab, section, onLens, floating, inPage }: { tab: Tab; 
       {d.lenses.length > 1 && (
         <div className="ey-lenses" role="group" aria-label={`${d.label} views`}>
           {d.lenses.map(([k, name]) => (
-            <button key={k} aria-pressed={section === k || (k === "monitor" && section === "now")} onClick={() => onLens(k)}>
+            <button key={k} aria-pressed={section === k} onClick={() => onLens(k)}>
               {name}
             </button>
           ))}
@@ -217,8 +229,54 @@ function Toggle({ label, hint, on, set, disabled }: { label: string; hint?: Reac
   );
 }
 
+/** The shortcut that opens Trinetra from anywhere: press the keys to change it */
+function Shortcut({ win, saved }: { win: GlanceWindows; saved: () => void }) {
+  const [rec, setRec] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = (keys: string) => {
+    setRec(false);
+    setMainHotkey(keys).then(
+      () => (setError(null), saved()),
+      (e) => (setError(String(e)), saved()),
+    );
+  };
+  const shown = win.mainHotkey.replace("CommandOrControl", "Ctrl");
+  const problem = error ?? win.mainHotkeyError;
+  return (
+    <div className="sm-row static">
+      <span>
+        <span className="sm-rowl">Open Trinetra from anywhere</span>
+        <span className="sm-rowh">{rec ? "Press the new keys, with Ctrl or Alt. Escape cancels." : (problem ?? (win.mainHotkey ? "Opens Now, also when Trinetra is only in the tray." : "No shortcut."))}</span>
+      </span>
+      <span className="sm-confirm">
+        <button
+          className="sm-btn"
+          onClick={() => setRec(true)}
+          onBlur={() => setRec(false)}
+          onKeyDown={(e) => {
+            if (!rec) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+            if (e.key === "Escape") return setRec(false);
+            const key = e.code.replace(/^(Key|Digit)/, "");
+            save([e.ctrlKey && "CommandOrControl", e.altKey && "Alt", e.shiftKey && "Shift", key].filter(Boolean).join("+"));
+          }}
+        >
+          {rec ? "Press keys…" : shown || "Set…"}
+        </button>
+        {win.mainHotkey && !rec && (
+          <button className="sm-btn" onClick={() => save("")}>
+            Remove
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
+
 /** Settings drawer; every switch calls the real setting. `open` shows a page (history, about). */
-export function Settings({ onClose, paused, setPaused, live, open }: { onClose: () => void; paused: boolean | null; setPaused: (v: boolean) => void; live?: LiveState; open: (section: "history" | "about") => void }) {
+export function Settings({ onClose, paused, setPaused, live, open }: { onClose: () => void; paused: boolean | null; setPaused: (v: boolean) => void; live?: LiveState; open: (section: "history" | "about" | "aisettings") => void }) {
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [win, setWin] = useState<GlanceWindows | null>(null);
   const [more, setMore] = useState(false);
@@ -257,11 +315,15 @@ export function Settings({ onClose, paused, setPaused, live, open }: { onClose: 
               disabled={!ai?.built}
               set={(v) => aiSetEnabled(v, ai?.cloudAnswers ?? false).then(setAi, fail("Changing AI tracking"))}
             />
+            <button className="sm-link sm-pad" onClick={() => open("aisettings")}>
+              AI usage sources, gateway and file activity →
+            </button>
             <h3>On your desktop</h3>
             <Toggle label="Desktop widget" hint="A small always-on-top summary you can place anywhere." on={!!win?.widget} disabled={!win} set={(v) => setWidget(v).then(refresh, fail("The widget"))} />
             {win?.liveWindows && (
               <Toggle label="In-game overlay" hint={`One line of CPU, graphics and network over games. ${win.overlayHotkey.replace("CommandOrControl", "Ctrl").replace(/\+/g, "+")} shows or hides it.`} on={win.overlay} set={(v) => setOverlay(v).then(refresh, fail("The overlay"))} />
             )}
+            {win?.liveWindows && <Shortcut win={win} saved={refresh} />}
             <button className="sm-link sm-pad" onClick={() => setMore(true)}>
               Widget and overlay options →
             </button>
@@ -269,7 +331,7 @@ export function Settings({ onClose, paused, setPaused, live, open }: { onClose: 
             <div className="sm-row static">
               <span>
                 <span className="sm-rowl">Saved only on this computer</span>
-                <span className="sm-rowh">Resources for 14 days; network use by app and service.</span>
+                <span className="sm-rowh">Resources by the minute for 14 days, then by the hour; network use by app and service; AI usage counts, never prompts or answers.</span>
               </span>
               {confirm ? (
                 <span className="sm-confirm">

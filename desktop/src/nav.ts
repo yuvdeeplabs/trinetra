@@ -5,6 +5,12 @@ import type { Target } from "./ui/target";
 import type { Preset } from "./usage/model";
 
 export type Section =
+  | "programs" // every program, and one program in depth (AI builds)
+  | "tokens" // AI and tokens, and one session (AI builds)
+  | "explore" // the history explorer (AI builds)
+  | "insights" // what was out of the ordinary (AI builds)
+  | "labs" // experimental views (AI builds)
+  | "aisettings" // AI integration: sources, gateway, file activity (AI builds)
   | "monitor" // Monitor: pick a resource, see it (AI builds; their home)
   | "timeline" // Halo's Timeline lens: every measure as a strip, hours to 14 days (AI builds)
   | "instruments" // gauges and warning lamps (AI builds)
@@ -64,6 +70,9 @@ export interface Frame {
   startCapture?: boolean;
   /** Usage Explorer: what to open on */
   usage?: Preset;
+  /** V2 pages: the program or session shown, and its period (Unix ms) */
+  v2?: string;
+  period?: [number, number];
 }
 
 export interface Nav {
