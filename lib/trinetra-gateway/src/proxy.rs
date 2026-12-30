@@ -455,6 +455,10 @@ async fn handle(shared: &Arc<Shared>, peer: Peer, req: Request<Incoming>) -> Res
     parts.version = Version::HTTP_11;
     parts.headers.remove(header::HOST);
     strip_hop_by_hop(&mut parts.headers);
+    // counts can only be read from an uncompressed answer, and every client accepts one
+    if record.is_some() && parts.headers.contains_key(header::ACCEPT_ENCODING) {
+        parts.headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    }
     let head = parts.method == Method::HEAD;
 
     // if the client goes away here, hyper drops this future: the upstream request is cancelled with

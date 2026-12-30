@@ -75,7 +75,7 @@ fn edits_only_the_needed_lines_and_restores_exactly() {
         assert_eq!(home.connected(), Some(true));
 
         let again = preview("continue", &home.0, &url(4100)).unwrap();
-        assert!(again.diff.is_empty());
+        assert_eq!(again.diff, "");
         assert_eq!(restore("continue", &home.0, &home.backups()).unwrap(), Restored::Exact);
         assert_eq!(home.read(), config);
         assert!(restore("continue", &home.0, &home.backups()).is_err(), "undone once only");

@@ -98,9 +98,9 @@ a stream without its last event, or the gateway was stopped).
 
 ### Known gaps
 
-- **Compressed answers have no counts.** A client that sends `Accept-Encoding` may get a compressed
-  answer. It is passed on as it is, the event has no model or counts, and `unparsed_encoded` goes up.
-  This can affect cloud providers; how often hasn't been measured.
+- **Compression is turned off for inference requests.** `Accept-Encoding` becomes `identity`, because counts can
+  only be read from an uncompressed answer. If a provider compresses anyway, the answer is passed on as it is, the
+  event has no counts, and `unparsed_encoded` goes up.
 - Streamed chat completions carry usage only if the client asked for it
   (`stream_options.include_usage`). The gateway doesn't add it.
 - A chat completions stream that ends early but cleanly counts as `Ok`: not every compatible server
@@ -167,6 +167,8 @@ requests, only to a model that is already loaded).
 |---|---|
 | Fake upstreams for all three APIs, errors, cancellation, limits | tested on Windows |
 | HTTPS upstream | tested on Windows |
+| Ollama command line through the gateway (`ollama ps`) | tested on Windows |
+| Continue, Aider and the SDKs with their real programs | not run |
 | Ollama with a real model | not run yet: no model was loaded |
 | Real OpenAI and Anthropic answers | not run: it would cost money. Formats are from their documentation |
 | Linux and macOS | supported, not run |

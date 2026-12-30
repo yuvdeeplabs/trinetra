@@ -600,18 +600,18 @@ impl Store {
         self.db.prepare_cached("insert into app(key, name) values(?1, ?2) on conflict(key) do update set name = excluded.name returning id")?.query_row([key, name], |r| r.get(0))
     }
 
-    /// Averages finished hours and drops what is past its time. `now`: unix seconds.
+    /// Averages the finished hours not averaged yet (also those before a pause) and drops what is past its time. `now`: unix seconds.
     fn roll(&self, now: i64) -> rusqlite::Result<()> {
         let hour = now - now.rem_euclid(HOUR);
         self.db.execute(
             "insert or replace into app_use select 3600, t - t % 3600, app, sum(n), sum(cpu*n)/60, sum(mem*n)/sum(case when mem is not null then n end), sum(gpu*n)/60,
                sum(vram*n)/sum(case when vram is not null then n end), sum(io*n)/60
-             from (select t, app, 1 as n, cpu, mem, gpu, vram, io from app_use where span = 60 and t < ?1 and t >= ?1 - 7200) group by t - t % 3600, app",
+             from (select t, app, 1 as n, cpu, mem, gpu, vram, io from app_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600)) group by t - t % 3600, app",
             [hour],
         )?;
         self.db.execute(
             "insert or replace into sys_use select 3600, t - t % 3600, count(*), avg(cpu), max(cpu_max), avg(mem), avg(gpu), avg(vram), avg(disk), avg(net_in), avg(net_out)
-             from sys_use where span = 60 and t < ?1 and t >= ?1 - 7200 group by t - t % 3600",
+             from sys_use where span = 60 and t < ?1 and t >= (select coalesce(max(t), 0) from sys_use where span = 3600) group by t - t % 3600",
             [hour],
         )?;
         // the newest row bounds the cut: a clock that jumped ahead can't empty the history

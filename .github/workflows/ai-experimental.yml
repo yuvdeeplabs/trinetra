@@ -5,7 +5,7 @@ name: ai-experimental
 # from experiments. Builds and tests only: no packages, no artifacts, no release.
 on:
   push:
-    branches: [experimental/ai-observability, "stabilization/**"]
+    branches: [experimental/ai-observability, "stabilization/**", "feature/observability-v2"]
   workflow_dispatch:
 
 permissions:
@@ -71,6 +71,11 @@ jobs:
         run: cargo test -p sniffnet --lib --features ai --no-run
       - name: GPU counter crate
         run: cargo test -p trinetra-gpustats
+      - name: Process, file activity and gateway crates
+        shell: bash
+        run: |
+          cargo clippy -p trinetra-procinfo -p trinetra-fileactivity -p trinetra-gateway -- -D warnings
+          cargo test -p trinetra-procinfo -p trinetra-fileactivity -p trinetra-gateway
       - name: Minimum supported Rust (1.98)
         if: runner.os == 'Linux'
         run: |
