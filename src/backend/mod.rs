@@ -655,6 +655,8 @@ impl Monitor {
     /// # Errors
     /// When the database can't be changed; then nothing was deleted.
     pub fn delete_history(&self) -> Result<(), String> {
+        #[cfg(feature = "ai")]
+        ai::tokens::delete_all()?;
         self.lock().history.delete_all()
     }
 

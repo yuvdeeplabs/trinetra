@@ -108,6 +108,7 @@ hyper = { version = "1.12.0", features = ["server", "http1"], optional = true }
 hyper-util = { version = "0.1.21", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1.5", optional = true }
 regex = { version = "1.13.1", optional = true }
+memchr = { version = "2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 gag = "1.0.0"
@@ -155,7 +156,7 @@ license = "MIT"
 
 [features]
 # AI activity engine (experimental/ai-observability only; see src/backend/ai)
-ai = ["dep:trinetra-gpustats", "dep:trinetra-procinfo", "dep:trinetra-gateway", "dep:trinetra-fileactivity", "dep:opentelemetry-proto", "dep:prost", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:regex", "tokio/rt", "tokio/net", "tokio/time", "tokio/sync"]
+ai = ["dep:trinetra-gpustats", "dep:trinetra-procinfo", "dep:trinetra-gateway", "dep:trinetra-fileactivity", "dep:opentelemetry-proto", "dep:prost", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:regex", "dep:memchr", "tokio/rt", "tokio/net", "tokio/time", "tokio/sync"]
 
 [workspace.dependencies]
 etherparse = "0.21.0"

@@ -2987,6 +2987,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -7332,6 +7333,7 @@ dependencies = [
  "libc",
  "listeners",
  "maxminddb",
+ "memchr",
  "nom 8.0.0",
  "opentelemetry-proto",
  "pcap",
@@ -8597,15 +8599,16 @@ name = "trinetra-gateway"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures-util",
  "http-body-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
- "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -8630,9 +8633,9 @@ dependencies = [
 name = "trinetra-procinfo"
 version = "0.1.0"
 dependencies = [
- "libc",
  "serde",
  "sysinfo",
+ "trinetra-gpustats",
  "windows 0.62.2",
 ]
 
