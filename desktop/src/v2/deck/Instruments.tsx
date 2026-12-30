@@ -1,5 +1,5 @@
 // The deck's instruments. Each takes a value and draws it to scale; null is "not available".
-import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { NA, NA_LONG } from "../parts/fmt";
 import { bits } from "./units";
 import "./deck.css";
@@ -34,15 +34,20 @@ const LABELS = [[0, 86], [20, 79], [40, 79], [60, 79], [80, 79], [100, 80]].map(
 export const AnalogGauge = memo(function AnalogGauge({ name, pct, detail, onClick }: { name: string; pct: number | null; detail?: string; onClick?: () => void }) {
   const v = pct == null ? null : Math.max(0, Math.min(100, pct));
   const text = pct == null ? NA : `${Math.round(pct)}%`;
+  // only a clear change sweeps: while the needle moves, the browser draws the whole page again
+  // sixty times a second, with a layer for everything painted after it
+  const was = useRef(v);
+  const sweeps = v != null && was.current != null && Math.abs(v - was.current) >= 5;
+  useEffect(() => void (was.current = v), [v]);
   return (
     <button type="button" className="dk-gauge" onClick={onClick} title={[detail, pct == null ? NA_LONG : null, "Open the graph"].filter(Boolean).join(". ")} aria-label={`${name}: ${pct == null ? NA_LONG : text}${detail ? `, ${detail}` : ""}`}>
-      <svg viewBox="0 9 236 162" aria-hidden="true">
+      <svg viewBox="0 3 236 168" aria-hidden="true">
         <path d={`M${CX - R} ${CY}A${R} ${R} 0 0 1 ${CX + R} ${CY}`} className="dk-arc" />
         {TICKS.map((t) => (
           <path key={t.d} d={t.d} strokeWidth={t.w} className="dk-tick" />
         ))}
         {v != null && (
-          <g className="dk-needle" style={{ transform: `rotate(${v * 1.8}deg)` }}>
+          <g className={sweeps ? "dk-needle sweeps" : "dk-needle"} style={{ transform: `rotate(${v * 1.8}deg)` }}>
             <path d={`M${CX - 99} ${CY}L${CX - 25} ${CY - 6}L${CX - 23} ${CY + 6}Z`} />
           </g>
         )}

@@ -12,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 # AI observability (experimental, off by default; also off at run time until the user turns it on)
-ai = ["trinetra_core/ai"]
+ai = ["trinetra_core/ai", "dep:webview2-com", "dep:windows-core"]
 
 [dependencies]
 trinetra_core = { package = "sniffnet", path = "../.." }
@@ -24,3 +24,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 rfd = "0.18"
 serde_json = "1"
+
+# the web view's own memory and suspend calls, AI builds only (the versions Tauri uses)
+[target.'cfg(windows)'.dependencies]
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }

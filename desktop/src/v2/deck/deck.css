@@ -6,12 +6,13 @@
 /* ---------- instruments ---------- */
 .dk-inst { display: grid; grid-template-columns: calc(238 * var(--u)) 1px calc(238 * var(--u)) 1px minmax(0, 1fr) 1px minmax(calc(430 * var(--u)), calc(522 * var(--u))); align-items: center; column-gap: calc(9 * var(--u)); padding: 0 calc(12 * var(--u)) 0 calc(17 * var(--u)); }
 .dk-vr { width: 1px; height: 76%; background: var(--rule); }
-.dk-gauge { height: calc(164 * var(--u)); padding: 0; border: 0; background: none; cursor: pointer; align-self: end; }
+.dk-gauge { contain: paint; height: calc(170 * var(--u)); padding: 0; border: 0; background: none; cursor: pointer; align-self: end; }
 .dk-gauge svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .dk-arc { fill: none; stroke: #f7f3dc; stroke-width: 2.6; }
 .dk-tick { stroke: #f7f3dc; }
 .dk-scale { fill: var(--ivory); stroke: var(--panel); stroke-width: 4px; paint-order: stroke; font: 600 18px var(--deck-font); text-anchor: middle; letter-spacing: 0; word-spacing: 0; }
-.dk-needle { transform-origin: 118px 118px; transition: transform 0.45s cubic-bezier(0.3, 1.2, 0.5, 1); }
+.dk-needle { transform-origin: 118px 118px; }
+.dk-needle.sweeps { transition: transform 0.45s cubic-bezier(0.3, 1.2, 0.5, 1); }
 .dk-needle path { fill: #fdb515; }
 .dk-gname { fill: var(--ivory); stroke: var(--panel); stroke-width: 5px; paint-order: stroke; font: 600 23px var(--deck-font); text-anchor: middle; letter-spacing: 0.02em; }
 .dk-gval { fill: var(--ivory); font: 600 33px var(--deck-font); text-anchor: middle; letter-spacing: 0.01em; }
@@ -168,5 +169,5 @@ button.dk-live:hover { text-decoration: underline; text-underline-offset: 4px; }
   .dk-tokens { height: calc(300 * var(--u)); }
   .dk-activity > header { flex-wrap: wrap; gap: 6px 14px; padding-block: 6px; }
 }
-@media (prefers-reduced-motion: reduce) { .dk-needle { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .dk-needle.sweeps { transition: none; } }
 @media (forced-colors: active) { .dk-segs i.on, .dk-share > i > i, .dk-thumb, .dk-line, .dk-dot { forced-color-adjust: none; } }

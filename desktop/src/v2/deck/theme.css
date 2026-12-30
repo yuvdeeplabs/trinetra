@@ -94,7 +94,8 @@
 .dk-win svg { width: max(13px, calc(19 * var(--u))); height: max(13px, calc(19 * var(--u))); }
 .dk-paused { border: 1px solid var(--amber); border-radius: 6px; background: none; color: var(--amber); padding: 2px 10px; font-size: 0.72em; cursor: pointer; white-space: nowrap; }
 
-.dk-main { position: relative; min-height: 0; overflow: auto; padding: calc(7 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u)) calc(9 * var(--u)); scrollbar-gutter: auto; }
+.dk > .dk-main { box-sizing: border-box; max-width: none; margin: 0; position: relative; min-height: 0; overflow: auto; padding: calc(7 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u)) calc(9 * var(--u)); scrollbar-gutter: auto; }
+.dk-select select { field-sizing: content; }
 .dk-foot { display: flex; align-items: center; gap: calc(28 * var(--u)); height: calc(51 * var(--u)); min-height: 32px; margin: calc(6 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u)) calc(9 * var(--u)); padding: 0 calc(17 * var(--u)); border: max(1px, calc(1.6 * var(--u))) solid #4fa5a5; border-top-color: #6dced6; border-radius: calc(16 * var(--u)); background: #002628; box-shadow: 0 0 0 max(1px, calc(1.2 * var(--u))) #1f6664; word-spacing: 0.12em; font-size: max(13px, calc(24.5 * var(--u))); white-space: nowrap; }
 .dk-foot button { padding: 0; border: 0; background: none; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
 .dk-foot button:hover { text-decoration: underline; text-underline-offset: 4px; }

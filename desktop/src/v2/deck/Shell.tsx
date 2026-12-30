@@ -1,8 +1,8 @@
 // The frame of every page: brand and navigation in the title bar, bandwidth of the day below.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useLivePoll } from "../../glance/live";
-import { systemNow } from "../api";
+import { systemNow, type SystemNow } from "../api";
 import { fmtBytes, fmtDate, fmtDateTime, fmtTime, sameDay } from "../parts/fmt";
 import { useDay } from "./data";
 import { Arrow, Eyes } from "./Instruments";
@@ -106,8 +106,14 @@ export function DeckFoot({ onUsage }: { onUsage: () => void }) {
   const { report, error } = useDay();
   const health = useLivePoll(() => systemNow(Number.MAX_SAFE_INTEGER / 2), [], 15_000);
   const [open, setOpen] = useState(false);
-  // "off" is the user's own choice, not a fault
-  const bad = health.value?.collectors.filter((c) => c.state !== "ok" && c.state !== "off") ?? [];
+  // "off" is the user's own choice, not a fault; a collector that has just started isn't one either:
+  // it is a fault when two readings in a row say so
+  const before = useRef<{ at: number | undefined; ids: Set<string>; bad: SystemNow["collectors"] }>({ at: undefined, ids: new Set(), bad: [] });
+  if (health.value && health.value.nowMs !== before.current.at) {
+    const faulty = health.value.collectors.filter((c) => c.state !== "ok" && c.state !== "off");
+    before.current = { at: health.value.nowMs, ids: new Set(faulty.map((c) => c.id)), bad: faulty.filter((c) => before.current.ids.has(c.id)) };
+  }
+  const bad = before.current.bad;
   const t = report?.total;
   const today = at == null || sameDay(at, Date.now());
   const measured = t && (t.measuredSecs > 0 || t.rx + t.tx + t.recRx + t.recTx > 0);

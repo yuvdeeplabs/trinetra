@@ -1,6 +1,6 @@
 // The programs that use the most, now or at the replayed moment. While the pointer or the keyboard
 // is in the list the rows keep their places; a triangle opens a row, the row itself the program.
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import type { AppRow } from "../api";
 import { fmtMb, fmtPct, fmtRate, NA, NA_LONG } from "../parts/fmt";
 import { bits } from "./units";
@@ -81,47 +81,49 @@ export function TopApps({ apps, icon, onApp, note, title = "Top applications", e
             </tr>
           </thead>
           <tbody>
-            {rows.map((a) => [
-              <tr key={a.id} onClick={() => onApp(a.id)}>
-                <td className="dk-tri">
-                  <button
-                    aria-expanded={open === a.id}
-                    aria-label={`More about ${a.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpen(open === a.id ? null : a.id);
-                    }}
-                  >
-                    ▶
-                  </button>
-                </td>
-                <td className="dk-ic">
-                  <AppIcon url={icon(a.id)} app={a} />
-                </td>
-                <td className="dk-name">
-                  <button onClick={(e) => (e.stopPropagation(), onApp(a.id))} title={[a.what, a.exe].filter(Boolean).join("\n") || undefined}>
-                    {a.name}
-                  </button>
-                </td>
-                <td className="net"><Rate v={a.netInBps} /></td>
-                <td className="net"><Rate v={a.netOutBps} /></td>
-                <td className="pc" title={a.cpuPct == null ? NA_LONG : undefined}>{fmtPct(a.cpuPct)}</td>
-                <td className="pc" title={a.gpuPct == null ? NA_LONG : undefined}>{fmtPct(a.gpuPct)}</td>
-              </tr>,
-              open === a.id && (
-                <tr key={`${a.id}+`} className="dk-more">
-                  <td colSpan={2} />
-                  <td colSpan={5}>
-                    <span>RAM <b>{fmtMb(a.ramMb)}</b></span>
-                    <span>Committed <b>{fmtMb(a.privateMb)}</b></span>
-                    <span>GPU memory <b>{fmtMb(a.vramMb)}</b></span>
-                    <span>I/O <b>{fmtRate(a.readBps == null && a.writeBps == null ? null : (a.readBps ?? 0) + (a.writeBps ?? 0))}</b></span>
-                    {a.processes > 0 && <span>Processes <b>{a.processes}</b></span>}
-                    <button className="dk-link" onClick={() => onApp(a.id)}>Open ›</button>
+            {rows.map((a) => (
+              <Fragment key={a.id}>
+                <tr onClick={() => onApp(a.id)}>
+                  <td className="dk-tri">
+                    <button
+                      aria-expanded={open === a.id}
+                      aria-label={`More about ${a.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpen(open === a.id ? null : a.id);
+                      }}
+                    >
+                      ▶
+                    </button>
                   </td>
+                  <td className="dk-ic">
+                    <AppIcon url={icon(a.id)} app={a} />
+                  </td>
+                  <td className="dk-name">
+                    <button onClick={(e) => (e.stopPropagation(), onApp(a.id))} title={[a.what, a.exe].filter(Boolean).join("\n") || undefined}>
+                      {a.name}
+                    </button>
+                  </td>
+                  <td className="net"><Rate v={a.netInBps} /></td>
+                  <td className="net"><Rate v={a.netOutBps} /></td>
+                  <td className="pc" title={a.cpuPct == null ? NA_LONG : undefined}>{fmtPct(a.cpuPct)}</td>
+                  <td className="pc" title={a.gpuPct == null ? NA_LONG : undefined}>{fmtPct(a.gpuPct)}</td>
                 </tr>
-              ),
-            ])}
+                {open === a.id && (
+                  <tr className="dk-more">
+                    <td colSpan={2} />
+                    <td colSpan={5}>
+                      <span>RAM <b>{fmtMb(a.ramMb)}</b></span>
+                      <span>Committed <b>{fmtMb(a.privateMb)}</b></span>
+                      <span>GPU memory <b>{fmtMb(a.vramMb)}</b></span>
+                      <span>I/O <b>{fmtRate(a.readBps == null && a.writeBps == null ? null : (a.readBps ?? 0) + (a.writeBps ?? 0))}</b></span>
+                      {a.processes > 0 && <span>Processes <b>{a.processes}</b></span>}
+                      <button className="dk-link" onClick={() => onApp(a.id)}>Open ›</button>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
           </tbody>
         </table>
         {rows.length === 0 && <p className="dk-dim">{empty}</p>}

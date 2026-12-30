@@ -799,6 +799,38 @@ fn overlay_follow_main(app: &AppHandle, main_in_front: bool) {
     let _ = if main_in_front { o.hide() } else { o.show() };
 }
 
+/// Asks WebView2 to give back what a hidden page doesn't need and to suspend it; undone before the
+/// page is shown. A runtime that can't do it leaves the page as it is.
+#[cfg(all(windows, feature = "ai"))]
+fn rest(w: &WebviewWindow, on: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_3, ICoreWebView2_19,
+    };
+    use windows_core::Interface as _;
+    let _ = w.with_webview(move |v| {
+        // SAFETY: COM calls on the thread that owns the web view (`with_webview` runs there), on
+        // interfaces the runtime handed out and `cast` checked
+        unsafe {
+            let Ok(core) = v.controller().CoreWebView2() else { return };
+            if let Ok(c) = core.cast::<ICoreWebView2_19>() {
+                let _ = c.SetMemoryUsageTargetLevel(if on {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                });
+            }
+            if let Ok(c) = core.cast::<ICoreWebView2_3>() {
+                let _ = if on {
+                    c.TrySuspend(&webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))))
+                } else {
+                    c.Resume()
+                };
+            }
+        }
+    });
+}
+
 /// Ends the web view of a main window closed [`KEEP_CLOSED`] ago (called every second).
 fn end_closed_main(app: &AppHandle, g: &Glance) {
     if lock(&g.main_closed).is_none_or(|t| t.elapsed() < KEEP_CLOSED) {
@@ -862,6 +894,8 @@ fn watch_main(w: &WebviewWindow) {
                 let _ = win.hide();
                 let _ = win.emit_to(win.label(), "window-minimized", true);
                 let _ = win.as_ref().hide();
+                #[cfg(all(windows, feature = "ai"))]
+                rest(&win, true);
                 *lock(&g.main_closed) = Some(Instant::now());
             }
             if !lock(&g.settings).close_notice_shown {
@@ -929,6 +963,8 @@ fn open_main(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
     let section = section.map(str::to_string);
     if let Some(w) = app.get_webview_window("main") {
         if lock(&g.main_closed).take().is_some() {
+            #[cfg(all(windows, feature = "ai"))]
+            rest(&w, false);
             let _ = w.as_ref().show();
             let _ = app.emit_to("main", "window-minimized", false);
         }
