@@ -662,7 +662,7 @@ impl Activity {
 }
 
 /// Lanes beyond [`MAX_LANES`] are summed into one [`OTHER_APP`] lane.
-fn fold_lanes(lanes: &mut Vec<Lane>, n: usize) {
+pub(super) fn fold_lanes(lanes: &mut Vec<Lane>, n: usize) {
     if lanes.len() <= MAX_LANES {
         return;
     }
@@ -787,7 +787,7 @@ pub mod queries {
         pub today_out: u64,
     }
 
-    fn running(s: &State) -> bool {
+    pub(in crate::backend) fn running(s: &State) -> bool {
         s.phase == MonitorState::Running && !s.paused.load(Ordering::Relaxed)
     }
 
@@ -800,7 +800,7 @@ pub mod queries {
     }
 
     /// Display name of an app id from live apps or the history.
-    pub(super) fn app_label(s: &State, live: &[super::super::AppSummary], id: &str) -> (String, AppKind, Option<String>) {
+    pub(in crate::backend) fn app_label(s: &State, live: &[super::super::AppSummary], id: &str) -> (String, AppKind, Option<String>) {
         if let Some(a) = live.iter().find(|a| a.id == id) {
             return (a.name.clone(), a.kind, a.icon_key.clone());
         }

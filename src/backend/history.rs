@@ -28,7 +28,7 @@ pub struct Cell {
 }
 
 impl Cell {
-    fn add(&mut self, other: Cell) {
+    pub(super) fn add(&mut self, other: Cell) {
         self.bytes_in += other.bytes_in;
         self.bytes_out += other.bytes_out;
         self.observed |= other.observed;
@@ -879,8 +879,29 @@ pub struct NetUsage {
     pub daily_days: u32,
 }
 
+/// One recorded 5-minute period, as the history keeps it.
+#[cfg(feature = "ai")]
+pub(super) struct PastBucket<'a> {
+    pub start: u64,
+    pub total: Cell,
+    pub app_service: &'a HashMap<(String, String), Cell>,
+    pub app_network: &'a HashMap<(String, NetworkKey), Cell>,
+    pub service_network: &'a HashMap<(String, NetworkKey), Cell>,
+}
+
 #[cfg(feature = "ai")]
 impl History {
+    /// The recorded periods that start in [from, to).
+    pub(super) fn past(&self, from: u64, to: u64) -> impl Iterator<Item = PastBucket<'_>> {
+        self.buckets.iter().filter(move |b| b.start >= from && b.start < to).map(|b| PastBucket {
+            start: b.start,
+            total: b.total,
+            app_service: &b.app_service,
+            app_network: &b.app_network,
+            service_network: &b.service_network,
+        })
+    }
+
     /// Traffic per bin between consecutive `bounds` (unix seconds, ascending) and pair of dimensions.
     /// Bins of a day or longer read the daily totals; shorter ones the 5-minute history.
     #[must_use]

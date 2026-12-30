@@ -11,13 +11,26 @@ type Answer = Result<Value, String>;
 mod imp {
     use super::{Answer, Monitor, Value};
     use serde::de::DeserializeOwned;
-    use trinetra_core::backend::ai::{files, gateway, insights, replay, system, tokens};
+    use trinetra_core::backend::ai::{files, gateway, graph, insights, replay, system, tokens};
+    use trinetra_core::backend::activity::TrafficFilter;
 
     fn out(v: impl serde::Serialize) -> Answer {
         serde_json::to_value(v).map_err(|e| e.to_string())
     }
     fn arg<T: DeserializeOwned>(v: Value) -> Result<T, String> {
         serde_json::from_value(v).map_err(|e| e.to_string())
+    }
+
+    /// The period of a question about the past, at most 40 days.
+    fn secs(a: &Value) -> Result<(u64, u64), String> {
+        let (from, to) = (a["from"].as_u64().ok_or("missing from")?, a["to"].as_u64().ok_or("missing to")?);
+        if to <= from || to - from > 40 * 86_400 || to > 1 << 40 {
+            return Err("not a valid period".into());
+        }
+        Ok((from, to))
+    }
+    fn filter(a: &Value) -> Result<TrafficFilter, String> {
+        Ok(arg::<Option<TrafficFilter>>(a["filter"].clone())?.unwrap_or_default())
     }
 
     pub fn call(m: &Monitor, name: &str, a: Value) -> Answer {
@@ -45,6 +58,28 @@ mod imp {
             "history_explore" => out(m.history_explore(&arg::<system::HistoryQuery>(a["query"].clone())?)?),
             "traffic_series" => out(m.traffic_series(&arg::<replay::SeriesQuery>(a["query"].clone())?)?),
             "moment" => out(m.moment(a["tMs"].as_i64().ok_or("missing tMs")?, a["stepMs"].as_i64().unwrap_or(1000))),
+            // Bindu and River in the past (from, to: unix seconds)
+            "bindu_past" => {
+                let (from, to) = secs(&a)?;
+                let mut expand: Vec<String> = arg(a["expand"].clone())?;
+                expand.retain(|e| matches!(e.as_str(), "more:app" | "more:svc" | "more:net"));
+                expand.truncate(3);
+                out(m.past_graph(from, to, &expand))
+            }
+            "bindu_ai_past" => {
+                let (from, to) = secs(&a)?;
+                let at = |t: u64| i64::try_from(t).map_err(|e| e.to_string());
+                out(graph::graph_between(at(from)?, at(to)?).ok_or("AI observability is off")?)
+            }
+            "river_window" => {
+                let (from, to) = secs(&a)?;
+                out(m.river_window(from, to, &filter(&a)?))
+            }
+            "river_interval" => {
+                let (from, to) = secs(&a)?;
+                out(m.river_interval(from, to, &filter(&a)?))
+            }
+            "app_link" => out(m.app_link(&need("id")?)),
             "insights_list" => out(m.insights(span()?.from_ms, span()?.to_ms)?),
             "insights_prefs" => out(insights::prefs(arg(a["set"].clone())?)?),
             "insights_dismiss" => out(insights::dismiss(&need("id")?, a["always"].as_bool().unwrap_or(false))?),

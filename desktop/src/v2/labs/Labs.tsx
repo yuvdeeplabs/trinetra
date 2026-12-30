@@ -5,10 +5,8 @@ import "./labs.css";
 
 const LABS: [Section, string, string][] = [
   ["mosaic", "Mosaic", "Programs as tiles, sized by what they hold"],
-  ["bindu", "Bindu", "Programs, services and networks as one picture"],
   ["halo", "Halo", "The rhythm of the last days as a clock face"],
   ["timeline", "Timeline", "Every measure as a strip, up to 14 days"],
-  ["river", "River", "Packets as they flow"],
   ["metro", "Metro", "Network traffic as a transit map"],
   ["instruments", "Instruments", "Gauges and warning lamps"],
   ["monitor", "Monitor", "The earlier Now screen"],

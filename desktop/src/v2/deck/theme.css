@@ -79,7 +79,7 @@
 .dk-brand { display: flex; align-items: center; gap: calc(22 * var(--u)); padding-right: calc(40 * var(--u)); font-weight: 600; font-size: max(17px, calc(40 * var(--u))); letter-spacing: 0.275em; pointer-events: none; }
 .dk-brand svg { width: calc(82 * var(--u)); height: calc(46 * var(--u)); min-width: 42px; min-height: 24px; }
 .dk-nav { display: flex; flex: 1; min-width: 0; margin: calc(10 * var(--u)) 0 calc(15 * var(--u)); padding-left: calc(25 * var(--u)); border-left: 1px solid var(--rule); }
-.dk-nav button { position: relative; flex: 0 1 auto; min-width: 0; padding: 0 calc(29 * var(--u)) calc(11 * var(--u)); border: 0; border-bottom: 1px solid rgba(120, 190, 184, 0.3); background: none; color: var(--ivory); font: 600 1em "Barlow Semi Condensed", var(--deck-font); letter-spacing: 0.027em; white-space: nowrap; cursor: pointer; }
+.dk-nav button { position: relative; flex: 0 1 auto; min-width: 0; padding: 0 calc(16 * var(--u)) calc(11 * var(--u)); border: 0; border-bottom: 1px solid rgba(120, 190, 184, 0.3); background: none; color: var(--ivory); font: 600 1em "Barlow Semi Condensed", var(--deck-font); letter-spacing: 0.027em; white-space: nowrap; cursor: pointer; }
 .dk-nav button:hover { color: #fff; }
 .dk-nav button[aria-current] { color: var(--sun); border-color: transparent; }
 .dk-nav button[aria-current]::after { content: ""; position: absolute; left: calc(9 * var(--u)); right: calc(9 * var(--u)); bottom: -1px; height: max(2px, calc(3 * var(--u))); background: var(--sun); box-shadow: 0 0 calc(9 * var(--u)) var(--amber); }

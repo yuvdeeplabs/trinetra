@@ -39,3 +39,79 @@
 /* a page's title takes the focus when the page opens; it isn't a control */
 :root[data-shell="deck"] .dk-page h1:focus-visible { outline: none; }
 :root[data-shell="deck"] .dk-page :is(input, textarea)::placeholder { color: var(--ivory-2); opacity: 1; }
+
+/* ---------- the selection, below the tabs on every page ---------- */
+:root[data-shell="deck"] .dk { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+:root[data-shell="deck"] .dk > .dk-main { grid-row: 3; }
+:root[data-shell="deck"] .dk > .dk-foot { grid-row: 4; }
+:root[data-shell="deck"] .dk > .focusbar { grid-row: 2; margin: calc(6 * var(--u)) calc(6 * var(--u)) 0 calc(9 * var(--u)); padding: calc(4 * var(--u)) calc(14 * var(--u)); border: max(1px, calc(1.5 * var(--u))) solid var(--edge); border-radius: calc(10 * var(--u)); background: var(--panel); font-size: max(13px, calc(18 * var(--u))); }
+:root[data-shell="deck"] .focusbar :is(.focusbar-caps, button, li) { font-size: 1em; letter-spacing: 0.02em; text-transform: none; }
+:root[data-shell="deck"] .focusbar li { padding: 0 2px 0 10px; border: 1px solid var(--amber); border-radius: 5px; background: #171203; color: #ffe08a; }
+:root[data-shell="deck"] .focusbar li button { color: inherit; }
+:root[data-shell="deck"] .focusbar-lenses button { padding: 1px 10px; border: 1px solid var(--edge); border-radius: 5px; background: none; color: var(--ivory); }
+:root[data-shell="deck"] .focusbar-lenses button:hover { border-color: var(--amber); background: var(--navy-hover); }
+:root[data-shell="deck"] .focusbar-lenses .focusbar-clear { border-color: transparent; color: var(--sun); }
+:root[data-shell="deck"] .dk-rows tr[aria-selected] > td { background: rgba(252, 174, 1, 0.12); }
+:root[data-shell="deck"] .dk-rows tr[aria-selected] > td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+
+/* ---------- Bindu: its own picture, the deck's words, colours of measures and controls ---------- */
+:root[data-shell="deck"] .dk > .dk-main.immersive { overflow: hidden; padding: calc(7 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u)) calc(9 * var(--u)); background: none; }
+:root[data-shell="deck"] .dk-full { position: relative; box-sizing: border-box; display: flex; flex-direction: column; height: 100%; overflow: hidden; border: max(1px, calc(1.8 * var(--u))) solid var(--teal); border-radius: calc(16 * var(--u)); background: var(--void); }
+:root[data-shell="deck"] .dk-full > .bindu { flex: 1; height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr) max(250px, calc(400 * var(--u))); background: radial-gradient(ellipse at 40% 50%, #06191b 0%, var(--void) 70%); }
+:root[data-shell="deck"] .bindu-panel { gap: calc(13 * var(--u)); padding: calc(20 * var(--u)) calc(24 * var(--u)); border-left: 1px solid var(--rule); background: var(--panel); font-size: max(13px, calc(19 * var(--u))); }
+:root[data-shell="deck"] .bindu-panel :is(p, li, dd, .link, .subtle, .mono, .check, .bindu-legend) { font-size: 1em; }
+:root[data-shell="deck"] .bindu-panel :is(.caps, .bindu-legend dt) { color: var(--ivory-2); font: 600 0.86em var(--deck-font); letter-spacing: 0.04em; text-transform: none; opacity: 1; }
+:root[data-shell="deck"] .bindu-panel h1 { font: 600 calc(34 * var(--u))/1.1 var(--deck-title); letter-spacing: 0.03em; }
+:root[data-shell="deck"] .bindu-panel :is(.bindu-total, .ai-state) { font: italic 700 calc(46 * var(--u))/1.1 var(--deck-font); color: #86f0bb; }
+:root[data-shell="deck"] .bindu-panel .ai-state { font-size: calc(28 * var(--u)); font-style: normal; font-weight: 600; }
+:root[data-shell="deck"] .bindu-split .down { color: var(--mint); }
+:root[data-shell="deck"] .bindu-split .up { color: var(--sun); }
+:root[data-shell="deck"] .bindu-panel .bindu-focus-name { font-size: 1.15em; font-weight: 600; }
+:root[data-shell="deck"] .bindu-panel :is(.mono, .bindu-bytes), :root[data-shell="deck"] .bindu-bytes { font-family: var(--deck-font); font-variant-numeric: tabular-nums; }
+:root[data-shell="deck"] .bindu-label { font-size: max(12.5px, calc(17 * var(--u))); }
+:root[data-shell="deck"] .bindu-note { color: var(--ivory-2); font-size: max(12px, calc(15 * var(--u))); letter-spacing: 0.02em; text-transform: none; }
+:root[data-shell="deck"] .bindu-panel .link { color: var(--sun); }
+.bindu-period { display: flex; flex-direction: column; gap: 2px; }
+.bindu-period b { font-weight: 600; }
+.ev-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.ev-links .caps { flex-basis: 100%; }
+.ev-links .link { white-space: nowrap; }
+:root[data-shell="deck"] .segmented { border: 1px solid var(--edge); border-radius: calc(6 * var(--u)); background: none; padding: 0; gap: 0; }
+:root[data-shell="deck"] .segmented button { border: 1px solid transparent; border-radius: calc(5 * var(--u)); background: none; color: var(--ivory); font: inherit; padding: 1px calc(11 * var(--u)) 2px; }
+:root[data-shell="deck"] .segmented [aria-checked="true"] { border-color: #ffe60a; background: #131504; color: #fffdf0; }
+
+:root[data-shell="deck"] .dk-replaybar { display: flex; align-items: center; gap: calc(20 * var(--u)); flex: none; padding: calc(7 * var(--u)) calc(16 * var(--u)); border-top: 1px solid var(--rule); background: var(--panel); font-size: max(13px, calc(19 * var(--u))); }
+:root[data-shell="deck"] .dk-replaybar .dk-spans { margin: 0; }
+:root[data-shell="deck"] .dk-replaybar .dk-spans button { min-width: calc(52 * var(--u)); }
+:root[data-shell="deck"] .dk-replaybar .dk-shift { margin: 0; }
+html.bindu-full .dk > :is(.dk-top, .focusbar, .dk-foot) { display: none; }
+html.bindu-full .dk > .dk-main.immersive { padding: 0 !important; grid-row: 1 / -1 !important; }
+
+/* ---------- River: its lanes, the deck's instruments around them ---------- */
+:root[data-shell="deck"] .river-stage { grid-template-columns: max(150px, calc(250 * var(--u))) minmax(0, 1fr); border: 1px solid var(--rule); border-radius: calc(8 * var(--u)); background: #020809; }
+:root[data-shell="deck"] .river-header { margin: 0; }
+:root[data-shell="deck"] .river-header .subtle { font-size: 0.9em; }
+:root[data-shell="deck"] .river-pause-note { margin-top: 0; }
+:root[data-shell="deck"] .river-controls .pill { border: 1px solid var(--amber); border-radius: calc(6 * var(--u)); background: none; color: var(--amber); font: inherit; padding: 1px 12px 2px; }
+:root[data-shell="deck"] :is(.river-filter, .river-legend, .river-gutter .subtle, .river-table, .river-share h3, .river-share-name .link) { font-size: 0.92em; }
+:root[data-shell="deck"] .river-filter select { max-width: 15em; border: 1px solid var(--edge); border-radius: 5px; background: #041213; color: var(--ivory); font: inherit; padding: 2px 6px; }
+:root[data-shell="deck"] .river-lane-name { color: var(--ivory); font: 600 1em var(--deck-font); }
+:root[data-shell="deck"] .river-detail { border: 1px solid var(--rule); border-radius: calc(8 * var(--u)); background: #041213; }
+:root[data-shell="deck"] .river-detail h2 { font: 600 1.15em var(--deck-title); }
+:root[data-shell="deck"] :is(.river-legend, .river-figures) .dot.in { background: var(--mint); }
+:root[data-shell="deck"] :is(.river-legend, .river-figures) .dot.out { background: var(--sun); }
+:root[data-shell="deck"] .river-share .bar .fill { background: #7ef9b0; }
+:root[data-shell="deck"] .river-header > div:first-child { flex: 1 1 40em; max-width: 110ch; }
+:root[data-shell="deck"] :is(.river-pause-note, .footnote, .footnote .link, .river-main .subtle, .river-detail .subtle, .river-detail .link, .river-legend .subtle) { font-size: max(12.5px, calc(17 * var(--u))); }
+:root[data-shell="deck"] .river-gutter li { overflow: hidden; }
+:root[data-shell="deck"] .river-lane-name { display: flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; font-size: max(13px, calc(18 * var(--u))); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-shell="deck"] .river-lane-name img { width: 16px; height: 16px; flex: none; }
+:root[data-shell="deck"] .river-gutter .subtle { font-size: max(11.5px, calc(15.5 * var(--u))); line-height: 1.2; }
+:root[data-shell="deck"] .bindu-panel :is(.bindu-partners, .ai-members, .bindu-ai-of, .bindu-ai-of li, .ai-small, .ai-say, .ai-how) { font-size: max(12.5px, calc(17 * var(--u))); }
+:root[data-shell="deck"] .river-header p { max-width: none; }
+:root[data-shell="deck"] .river-detail h2:focus-visible { outline: none; }
+:root[data-shell="deck"] .river-scrub input { accent-color: var(--amber); }
+:root[data-shell="deck"] .river-lane-name { display: block; text-align: left; }
+:root[data-shell="deck"] .river-lane-name img { margin-right: 6px; vertical-align: -3px; }
+:root[data-shell="deck"] .ev-links .caps { color: var(--ivory-2); font: 600 0.86em var(--deck-font); letter-spacing: 0.04em; text-transform: none; }
+:root[data-shell="deck"] [hidden] { display: none !important; }

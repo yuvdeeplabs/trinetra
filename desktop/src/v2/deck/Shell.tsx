@@ -101,7 +101,7 @@ function Clock() {
 
 const STATE = { degraded: "incomplete", off: "off", unavailable: "not available", ok: "" };
 
-export function DeckFoot({ onUsage }: { onUsage: () => void }) {
+export function DeckFoot({ onUsage, paused, onResume }: { onUsage: () => void; paused?: boolean; onResume?: () => void }) {
   const { at } = useReplay();
   const { report, error } = useDay();
   const health = useLivePoll(() => systemNow(Number.MAX_SAFE_INTEGER / 2), [], 15_000);
@@ -133,6 +133,11 @@ export function DeckFoot({ onUsage }: { onUsage: () => void }) {
         {measured ? fmtBytes(t.tx + t.recTx) : "–"}
       </span>
       <span className="grow" />
+      {paused && (
+        <button className="replay" onClick={onResume} title="Packets aren't recorded while monitoring is paused. Click to resume">
+          Network paused · Resume
+        </button>
+      )}
       {at != null && (
         <button className="replay" onClick={goLive} title="Every page shows this moment. Click to return to live">
           Replaying {fmtDateTime(at, true)} · back to live

@@ -1,5 +1,7 @@
 // The whole computer over any period, like a map: wheel and drag to zoom, back and forward through
 // the places visited, one crosshair in every chart; a click replays that moment. A gap means nothing was recorded.
+import { useFocus } from "../../focus";
+import { appLink } from "../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { historyQuery, type HistoryQuery, type HistoryResult } from "../api";
 import { useIcons } from "../deck/data";
@@ -82,6 +84,13 @@ const holding = ([a, b]: Range, at: number | null): Range => {
   return at < a ? [at - more, b] : [a, Math.min(Date.now(), at + more)];
 };
 
+/** The period selected in another view, with some room around a short one */
+const selected = (r: { from: number; to: number } | null): Range | null => {
+  if (!r) return null;
+  const pad = Math.max(0, 900_000 - (r.to - r.from)) / 2;
+  return [r.from - pad, Math.min(Date.now(), r.to + pad)];
+};
+
 export interface HistoryProps {
   from?: Range;
   onApp: (id: string, from: number, to: number) => void;
@@ -90,8 +99,11 @@ export interface HistoryProps {
 }
 
 export default function History({ from, onApp, onProject, onInsight }: HistoryProps) {
+  const shared = useFocus();
   const { at } = useReplay();
-  const [trail, setTrail] = useState<{ list: Place[]; at: number }>(() => ({ list: [{ range: holding(from ?? [Date.now() - D, Date.now()], at), app: null }], at: 0 }));
+  const [trail, setTrail] = useState<{ list: Place[]; at: number }>(() => ({ list: [{ range: holding(from ?? selected(shared.focus.range) ?? [Date.now() - D, Date.now()], at), app: shared.focus.appId ? { id: shared.focus.appId, name: shared.focus.appLabel ?? "the selected program" } : null }], at: 0 }));
+  // the program looked at here is the selection everywhere, and clearing it there clears it here
+  const picked = shared.focus.appId ?? null, was = useRef(picked);
   const place = trail.list[trail.at];
   // zooming moves the charts at once; the place is visited when the hand rests
   const [view, setView] = useState<Range>(place.range);
@@ -120,6 +132,23 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
     const range = holding(place.range, at);
     if (range[0] !== place.range[0] || range[1] !== place.range[1]) visit({ range, app: place.app });
   }, [at, place, visit]);
+  useEffect(() => {
+    if (was.current === picked) return;
+    was.current = picked;
+    if (picked !== (place.app?.id ?? null)) visit({ range: place.range, app: picked ? { id: picked, name: shared.focus.appLabel ?? "the selected program" } : null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked]);
+  useEffect(() => {
+    const id = place.app?.id ?? null;
+    if (id === picked) return;
+    was.current = id;
+    if (!id) return void shared.set({ app: undefined, appId: undefined, appLabel: undefined });
+    shared.set({ app: undefined, appId: id, appLabel: place.app!.name });
+    let on = true; // cleared before the answer: it stays cleared
+    appLink(id).then((l) => on && l.net && shared.set({ app: l.net, appId: id, appLabel: place.app!.name }), () => {});
+    return () => void (on = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place.app?.id]);
   const step = (by: number) => {
     clearTimeout(timer.current);
     const at = Math.max(0, Math.min(trail.list.length - 1, trail.at + by));

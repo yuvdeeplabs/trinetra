@@ -1,6 +1,7 @@
 // What was unusual: findings with their numbers, what normal looks like here, and how sure it is.
 import { useEffect, useMemo, useState } from "react";
 import { useLivePoll } from "../../glance/live";
+import { useFocus } from "../../focus";
 import { insightDismiss, insightList, insightPrefs, type Insight, type InsightPrefs } from "../api";
 import { replayNow, useReplay } from "../deck/replay";
 import { Empty, Evidence, Segments, fmtDateTime } from "../parts";
@@ -18,6 +19,9 @@ export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
   const { at } = useReplay();
   const [days, setDays] = useState<"2" | "7" | "30">("7");
   const [showHidden, setShowHidden] = useState(false);
+  const { focus } = useFocus();
+  const [all, setAll] = useState(false);
+  const only = !all && focus.appId ? focus.appId : null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const live = useLivePoll(() => {
@@ -28,9 +32,9 @@ export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
   const hidden = v?.items.filter((i) => i.dismissed).length ?? 0;
   const groups = useMemo(() => {
     const m = new Map<string, Insight[]>();
-    for (const i of [...(v?.items ?? [])].sort((a, b) => b.t - a.t)) if (showHidden || !i.dismissed) m.set(dayText(i.t), [...(m.get(dayText(i.t)) ?? []), i]);
+    for (const i of [...(v?.items ?? [])].sort((a, b) => b.t - a.t)) if ((showHidden || !i.dismissed) && (!only || i.appId === only)) m.set(dayText(i.t), [...(m.get(dayText(i.t)) ?? []), i]);
     return [...m.values()];
-  }, [v, showHidden]);
+  }, [v, showHidden, only]);
   const dismiss = async (i: Insight, always: boolean) => {
     setBusy(i.id);
     setError(null);
@@ -53,6 +57,11 @@ export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
         <h1 tabIndex={-1}>Insights</h1>
         <Segments label="Period" value={days} options={[...PERIODS]} onChange={setDays} />
         {at != null && <span className="v2-dim">Up to {fmtDateTime(at)}</span>}
+        {focus.appId && (
+          <button className="v2-btn" aria-pressed={!all} onClick={() => setAll(!all)} title={all ? "Only the findings about the selected program" : "Show the findings about every program"}>
+            Only {focus.appLabel ?? "the selected program"}{all ? "" : " ×"}
+          </button>
+        )}
         <span className="v2-grow" />
         {hidden > 0 && <button className="v2-link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide dismissed" : `Show ${hidden} dismissed`}</button>}
       </div>

@@ -1,4 +1,5 @@
 // Programs and what they use: the table under Now's graph and in the list of apps.
+import { useFocus } from "../../focus";
 import { useMemo } from "react";
 import type { AppRow } from "../api";
 import { useIcons } from "../deck/data";
@@ -50,9 +51,11 @@ export function Consumers({ apps, sort, onApp, limit, maxHeight, who, past, empt
     const both = (k: string) => k === sort || (!!who && k === "net");
     return [NAME, ...USE.filter((c) => (c.part ? both(c.part) : !(who && c.key === "net")) && !(past && (c.now || c.part === "disk"))), ...(who && !past ? WHO : [])];
   }, [who, sort, past]);
+  const chosen = useFocus().focus.appId;
   return (
     <Table
       label="Programs by resource use"
+      selected={chosen}
       rows={apps}
       rowKey={(a) => a.id}
       columns={columns}

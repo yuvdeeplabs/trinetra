@@ -80,7 +80,8 @@ function owners(s: LiveState, appName: (id: string) => string): Owner[] {
     const n = stem(p.name);
     const gpu: Owner["gpu"] = {};
     // a reading above the device's capacity is not a reading (unknown)
-    const cap = (d: number) => l.gpus[d]?.vramTotalMb ?? l.memTotalMb ?? Infinity;
+    // (Windows counts shared surfaces for dwm: more than the whole card has in use)
+    const cap = (d: number) => l.gpus[d]?.latest?.mem_used_mb ?? l.gpus[d]?.vramTotalMb ?? l.memTotalMb ?? Infinity;
     for (const g of p.gpu) gpu[g.device] = [g.util_pct, g.dedicated_mb != null && g.dedicated_mb > cap(g.device) * 1.05 ? null : g.dedicated_mb];
     return {
       key: (p.exe ?? n).toLowerCase(),

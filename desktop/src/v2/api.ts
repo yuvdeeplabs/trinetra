@@ -1,6 +1,10 @@
 // Observability V2: the typed contract between the views in this folder and the Rust side
 // (OWNER: lead). Every nullable number means "not available", never zero.
 import { invoke as tauri } from "@tauri-apps/api/core";
+import type { Graph } from "../ai/aiApi";
+import type { MetroGraph } from "../metro/api";
+import type { TrafficFilter } from "../nav";
+import { trafficOnly, type ActivityWindow, type IntervalDetail } from "../river/api";
 
 /** All commands of this contract go through one Tauri command, except those that open a dialog. */
 const invoke = <T>(name: string, args: Record<string, unknown> = {}) => tauri<T>("v2", { name, args });
@@ -380,6 +384,20 @@ export interface Moment {
 }
 /** `interface`: an interface of the bandwidth accounting; null = all captured traffic */
 export const trafficSeries = (query: { fromMs: number; toMs: number; bins: number; interface: string | null }) => invoke<TrafficSeries>("traffic_series", { query });
+/** Bindu's graph of a past period (Unix seconds), from the finest record that is kept of it */
+export interface PastGraph extends MetroGraph {
+  source: "seconds" | "history" | "day";
+  /** share of the period that was recorded; 0: nothing was, which isn't "no traffic" */
+  covered: number;
+  /** bytes of the network interface that weren't traced to a program */
+  untraced: number;
+}
+export const binduPast = (from: number, to: number, expand: string[]) => invoke<PastGraph>("bindu_past", { from: Math.floor(from), to: Math.ceil(to), expand });
+export const binduAiPast = (from: number, to: number) => invoke<Graph>("bindu_ai_past", { from: Math.floor(from), to: Math.ceil(to) });
+export const riverWindow = (from: number, to: number, filter?: TrafficFilter) => invoke<ActivityWindow>("river_window", { from: Math.floor(from), to: Math.ceil(to), filter: trafficOnly(filter) });
+export const riverInterval = (from: number, to: number, filter?: TrafficFilter) => invoke<IntervalDetail & { source: "seconds" | "history"; untraced: number; note: string | null }>("river_interval", { from: Math.floor(from), to: Math.ceil(to), filter: trafficOnly(filter) });
+/** A program's id in the network view (`net`) and in the application pages (`id`); null: none known */
+export const appLink = (id: string) => invoke<{ id: string | null; net: string | null; name: string | null }>("app_link", { id });
 export const moment = (tMs: number, stepMs: number) => invoke<Moment>("moment", { tMs: Math.round(tMs), stepMs: Math.round(stepMs) });
 /** Data URL of the icon in a program's own file */
 export const appIcon = (id: string) => invoke<string | null>("app_icon", { id });

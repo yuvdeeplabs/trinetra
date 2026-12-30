@@ -2,6 +2,8 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { useNav, type Frame, type Section } from "../nav";
 import { parseTarget } from "../ui/target";
+import { useFocus } from "../focus";
+import { appLink } from "./api";
 import Now from "./deck/Now";
 import "./deck/pages.css";
 
@@ -18,8 +20,17 @@ const Labs = lazy(() => import("./labs/Labs"));
 
 export const V2_SECTIONS = new Set<Section>(["now", "resource", "network", "programs", "tokens", "explore", "insights", "labs", "aisettings"]);
 
-function Program({ id, period }: { id: string; period?: [number, number] }) {
+function Program({ id, period, tab }: { id: string; period?: [number, number]; tab?: string }) {
   const nav = useNav();
+  const { focus, set } = useFocus();
+  // opening a program selects it: the other views open on it, under the name they know it by
+  useEffect(() => {
+    if (focus.appId === id || focus.app === id) return;
+    let on = true;
+    appLink(id).then((l) => on && set({ app: l.net ?? undefined, appId: l.id ?? id, appLabel: l.name ?? undefined }), () => {});
+    return () => void (on = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   const [p, setP] = useState<[number, number]>(() => period ?? [Date.now() - 3_600_000, Date.now()]);
   const live = Math.abs(p[1] - Date.now()) < 120_000;
   // a period that ends now keeps ending now
@@ -31,6 +42,7 @@ function Program({ id, period }: { id: string; period?: [number, number] }) {
   return (
     <AppExplore
       id={id}
+      tab={tab}
       fromMs={p[0]}
       toMs={p[1]}
       onApp={(v2) => nav.push({ section: "programs", v2 })}
@@ -59,7 +71,7 @@ export default function V2Page({ frame, notice, net, tools }: { frame: Frame; no
   let page: ReactNode;
   switch (frame.section) {
     case "programs":
-      page = frame.v2 ? <Program key={frame.v2} id={frame.v2} period={frame.period} /> : <AppsList onApp={app} />;
+      page = frame.v2 ? <Program key={`${frame.v2} ${frame.tab ?? ""}`} id={frame.v2} period={frame.period} tab={frame.tab} /> : <AppsList onApp={app} />;
       break;
     case "resource":
       page = <Resource key={frame.v2} initial={frame.v2} onApp={app} onSession={session} onConnections={() => nav.push({ section: "sessions" })} onHistory={(a, b) => nav.push({ section: "explore", period: [a, b] })} />;

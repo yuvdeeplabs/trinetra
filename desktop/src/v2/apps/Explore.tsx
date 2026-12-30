@@ -14,6 +14,8 @@ import "./apps.css";
 
 export interface AppExploreProps {
   id: string;
+  /** the section to open on */
+  tab?: string;
   fromMs: number;
   toMs: number;
   onApp: (id: string) => void;
@@ -22,7 +24,8 @@ export interface AppExploreProps {
   onRange: (fromMs: number, toMs: number) => void;
   onAddress: (address: string) => void;
 }
-type Tab = "overview" | "processes" | "links" | "network" | "cpu" | "gpu" | "files" | "ai" | "insights";
+const TABS = ["overview", "processes", "links", "network", "cpu", "gpu", "files", "ai", "insights"] as const;
+type Tab = (typeof TABS)[number];
 const SPANS = [
   { id: "900000", label: "15 min" },
   { id: "3600000", label: "1 h" },
@@ -31,7 +34,7 @@ const SPANS = [
 ];
 
 export default function AppExplore(p: AppExploreProps) {
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>(() => TABS.find((t) => t === p.tab) ?? "overview");
   const icon = useIcons([p.id]);
   const poll = useLivePoll(() => appExplore(p.id, p.fromMs, p.toMs).then((d) => ({ id: p.id, d })), [p.id, p.fromMs, p.toMs], 5000);
   const d = poll.value?.id === p.id ? poll.value.d : null;

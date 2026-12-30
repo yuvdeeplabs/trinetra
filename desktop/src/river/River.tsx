@@ -11,6 +11,10 @@ import { useFocus } from "../focus";
 import { CopyValue } from "../ui/CopyValue";
 import { ContextTarget } from "../ui/ContextMenu";
 import { useLivePoll, useReducedMotion, useVisible } from "../glance/live";
+import { riverInterval, riverWindow } from "../v2/api";
+import { goLive, replayAt, useReplay } from "../v2/deck/replay";
+import { fmtDateTime, fmtDuration, fmtTime } from "../v2/parts/fmt";
+import EvidenceLinks from "../ui/EvidenceLinks";
 import { fetchActivityWindow, fetchIntervalDetail, RING_SECS, type ActivityWindow, type IntervalDetail, type Share } from "./api";
 import { paced } from "../cosmos/perf";
 
@@ -35,18 +39,22 @@ interface Selection {
 }
 
 const nowSec = () => Date.now() / 1000;
+const isDeck = () => document.documentElement.dataset.shell === "deck";
 const clockTime = (t: number, secs = true) =>
-  new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: secs ? "2-digit" : undefined });
+  isDeck() ? fmtTime(t * 1000, secs) : new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: secs ? "2-digit" : undefined });
 const isoTime = (t: number) => new Date(t * 1000).toISOString();
 const total = (x: { bytesIn: number; bytesOut: number }) => x.bytesIn + x.bytesOut;
 
 function cssColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (n: string, f: string) => cs.getPropertyValue(n).trim() || f;
+  // the deck draws received and sent in the same colours everywhere, and the moment in ivory
+  const deck = isDeck();
   return {
-    down: v("--glacier", "#8cc4d4"),
-    up: v("--alpenglow", "#e6a68c"),
-    gold: v("--gold", "#eec27e"),
+    down: deck ? v("--mint", "#0df7be") : v("--glacier", "#8cc4d4"),
+    up: deck ? v("--sun", "#fece02") : v("--alpenglow", "#e6a68c"),
+    gold: deck ? v("--ivory", "#f8f3cd") : v("--gold", "#eec27e"),
+    font: deck ? "12.5px Barlow, 'Segoe UI', sans-serif" : "11px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
     text2: v("--text-2", "#9aa6b8"),
     slate: v("--slate", "#2e3a4d"),
     raised: v("--navy-raised", "#1a2336"),
@@ -82,6 +90,7 @@ function useLaneOrder(data: ActivityWindow | undefined): string[] {
 }
 
 interface DrawState {
+  laneH: number;
   data?: ActivityWindow;
   order: string[];
   viewEnd: number;
@@ -106,6 +115,7 @@ function draw(canvas: HTMLCanvasElement, st: DrawState, colors: ReturnType<typeo
   const x = (t: number) => ((t - start) / st.windowSecs) * w;
   const d = st.data;
   const lanes = st.order.slice(0, MAX_VISIBLE_LANES);
+  const LANE_H = st.laneH;
 
   // lane backgrounds and centre lines
   lanes.forEach((_, i) => {
@@ -196,7 +206,7 @@ function draw(canvas: HTMLCanvasElement, st: DrawState, colors: ReturnType<typeo
 
   // time axis
   ctx.fillStyle = colors.text2;
-  ctx.font = "11px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif";
+  ctx.font = colors.font;
   ctx.textBaseline = "top";
   const step = niceStep(st.windowSecs, w);
   const first = Math.ceil(start / step) * step;
@@ -243,15 +253,17 @@ function ShareBars({ items, label, render }: { items: Share[]; label: string; re
   );
 }
 
-function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: TrafficFilter; appName: (id: string) => string; onClose: () => void }) {
+function Detail({ sel, filter, appName, onClose, deck }: { deck?: boolean; sel: Selection; filter: TrafficFilter; appName: (id: string) => string; onClose: () => void }) {
   const nav = useNav();
   const f: TrafficFilter = { ...filter, ...(sel.app ? { app: sel.app } : {}) };
   const live = sel.to > nowSec() - 2;
-  const { value: d, error } = useLivePoll<IntervalDetail>(() => fetchIntervalDetail(sel.from, sel.to, f), [sel.from, sel.to, sel.app, JSON.stringify(filter)], live ? 2000 : 60_000);
+  const { value: d, error } = useLivePoll<IntervalDetail & { source?: string; untraced?: number; note?: string | null }>(() => (deck ? riverInterval : fetchIntervalDetail)(sel.from, sel.to, f), [sel.from, sel.to, sel.app, JSON.stringify(filter)], live ? 2000 : 60_000);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [sel.from, sel.to, sel.app]);
   const span = sel.to - sel.from;
   const scoped = { ...f, from: sel.from, to: sel.to };
+  // only the 5-minute history is left of this interval: whole steps, no connections
+  const stored = d?.source === "history";
   const topNet = d?.networks.find((n) => n.key);
   return (
     <aside className="river-detail" aria-labelledby="river-detail-title">
@@ -266,7 +278,7 @@ function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: Tra
       </header>
       <p className="subtle">
         <CopyValue value={isoTime(sel.from)} label="start time">
-          {span} s from {new Date(sel.from * 1000).toLocaleString()}
+          {deck ? `${fmtDuration(span * 1000)} from ${fmtDateTime(sel.from * 1000, true)}` : `${span} s from ${new Date(sel.from * 1000).toLocaleString()}`}
         </CopyValue>
       </p>
       {error && <p className="notice">Details can’t be loaded ({error}).</p>}
@@ -283,10 +295,18 @@ function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: Tra
             </div>
             <div>
               <span className="rate-label">Recorded</span>
-              <span>{Math.min(d.coveredSecs, span)} of {span} s</span>
+              <span>{stored ? `${Math.round(d.coveredSecs / 60)} of ${Math.round((d.to - d.from) / 60)} min` : `${Math.min(d.coveredSecs, span)} of ${span} s`}</span>
             </div>
           </div>
-          {d.truncated && (
+          {stored && (
+            <p className="subtle">
+              From the 5-minute history: {clockTime(d.from, false)} to {clockTime(d.to, false)}. Its programs, services and networks are kept; single connections and protocols only for 15 minutes.
+              {!!d.untraced && ` ${formatBytes(d.untraced)} more passed the network card without being traced to a program.`}
+              {d.note && ` ${d.note}`}
+            </p>
+          )}
+          {deck && sel.app && <EvidenceLinks of={{ kind: "app", key: sel.app }} range={{ from: sel.from * 1000, to: sel.to * 1000 }} here="river" />}
+          {d.truncated && !stored && (
             <p className="notice">Per-connection detail is kept for 15 minutes. Older parts of this interval only appear in History totals.</p>
           )}
           {d.coveredSecs < span && !d.truncated && (
@@ -311,7 +331,7 @@ function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: Tra
           </p>
           <ShareBars items={d.protocols} label="Protocols" render={(s) => s.key || "Not recorded"} />
           <ShareBars items={d.apps} label="Apps" render={(s) => (
-            <button type="button" className="link" onClick={() => nav.openApp(s.key)}>{appName(s.key)}</button>
+            <button type="button" className="link" onClick={() => (deck && !["unattributed", "system", "*other"].includes(s.key) ? nav.push({ section: "programs", v2: s.key, period: [Math.min(sel.from, sel.to - 900) * 1000, sel.to * 1000] }) : nav.openApp(s.key))}>{appName(s.key)}</button>
           )} />
           <ShareBars items={d.services} label="Services" render={(s) => (
             <button type="button" className="link" onClick={() => nav.openService(s.key)}>
@@ -332,7 +352,7 @@ function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: Tra
               "Unknown network"
             )
           } />
-          <section className="river-share">
+          <section className="river-share" hidden={stored}>
             <h3>Connections</h3>
             {d.connections.length === 0 ? (
               <p className="subtle">No connections recorded in this interval.</p>
@@ -410,7 +430,7 @@ function Detail({ sel, filter, appName, onClose }: { sel: Selection; filter: Tra
 
 const sameFilter = (a: TrafficFilter, b: TrafficFilter) => JSON.stringify(a) === JSON.stringify(b);
 
-export default function River({ filter: initial }: { filter?: TrafficFilter }) {
+export default function River({ filter: initial, deck, icon }: { filter?: TrafficFilter; icon?: (app: string) => string | undefined; /** AI builds: Time Replay, and past traffic of every program */ deck?: boolean }) {
   const nav = useNav();
   const appName = useAppNames();
   const visible = useVisible();
@@ -421,6 +441,7 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
     const span = startRange.to - startRange.from;
     return WINDOWS.find((w) => w.secs >= span * 2)?.secs ?? 24 * 3600;
   });
+  const replay = useReplay();
   const [follow, setFollow] = useState(!startRange);
   const [viewEnd, setViewEnd] = useState(() => (startRange ? Math.ceil(startRange.to + (startRange.to - startRange.from) / 2) : Math.floor(nowSec())));
   const [filter, setFilter] = useState<TrafficFilter>(() => {
@@ -436,17 +457,59 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
     if (selection) shared.set({ range: { from: selection.from * 1000, to: selection.to * 1000 }, ...(selection.app ? { app: selection.app } : {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection?.from, selection?.to, selection?.app]);
+  const hadApp = useRef(filter.app);
   useEffect(() => {
     if (filter.app) shared.set({ app: filter.app });
+    else if (hadApp.current) shared.set({ app: undefined });
+    hadApp.current = filter.app;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter.app]);
 
-  const history = windowSecs > RING_SECS;
+  // one moment for the whole app: chosen here it shows everywhere, chosen elsewhere it shows here
+  const moment = (t: number, step: number) => replayAt((t + step) * 1000 - 1, step * 1000);
+  const first = useRef(true);
+  useEffect(() => {
+    if (!deck) return;
+    const opened = first.current;
+    first.current = false;
+    if (replay.at == null) {
+      if (opened && startRange) return moment(startRange.to - 1, 1); // opened on a period: that is the moment
+      setFollow(true);
+      setCursor(null);
+      if (!opened) setSelection(null);
+      return;
+    }
+    const t = Math.floor(replay.at / 1000);
+    setFollow(false);
+    if (opened && startRange) {
+      if (t < startRange.from || t >= startRange.to) moment(startRange.to - 1, 1); // the period opened is the moment
+      return;
+    }
+    setCursor(t);
+    // before the kept seconds there are steps of 5 minutes: a window of seconds would be one block
+    const shown = !opened && t < viewEnd && t >= viewEnd - windowSecs;
+    const secs = !shown && t < nowSec() - RING_SECS + 60 && windowSecs <= RING_SECS ? 3600 : windowSecs;
+    if (secs !== windowSecs) setWindowSecs(secs);
+    setViewEnd((v) => (secs === windowSecs && shown ? v : Math.min(Math.floor(nowSec()) + 1, Math.ceil(t + secs / 2))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replay.at]);
+  // cleared in the selection bar: cleared here
+  const had = useRef({ app: shared.focus.app, range: shared.focus.range });
+  useEffect(() => {
+    const was = had.current;
+    had.current = { app: shared.focus.app, range: shared.focus.range };
+    if (!deck) return;
+    if (was.app && !shared.focus.app) setFilter(({ app: _, ...f }) => f);
+    if (was.range && !shared.focus.range) setSelection(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared.focus.app, shared.focus.range]);
+
+  const history = windowSecs > RING_SECS || (!!deck && !follow && viewEnd - windowSecs < nowSec() - RING_SECS - 60);
   const fetchEnd = follow ? 0 : viewEnd; // follow mode recomputes "now" per poll
   const poll = useLivePoll<ActivityWindow>(
     () => {
       const e = follow ? Math.floor(nowSec()) + 1 : viewEnd;
-      return fetchActivityWindow(e - windowSecs - 1, e, filter);
+      return (deck ? riverWindow : fetchActivityWindow)(e - windowSecs - 1, e, filter);
     },
     [windowSecs, fetchEnd, follow, JSON.stringify(filter)],
     follow ? (history ? 10_000 : 1000) : 60_000,
@@ -454,15 +517,22 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
   const data = poll.value;
   const order = useLaneOrder(data);
   const lanes = order.slice(0, MAX_VISIBLE_LANES);
+  // few lanes use the room that many would
+  const laneH = deck ? Math.round(Math.min(150, Math.max(LANE_H * Math.max(1, innerWidth / 1500), (innerHeight * 0.42) / Math.max(1, lanes.length)))) : LANE_H;
 
   // options for the filter menus: everything in the per-second ring
-  const options = useLivePoll<IntervalDetail>(() => fetchIntervalDetail(Math.floor(nowSec()) - RING_SECS, Math.floor(nowSec()) + 1), [], 15_000);
+  const pastOptions = !!deck && !follow;
+  const options = useLivePoll<IntervalDetail>(
+    () => (pastOptions ? riverInterval(viewEnd - windowSecs, viewEnd) : fetchIntervalDetail(Math.floor(nowSec()) - RING_SECS, Math.floor(nowSec()) + 1)),
+    [pastOptions, pastOptions && viewEnd, pastOptions && windowSecs],
+    15_000,
+  );
 
   // canvas sizing
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 600, h: 200 });
-  const height = Math.max(1, lanes.length) * LANE_H + AXIS_H;
+  const height = Math.max(1, lanes.length) * laneH + AXIS_H;
   useLayoutEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -473,8 +543,8 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
   }, [height]);
 
   // drawing: a frame loop while following live (smooth scroll), else redraw on change
-  const stRef = useRef<DrawState>({ order: [], viewEnd, windowSecs, follow, selection, cursor, dragging });
-  stRef.current = { data, order: lanes, viewEnd, windowSecs, follow, selection, cursor, dragging };
+  const stRef = useRef<DrawState>({ laneH, order: [], viewEnd, windowSecs, follow, selection, cursor, dragging });
+  stRef.current = { laneH, data, order: lanes, viewEnd, windowSecs, follow, selection, cursor, dragging };
   const colors = useMemo(cssColors, []);
   useEffect(() => {
     const c = canvas.current;
@@ -501,12 +571,13 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
   };
   const laneAt = (clientY: number) => {
     const r = canvas.current!.getBoundingClientRect();
-    return lanes[Math.floor((clientY - r.top) / LANE_H)];
+    return lanes[Math.floor((clientY - r.top) / laneH)];
   };
   const freeze = () => {
     if (follow) {
       setViewEnd(Math.floor(nowSec()) + 1);
       setFollow(false);
+      if (deck) moment(Math.floor(nowSec()) - 1, 1);
     }
   };
   const drag = useRef<{ x: number; t: number } | null>(null);
@@ -534,8 +605,10 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
       const busy = lane && i >= 0 && lane.series[i] && (lane.series[i][0] || lane.series[i][1]);
       setSelection({ from: t, to: t + res, app: busy ? app : undefined });
       setCursor(t);
+      if (deck) moment(t, res);
     } else if (dragging) {
       setSelection(dragging);
+      if (deck) moment(dragging.to - res, res);
     }
     setDragging(null);
   };
@@ -549,6 +622,7 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
         setSelection({ from: Math.min(anchor, to), to: Math.max(anchor, to) + res });
       }
       setCursor(to);
+      if (deck) moment(Math.min(to, Math.floor(nowSec())), res);
       if (to < viewEnd - windowSecs || to >= viewEnd) setViewEnd(to + Math.floor(windowSecs / 2));
     };
     if (e.key === "ArrowLeft") move(base - res);
@@ -559,6 +633,7 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
       e.preventDefault();
       freeze();
       setSelection({ from: base, to: base + res });
+      if (deck) moment(base, res);
     } else if (e.key === "Escape" && (selection || cursor !== null)) {
       e.preventDefault();
       e.stopPropagation();
@@ -605,10 +680,10 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
     <>
       <header className="page-header river-header">
         <div>
-          <h1 tabIndex={-1}>Packet River</h1>
+          <h1 tabIndex={-1}>{deck ? "River" : "Packet River"}</h1>
           <p className="subtle">
             Each app is a lane: download above its line, upload below. Blocks are real aggregated traffic per{" "}
-            {history ? "5 minutes" : "second"}; hatched stretches were not recorded.
+            {(deck ? (data?.resolution ?? 1) > 1 : history) ? "5 minutes" : "second"}; hatched stretches were not recorded.
           </p>
         </div>
         <div className="river-controls">
@@ -621,24 +696,29 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
                 aria-checked={windowSecs === w.secs}
                 onClick={() => {
                   setWindowSecs(w.secs);
-                  setCursor(null);
+                  // a replayed moment stays in the middle of the new window
+                  const t = deck && replay.at != null ? Math.floor(replay.at / 1000) : null;
+                  setCursor(t);
+                  if (t != null) setViewEnd(Math.min(Math.floor(nowSec()) + 1, Math.ceil(t + w.secs / 2)));
                 }}
               >
                 {w.label}
               </button>
             ))}
           </div>
-          <button type="button" className={follow ? "pill" : "pill on"} aria-pressed={!follow} onClick={() => (follow ? freeze() : setFollow(true))}>
+          <button type="button" className={follow ? "pill" : "pill on"} aria-pressed={!follow} onClick={() => (follow ? freeze() : deck ? goLive() : setFollow(true))}>
             {follow ? "❚❚ Pause view" : "▶ Follow live"}
           </button>
         </div>
       </header>
       <p className="subtle river-pause-note">
         {data?.paused
-          ? "Monitoring is paused: nothing is recorded, so new time appears as a gap. Resume monitoring from the sidebar."
+          ? `Monitoring is paused: nothing is recorded, so new time appears as a gap. Resume monitoring from the ${deck ? "bar below" : "sidebar"}.`
           : follow
             ? "Pausing the view only stops scrolling — monitoring continues."
-            : "View paused — monitoring continues in the background. Drag the timeline or use the slider to scrub."}
+            : deck && replay.at != null
+              ? `Every page shows ${fmtDateTime(replay.at, true)}${replay.at / 1000 < viewEnd - windowSecs || replay.at / 1000 >= viewEnd ? ", which is outside this window" : ""}. Click a block, drag over a period or use the arrow keys to look at another moment; monitoring continues.`
+              : "View paused — monitoring continues in the background. Drag the timeline or use the slider to scrub."}
       </p>
 
       <div className="river-filters" role="group" aria-label="Filters">
@@ -662,17 +742,18 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
       <div className={selection ? "river-body with-detail" : "river-body"}>
         <div className="river-main">
           <div className="river-stage">
-            <ul className="river-gutter" role="list" aria-label="Lanes" style={{ height: lanes.length * LANE_H }}>
+            <ul className="river-gutter" role="list" aria-label="Lanes" style={{ height: lanes.length * laneH }}>
               {lanes.map((app) => {
                 const l = data?.lanes.find((x) => x.app === app);
                 return (
-                  <li key={app} style={{ height: LANE_H }}>
+                  <li key={app} style={{ height: laneH }}>
                     <button
                       type="button"
                       className="river-lane-name"
                       title={`Filter to ${appName(app)}`}
                       onClick={() => app !== "*other" && setFilter((f) => ({ ...f, app }))}
                     >
+                      {icon?.(app) && <img src={icon(app)} alt="" />}
                       {appName(app)}
                     </button>
                     {l && (
@@ -731,9 +812,9 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
           <div className="river-legend" aria-hidden="true">
             <span><span className="dot in" /> Download</span>
             <span><span className="dot out" /> Upload</span>
-            {history && <span><span className="dot gold" /> App total (direction not stored)</span>}
+            {history && !deck && <span><span className="dot gold" /> App total (direction not stored)</span>}
             <span><span className="swatch hatch" /> Not recorded (paused or not observed)</span>
-            <span className="subtle">Block height ∝ √ bytes per {history ? "5 minutes" : "second"}, same scale for every lane.</span>
+            <span className="subtle">Block height ∝ √ bytes per {(data?.resolution ?? 1) > 1 ? "5 minutes" : "second"}, same scale for every lane.</span>
           </div>
           {data?.note && <p className="subtle">{data.note}</p>}
           {poll.error && <p className="notice">Activity can’t be loaded ({poll.error}).</p>}
@@ -767,6 +848,7 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
             sel={selection}
             filter={filter}
             appName={appName}
+            deck={deck}
             onClose={() => {
               setSelection(null);
               setCursor(null);
@@ -776,8 +858,8 @@ export default function River({ filter: initial }: { filter?: TrafficFilter }) {
         )}
       </div>
       <footer className="footnote">
-        Packet River shows aggregated activity per app from this computer’s connections;
-        individual packets are in the Packet Lab. <button type="button" className="link" onClick={() => nav.go("history")}>History</button> keeps
+        {deck ? "River" : "Packet River"} shows aggregated activity per app from this computer’s connections;
+        individual packets are in the Packet Lab. <button type="button" className="link" onClick={() => (deck ? nav.push({ section: "explore" }) : nav.go("history"))}>History</button> keeps
         longer periods.
       </footer>
     </>

@@ -10,6 +10,9 @@ export interface Focus {
   liveSpan: number;
   /** App id (as in AppSummary.id / activity lanes) */
   app?: string;
+  /** The same program in the application pages (AI builds; null: it has none there), and its name */
+  appId?: string | null;
+  appLabel?: string;
   /** Trinetra task id, and its name for display */
   task?: string;
   taskName?: string;
@@ -20,7 +23,7 @@ export interface Focus {
 }
 
 /** Nothing selected beyond the time range. */
-export const isEmptyFocus = (f: Focus) => !f.app && !f.task && !f.step && !f.target && !f.range;
+export const isEmptyFocus = (f: Focus) => !f.app && !f.appId && !f.task && !f.step && !f.target && !f.range;
 
 export interface FocusApi {
   focus: Focus;

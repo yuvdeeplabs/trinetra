@@ -16,7 +16,10 @@ import { useFocus } from "../focus";
 import { useLivePoll } from "../glance/live";
 import { aiGraph, aiReplay, type CostKind, type Evidence, type GEdge, type GNode, type GNodeKind, type Graph, type Replay, type Step } from "../ai/aiApi";
 import { budgetWatch, canvasDpr, paced, useLighterDrawing, useMotion } from "../cosmos/perf";
-import { drawEye, useSize } from "./Bindu";
+import { drawEye, useClearedElsewhere, usePast, useSize } from "./Bindu";
+import { binduAiPast } from "../v2/api";
+import { fmtRange, fmtTime } from "../v2/parts/fmt";
+import EvidenceLinks from "../ui/EvidenceLinks";
 import { colourOf, DASH, drawDevices, drawField, drawPulses, drawReplay, levelOf, pulsesOf, STEP_COLOUR, unknownCost, type Scene } from "./aiDraw";
 import { EYE_HALF, eyeSizeOf, fold, layout, placeModels, REGION_NAME, regionOf, type ANode, type Places } from "./aiLayout";
 import "./ai.css";
@@ -114,7 +117,14 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
     return (WINDOWS.find((x) => x.secs >= need) ?? WINDOWS[WINDOWS.length - 1]).secs;
   });
   // an app in the shared focus starts focused (when it is in this graph; otherwise nothing is)
-  const [focusId, setFocusId] = useState<string | null>(() => (shared.focus.app && !shared.focus.task ? `app:${shared.focus.app}` : null));
+  const [focusId, setFocusRaw] = useState<string | null>(() => (shared.focus.app && !shared.focus.task ? `app:${shared.focus.app}` : null));
+  const setFocusId = (next: string | null | ((x: string | null) => string | null)) => {
+    const id = typeof next === "function" ? next(focusId) : next;
+    setFocusRaw(id);
+    if (id?.startsWith("app:")) shared.set({ app: id.slice(4) });
+    else if (focusId?.startsWith("app:")) shared.set({ app: undefined });
+  };
+  useClearedElsewhere(() => setFocusRaw((x) => (x?.startsWith("app:") ? null : x)));
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [table, setTable] = useState(false);
   const [lighter, setLighter] = useLighterDrawing();
@@ -123,7 +133,9 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
   const [replayError, setReplayError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [clock, setClock] = useState(0); // ms of task time shown
-  const live = useLivePoll(() => aiGraph(windowSecs), [windowSecs], 3000, !replay);
+  // the period that ends at the replayed moment, or the selected one
+  const past = usePast(windowSecs);
+  const live = useLivePoll(() => (past ? binduAiPast(past.from, past.to) : aiGraph(windowSecs)), [windowSecs, past?.from, past?.to], past ? 3_600_000 : 3000, !replay);
   const graph: Graph | undefined = replay ? replay.graph : live.value;
   const stage = useRef<HTMLDivElement>(null);
   const { w, h } = useSize(stage);
@@ -379,7 +391,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
                 When an app or an agent uses AI, it appears here
               </p>
             )}
-            {live.error && !graph && (
+            {live.error && (!graph || past) && (
               <p className="bindu-quiet" role="status">
                 {live.error}
               </p>
@@ -453,7 +465,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
               <button type="button" className="link" onClick={openPulse}>
                 Open in Pulse
               </button>
-              <button type="button" className="link" onClick={() => nav.go("ai")}>
+              <button type="button" className="link" onClick={() => nav.push({ section: "ai" })}>
                 Open the AI details
               </button>
             </div>
@@ -461,14 +473,20 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
         ) : (
           <>
             <h1 tabIndex={-1}>{life.recent ? "Working" : "Quiet"}</h1>
+            {past && (
+              <p className="bindu-period">
+                <b>{fmtRange(past.from * 1000, past.to * 1000)}</b>
+                <span className="subtle">What was seen or reported then. GPU use and traffic amounts of past periods aren't kept per relationship.</span>
+              </p>
+            )}
             <div className="segmented" role="radiogroup" aria-label="Time window">
               {WINDOWS.map((x) => (
-                <button key={x.secs} type="button" role="radio" aria-checked={windowSecs === x.secs} onClick={() => setWindowSecs(x.secs)}>
+                <button key={x.secs} type="button" role="radio" aria-checked={!shared.focus.range && windowSecs === x.secs} onClick={() => (setWindowSecs(x.secs), shared.focus.range && shared.set({ range: null }))}>
                   {x.label}
                 </button>
               ))}
             </div>
-            {graph && <Summary nodes={nodes} edges={edges} words={win.words} />}
+            {graph && <Summary nodes={nodes} edges={edges} words={past ? "period shown" : win.words} />}
           </>
         )}
 
@@ -508,22 +526,27 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
               })}
             </ul>
             {partners.length > 12 && <p className="subtle ai-small">and {partners.length - 12} more in the table</p>}
+            {focusNode.kind === "app" && members.length === 0 && <EvidenceLinks of={{ kind: "app", key: focusNode.id.slice(4) }} range={past && { from: past.from * 1000, to: past.to * 1000 }} here="bindu" />}
             <div className="bindu-actions">
+              {(focusNode.kind === "agent" || focusNode.kind === "subagent" || focusNode.kind === "model") && (
+                <button type="button" className="link" onClick={() => nav.push({ section: "tokens" })}>
+                  Tokens and sessions
+                </button>
+              )}
+              {focusNode.kind === "device" && (
+                <button type="button" className="link" onClick={() => nav.push({ section: "resource", v2: `gpu:${focusNode.label}` })}>
+                  GPU over time
+                </button>
+              )}
               {focusNode.kind === "app" && members.length === 0 && (
                 <>
-                  <button type="button" className="link" onClick={() => nav.openApp(focusNode.id.slice(4))}>
-                    Open the app
-                  </button>
-                  <button type="button" className="link" onClick={() => nav.filterRiver({ app: focusNode.id.slice(4) })}>
-                    Show in River
-                  </button>
                   <button type="button" className="link" onClick={openPulse}>
                     Show in Pulse
                   </button>
                 </>
               )}
               {focusNode.kind !== "app" && (
-                <button type="button" className="link" onClick={() => nav.go("ai")}>
+                <button type="button" className="link" onClick={() => nav.push({ section: "ai" })}>
                   Open the AI details
                 </button>
               )}
@@ -540,7 +563,7 @@ export default function BinduAI({ appName, switcher }: { appName: (id: string) =
                   <span className={t.verdict.value?.startsWith("VERIFIED") ? "ai-dot ok" : t.verdict.value ? "ai-dot bad" : "ai-dot"} aria-hidden="true" />
                   <span className="ai-task-name" title={t.verdict.value ?? "no independent check"}>
                     <span className="subtle mono">
-                      {new Date(t.start_unix_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {fmtTime(t.start_unix_ms)}
                       {t.end_unix_ms ? ` · ${Math.round((t.end_unix_ms - t.start_unix_ms) / 1000)} s` : " · running"}
                     </span>{" "}
                     {t.name ?? t.id}

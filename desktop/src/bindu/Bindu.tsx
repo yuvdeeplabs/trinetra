@@ -16,6 +16,10 @@ import { Sigil, fetchFingerprints, sigilBins } from "../cosmos/sigils";
 import { hashStr, mulberry } from "../cosmos/flame";
 import { aiGraph, aiStatus, type Graph } from "../ai/aiApi";
 import { useFocus } from "../focus";
+import { binduAiPast, binduPast, type PastGraph } from "../v2/api";
+import { useReplay } from "../v2/deck/replay";
+import { fmtRange } from "../v2/parts/fmt";
+import EvidenceLinks, { NO_PAGE } from "../ui/EvidenceLinks";
 import BinduAI from "./BinduAI";
 
 const PER_RING = 6;
@@ -24,6 +28,8 @@ const WINDOWS = [
   { secs: 300, label: "5 min" },
   { secs: 900, label: "15 min" },
 ];
+/** AI builds: beyond the per-second record, from the 5-minute history */
+const LONG = [...WINDOWS, { secs: 3600, label: "1 h" }, { secs: 86_400, label: "24 h" }];
 
 export interface BNode {
   id: string;
@@ -49,14 +55,17 @@ const MORE: Record<NodeKind, string> = { app: "more:app", service: "more:svc", n
 const KIND_WORD: Record<NodeKind, [string, string]> = { app: ["app", "apps"], service: ["service", "services"], network: ["network", "networks"] };
 
 /** Top `n` per ring; the rest (and Metro's own "more" nodes) fold into one body per ring. Bytes are kept. */
-export function fold(g: MetroGraph, n = PER_RING): { nodes: BNode[]; edges: BEdge[] } {
+export function fold(g: MetroGraph, n = PER_RING, pin?: string | null): { nodes: BNode[]; edges: BEdge[] } {
   const map = new Map<string, string>();
   const out = new Map<string, BNode>();
   for (const kind of ["app", "service", "network"] as NodeKind[]) {
     const ring = g.nodes.filter((x) => x.kind === kind);
     const real = ring.filter((x) => !x.id.startsWith("more:")).sort((a, b) => bytesOf(b) - bytesOf(a));
     const keep = real.slice(0, n);
-    const rest = [...real.slice(n), ...ring.filter((x) => x.id.startsWith("more:"))];
+    // what is selected always has its own light, however small it is
+    const pinned = pin ? real.findIndex((x) => x.id === pin) : -1;
+    if (pinned >= n) keep[n - 1] = real[pinned];
+    const rest = [...real.filter((x) => !keep.includes(x)), ...ring.filter((x) => x.id.startsWith("more:"))];
     for (const k of keep)
       out.set(k.id, { id: k.id, kind, key: k.key, label: k.label, bytesIn: k.bytesIn, bytesOut: k.bytesOut, rate: k.rateIn + k.rateOut, folded: 0, iconKey: k.iconKey });
     if (rest.length) {
@@ -403,6 +412,31 @@ export function aiByApp(g: Graph | null | undefined): Map<string, AiOfApp> {
   return out;
 }
 
+/** Runs when the selected app was cleared outside the view (in the bar below the tabs) */
+export function useClearedElsewhere(clear: () => void) {
+  const { app } = useFocus().focus;
+  const was = useRef(app);
+  useEffect(() => {
+    if (was.current && !app) clear();
+    was.current = app;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app]);
+}
+
+/** The period a view shows: the selected one, or the one that ends at the replayed moment; null: live */
+export function usePast(secs: number): { from: number; to: number } | null {
+  const { focus } = useFocus();
+  const { at: moving } = useReplay();
+  // a slider in motion asks once it rests
+  const [at, setAt] = useState(moving);
+  useEffect(() => {
+    const t = setTimeout(() => setAt(moving), 120);
+    return () => clearTimeout(t);
+  }, [moving]);
+  if (focus.range) return { from: Math.floor(focus.range.from / 1000), to: Math.ceil(focus.range.to / 1000) };
+  return at == null ? null : { from: Math.floor(at / 1000) + 1 - secs, to: Math.floor(at / 1000) + 1 };
+}
+
 function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id: string) => string; icons: Record<string, string>; switcher: React.ReactNode; ai?: boolean; onAiMode?: () => void }) {
   const nav = useNav();
   const shared = useFocus();
@@ -413,16 +447,37 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
     const next = typeof f === "function" ? f(focusId) : f;
     setFocusIdRaw(next);
     if (next?.startsWith("app:")) shared.set({ app: next.slice(4) });
+    else if (focusId?.startsWith("app:")) shared.set({ app: undefined });
   };
+  useClearedElsewhere(() => setFocusIdRaw((x) => (x?.startsWith("app:") ? null : x)));
   // AI where it belongs: apps the AI graph links to AI services or agents get a mark; nothing else
-  const aiGraphNow = useLivePoll(() => (ai ? aiGraph(Math.max(windowSecs, 900)) : Promise.resolve(null)), [ai, windowSecs], 10_000).value;
+  const past = usePast(windowSecs);
+  const pastKey = past ? `${past.from} ${past.to}` : "";
+  const aiGraphNow = useLivePoll(() => (!ai ? Promise.resolve(null) : past ? binduAiPast(past.from, past.to) : aiGraph(Math.max(windowSecs, 900))), [ai, windowSecs, pastKey], past ? 3_600_000 : 10_000).value;
   const aiApps = useMemo(() => aiByApp(aiGraphNow), [aiGraphNow]);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [table, setTable] = useState(false);
   const [full, setFull] = useState(false);
   const [lighter, setLighter] = useLighterDrawing();
   const { visible, motion } = useMotion();
-  const graph = useLivePoll(() => fetchMetroGraph(windowSecs, []), [windowSecs], 2000, !table).value;
+  // the group that hides the selected light is opened, so that it is found in it
+  const group = focusId?.startsWith("app:") ? "more:app" : focusId?.startsWith("svc:") ? "more:svc" : focusId?.startsWith("net:") ? "more:net" : null;
+  const long = windowSecs > 900;
+  const poll = useLivePoll<MetroGraph & Partial<Pick<PastGraph, "source" | "covered" | "untraced">>>(
+    () => {
+      const expand = ai && group ? [group] : [];
+      if (past) return binduPast(past.from, past.to, expand);
+      const now = Math.floor(Date.now() / 1000) + 1;
+      return long ? binduPast(now - windowSecs, now, expand) : fetchMetroGraph(windowSecs, expand);
+    },
+    [windowSecs, pastKey, ai && group],
+    past ? 3_600_000 : long ? 15_000 : 2000,
+    !table || !!past || long,
+  );
+  const graph = poll.value;
+  /** nothing was recorded, which says nothing about the traffic */
+  const blank = !!graph && graph.covered === 0;
+  const frozen = !!past;
   const prints = useLivePoll(() => fetchFingerprints(4), [], 60_000).value;
   const stage = useRef<HTMLDivElement>(null);
   const { w, h } = useSize(stage);
@@ -433,7 +488,7 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
   const angles = useRef<Record<NodeKind, Map<string, number>>>({ app: new Map(), service: new Map(), network: new Map() });
   const watch = useMemo(() => budgetWatch(40), []);
 
-  const data = useMemo(() => (graph ? fold(graph) : { nodes: [] as BNode[], edges: [] as BEdge[] }), [graph]);
+  const data = useMemo(() => (graph ? fold(graph, PER_RING, ai ? focusId : null) : { nodes: [] as BNode[], edges: [] as BEdge[] }), [graph, ai && focusId]);
   const nodes = data.nodes.map((n) => (n.kind === "app" && !n.id.startsWith("more:") ? { ...n, label: appName(n.key) || n.label } : n));
   const edges = data.edges;
 
@@ -465,7 +520,9 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w, h, data]);
 
-  const lit = pathsOf(focusId ?? hoverId, edges);
+  // a selection without traffic in this period dims nothing
+  const there = (id: string | null) => (id && (!ai || nodes.some((n) => n.id === id)) ? id : null);
+  const lit = pathsOf(there(focusId) ?? hoverId, edges);
   const litKey = lit ? [...lit].sort().join("|") : "";
 
   // field: redraw into the back canvas, then cross-fade
@@ -487,7 +544,7 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
 
   // eye: aperture follows the current rate; breathes only with motion allowed
   const rate = nodes.filter((n) => n.kind === "app").reduce((t, n) => t + n.rate, 0);
-  const open = graph?.paused ? 0.02 : Math.max(0.04, Math.min(1, Math.log10(rate + 1) / 7.2));
+  const open = blank || (graph?.paused && !frozen) ? 0.02 : Math.max(0.04, Math.min(1, Math.log10(rate + 1) / 7.2));
   const eyeSize = G ? Math.min(420, G.radius.app * 2.4) : 300;
   useEffect(() => {
     const c = eyeCanvas.current;
@@ -517,8 +574,10 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
     };
   }, [full]);
 
-  const byPrint = new Map((prints ?? []).map((f) => [f.app, f]));
-  const focusNode = nodes.find((n) => n.id === (focusId ?? hoverId));
+  // the sigils' shapes are of the last 4 hours: not of a past period
+  const byPrint = new Map((frozen ? [] : (prints ?? [])).map((f) => [f.app, f]));
+  const focusNode = nodes.find((n) => n.id === (there(focusId) ?? hoverId));
+  const missing = ai && focusId && !there(focusId) && graph ? (focusId.startsWith("app:") ? appName(focusId.slice(4)) : focusId.slice(4) || "The selection") : null;
   const total = graph ? graph.bytesIn + graph.bytesOut : 0;
   const ordered = (["app", "service", "network"] as NodeKind[]).flatMap((k) =>
     nodes.filter((n) => n.kind === k).sort((a, b) => (angles.current[k].get(a.id) ?? 0) - (angles.current[k].get(b.id) ?? 0)),
@@ -574,14 +633,15 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
     }
   }
 
+  const period: [number, number] | undefined = past ? [Math.min(past.from, past.to - 900) * 1000, past.to * 1000] : undefined;
   const open_ = (n: BNode) => {
     if (n.id.startsWith("more:")) return nav.push({ section: "metro" });
-    if (n.kind === "app") nav.openApp(n.key);
+    if (n.kind === "app") ai && !NO_PAGE.has(n.key) ? nav.push({ section: "programs", v2: n.key, period }) : nav.openApp(n.key);
     else if (n.kind === "service") nav.openService(n.key);
     else if (n.key) nav.investigate({ kind: "asn", value: n.key });
   };
   const river = (n: BNode) =>
-    nav.filterRiver(n.kind === "app" ? { app: n.key } : n.kind === "service" ? { service: n.key } : { asn: n.key });
+    nav.filterRiver({ ...(n.kind === "app" ? { app: n.key } : n.kind === "service" ? { service: n.key } : { asn: n.key }), ...(past ? { from: past.from, to: past.to } : {}) });
 
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.key === "Escape" && (focusId || full)) {
@@ -606,7 +666,10 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
   const evT = evid[0] + evid[1] + evid[2] || 1;
   const pct = (v: number) => `${Math.round((100 * v) / evT)}%`;
   const label = (id: string) => nodes.find((n) => n.id === id)?.label ?? id;
-  const win = WINDOWS.find((x) => x.secs === windowSecs)!;
+  const windows = ai ? LONG : WINDOWS;
+  const win = windows.find((x) => x.secs === windowSecs)!;
+  /** the period in words, after an amount */
+  const during = past && graph ? fmtRange(graph.from * 1000, graph.to * 1000) : `in the last ${win.label}`;
 
   return (
     <div className={full ? "bindu full" : "bindu"} onKeyDown={onKey}>
@@ -638,7 +701,7 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
                     className={`bindu-node ${n.kind} ${outward}${dim ? " dim" : ""}${focusId === n.id ? " focused" : ""}`}
                     style={{ left: p.x, top: p.y, ["--r" as string]: `${r}px` }}
                     aria-pressed={focusId === n.id}
-                    aria-label={`${word} ${n.label}: ${formatBytes(bytesOf(n))} in the last ${win.label}, ${formatBytes(n.bytesIn)} down, ${formatBytes(n.bytesOut)} up${n.kind === "app" && aiApps.has(n.key) ? ", uses AI" : ""}`}
+                    aria-label={`${word} ${n.label}: ${formatBytes(bytesOf(n))} ${during}, ${formatBytes(n.bytesIn)} down, ${formatBytes(n.bytesOut)} up${n.kind === "app" && aiApps.has(n.key) ? ", uses AI" : ""}`}
                     onMouseEnter={() => setHoverId(n.id)}
                     onMouseLeave={() => setHoverId(null)}
                     onFocus={() => setHoverId(n.id)}
@@ -665,7 +728,7 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
               })}
             {graph && nodes.length === 0 && (
               <p className="bindu-quiet" role="status">
-                {graph.paused ? "Monitoring is paused." : `Quiet. Nothing used the network in the last ${win.label}.`}
+                {blank ? "Nothing was recorded in this period." : past ? "Quiet. Nothing used the network in this period." : graph.paused ? "Monitoring is paused." : `Quiet. Nothing used the network in the last ${win.label}.`}
               </p>
             )}
           </>
@@ -684,18 +747,30 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
       <aside className="bindu-panel" aria-label="Bindu">
         <p className="caps">Trinetra · Bindu</p>
         {switcher}
-        <h1 tabIndex={-1}>{graph?.paused ? "Paused" : open > 0.6 ? "Busy" : open > 0.25 ? "Active" : "Quiet"}</h1>
+        <h1 tabIndex={-1}>{blank ? "Not recorded" : graph?.paused && !frozen ? "Paused" : open > 0.6 ? "Busy" : open > 0.25 ? "Active" : "Quiet"}</h1>
         <div className="segmented" role="radiogroup" aria-label="Time window">
-          {WINDOWS.map((x) => (
-            <button key={x.secs} type="button" role="radio" aria-checked={windowSecs === x.secs} onClick={() => setWindowSecs(x.secs)}>
+          {windows.map((x) => (
+            <button key={x.secs} type="button" role="radio" aria-checked={!shared.focus.range && windowSecs === x.secs} onClick={() => (setWindowSecs(x.secs), shared.focus.range && shared.set({ range: null }))}>
               {x.label}
             </button>
           ))}
         </div>
-        <p className="bindu-total">{formatBytes(total)}</p>
-        <p className="bindu-split">
+        {ai && graph && (past || long) && (
+          <p className="bindu-period">
+            {past && <b>{fmtRange(graph.from * 1000, graph.to * 1000)}</b>}
+            <span className="subtle">
+              {graph.source === "day" ? "The day's totals: nothing finer is kept this far back." : graph.source === "history" ? "From the 5-minute history." : "From the per-second record."}
+              {graph.covered != null && graph.covered > 0 && graph.covered < 0.98 && ` ${Math.round(graph.covered * 100)} % of it was recorded.`}
+              {!!graph.untraced && ` ${formatBytes(graph.untraced)} more passed the network card without being traced to a program.`}
+            </span>
+          </p>
+        )}
+        {ai && poll.error && <p className="notice">The traffic can't be read: {poll.error}</p>}
+        <p className="bindu-total" hidden={blank}>{formatBytes(total)}</p>
+        {missing && <p className="subtle">{missing} has no recorded traffic in this period.</p>}
+        <p className="bindu-split" hidden={blank}>
           <span className="down">↓ {formatBytes(graph?.bytesIn ?? 0)}</span> <span className="up">↑ {formatBytes(graph?.bytesOut ?? 0)}</span>
-          <span className="subtle"> · now {formatRate(rate)}</span>
+          <span className="subtle"> · {graph?.source && graph.source !== "seconds" ? "average" : past ? "then" : "now"} {formatRate(rate)}</span>
         </p>
 
         {focusNode ? (
@@ -739,11 +814,12 @@ function BinduNetwork({ appName, icons, switcher, ai, onAiMode }: { appName: (id
                 )}
               </div>
             )}
-            <div className="bindu-actions">
+            {ai && !focusNode.id.startsWith("more:") && <EvidenceLinks of={{ kind: focusNode.kind, key: focusNode.key }} range={past && { from: past.from * 1000, to: past.to * 1000 }} here="bindu" />}
+            <div className="bindu-actions" hidden={ai && !focusNode.id.startsWith("more:") && !NO_PAGE.has(focusNode.key)}>
               <button type="button" className="link" onClick={() => open_(focusNode)}>
-                Open details
+                {ai && focusNode.id.startsWith("more:") ? "Show every one in Metro" : "Open details"}
               </button>
-              {!focusNode.id.startsWith("more:") && (
+              {!ai && !focusNode.id.startsWith("more:") && (
                 <button type="button" className="link" onClick={() => river(focusNode)}>
                   Show in River
                 </button>

@@ -75,6 +75,8 @@ export interface Frame {
   /** V2 pages: the program or session shown, and its period (Unix ms) */
   v2?: string;
   period?: [number, number];
+  /** V2 program page: the section to open on */
+  tab?: string;
 }
 
 export interface Nav {

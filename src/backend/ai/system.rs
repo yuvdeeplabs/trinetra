@@ -1107,8 +1107,12 @@ impl Monitor {
             let app = if let Some(a) = live {
                 a.clone()
             } else {
-                let name = db.as_ref().and_then(|d| d.query_row("select name from app where key = ?1 or lower(name) = lower(?1) limit 1", [id], |r| r.get::<_, String>(0)).ok()).ok_or("this program isn't running and has no stored history")?;
-                AppRow { id: id.to_owned(), name, ..AppRow::default() }
+                // under its own key: what is stored is found by it, not by the name it was asked for
+                let (id, name) = db
+                    .as_ref()
+                    .and_then(|d| d.query_row("select key, name from app where key = ?1 or lower(name) = lower(?1) order by key = ?1 desc limit 1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok())
+                    .ok_or("this program isn't running and has no stored history")?;
+                AppRow { id, name, ..AppRow::default() }
             };
             let procs: Vec<ProcRow> = s.sample.iter().flat_map(|x| &x.procs).filter(|p| s.app_of.get(&p.id) == Some(&app.id)).map(|p| proc_row(p, &s)).collect();
             let mut users: Vec<String> = procs.iter().filter_map(|p| p.user.clone()).collect();

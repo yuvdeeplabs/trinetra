@@ -445,7 +445,7 @@ pub fn build(i: &Inputs, generated_unix: i64, window_secs: i64) -> Graph {
         let s = i.hw.latest.iter().find(|g| g.device == k);
         let fact = |label: &str, v: Option<f64>, unit: &str| Fact {
             label: label.into(),
-            val: Val::new(v.map(|x| format!("{x:.0} {unit}")), Evidence::Observed, if v.is_some() { format!("whole device, from {}", d.collector) } else { format!("not reported by {}", d.collector) }),
+            val: Val::new(v.map(|x| format!("{x:.0} {unit}")), Evidence::Observed, if v.is_some() { format!("whole device, from {}", d.collector) } else if i.usage_bytes { format!("not reported by {}", d.collector) } else { "not kept here for past periods".into() }),
         };
         let facts = vec![
             fact("Use", s.and_then(|g| g.util_pct), "%"),
@@ -480,11 +480,14 @@ pub fn build(i: &Inputs, generated_unix: i64, window_secs: i64) -> Graph {
             (None, Some(m)) => format!("{m:.0} MB"),
             (None, None) => "held GPU resources".into(),
         };
+        // seen before and after a past period, not in it: inferred
+        let inside = |ns: i64| (generated_unix - window_secs..generated_unix).contains(&(ns / 1_000_000_000));
+        let ev = if i.usage_bytes || inside(r.first_ns) || inside(r.last_ns) { Evidence::Observed } else { Evidence::Inferred };
         match r.device.filter(|d| *d < i.hw.devices.len()) {
-            Some(d) => b.edge(&from, &format!("gpu:{d}"), Relation::RunsOn, Evidence::Observed, &format!("{}: process {who} used {use_}", r.basis), |e| e.count += 1),
+            Some(d) => b.edge(&from, &format!("gpu:{d}"), Relation::RunsOn, ev, &format!("{}: process {who} used {use_}", r.basis), |e| e.count += 1),
             None => b.node(&from, NodeKind::Service, &r.name).facts.push(Fact {
                 label: "GPU".into(),
-                val: Val::new(Some(format!("process {who} uses a GPU")), Evidence::Observed, format!("{} (which device is not reported)", r.basis)),
+                val: Val::new(Some(format!("process {who} uses a GPU")), ev, format!("{} (which device is not reported)", r.basis)),
             }),
         }
     }
@@ -553,6 +556,60 @@ pub fn graph(window_secs: i64) -> Option<Graph> {
     let hw = hw::snapshot();
     let residency: Vec<hw::Residency> = hw::residency().into_iter().filter(|r| r.last_ns / 1_000_000_000 >= since).collect();
     let mut g = build(&Inputs { usage: &usage, answers: &answers, at: &at, tasks: &tasks, hw: &hw, residency: &residency, usage_bytes: true }, now, now - since);
+    if let Some(e) = err {
+        g.unavailable.insert(0, format!("agent telemetry unavailable: {e}"));
+    }
+    Some(g)
+}
+
+/// The graph of a past period. What only describes the present (a GPU's use now, traffic totals
+/// since the start) is left out: unknown for that period. None when the engine is not running.
+#[must_use]
+pub fn graph_between(from: i64, to: i64) -> Option<Graph> {
+    let snap = super::snapshot()?;
+    let (from_ms, to_ms) = (from * 1000, to * 1000);
+    let held = |a: &AnswerRecord| (from_ms..to_ms).contains(&(a.answer.start_us / 1000));
+    // before the oldest in memory (an earlier start of Trinetra, or dropped since): from the store
+    let oldest_ms = snap.answers.iter().map(|a| a.answer.start_us / 1000).min().unwrap_or(i64::MAX);
+    let mut answers: Vec<AnswerRecord> = snap.answers.into_iter().filter(held).collect();
+    if oldest_ms > from_ms
+        && let Some(db) = super::db_path()
+    {
+        answers.extend(stored_answers(&db, None, from_ms, to_ms).into_iter().filter(|a| held(a) && a.answer.start_us / 1000 < oldest_ms));
+    }
+    let within = |t: u64| (from..to).contains(&i64::try_from(t).unwrap_or(0));
+    let usage: Vec<Usage> = snap
+        .usage
+        .into_iter()
+        .filter(|u| i64::try_from(u.first_unix).unwrap_or(0) < to && i64::try_from(u.last_unix).unwrap_or(0) >= from)
+        // seen before and after the period, not in it: that it was used in between is inferred
+        // last used after the period: when in it is unknown (0, taken out below), not "just now"
+        .map(|u| Usage { observed: u.observed && (within(u.first_unix) || within(u.last_unix)), last_unix: if within(u.last_unix) { u.last_unix } else { 0 }, ..u })
+        .collect();
+    let read = || -> Result<(attrib::Attribution, Vec<report::Task>), String> {
+        let db = super::db_path().ok_or("no data directory (telemetry kept in memory only)")?;
+        let store = telemetry::Store::open(&db).map_err(|e| e.to_string())?;
+        let mut recs = store.records(from * 1_000_000_000, None, MAX_RECORDS).map_err(|e| e.to_string())?;
+        recs.retain(|r| r.ts_ns < to * 1_000_000_000);
+        let at = attrib::attribute(&recs);
+        let mut tasks = report::tasks(&store, &at, from * 1_000_000_000, None)?;
+        tasks.retain(|t| t.start_unix_ms < to_ms);
+        Ok((at, tasks))
+    };
+    let (at, tasks, err) = match read() {
+        Ok((a, t)) => (a, t, None),
+        Err(e) => (attrib::Attribution::default(), vec![], Some(e)),
+    };
+    let mut hw = hw::snapshot();
+    hw.latest.clear();
+    let residency: Vec<hw::Residency> = hw::residency().into_iter().filter(|r| r.first_ns / 1_000_000 < to_ms && r.last_ns / 1_000_000 >= from_ms)
+        // the highest use is of its whole life, not of the period
+        .map(|r| hw::Residency { max_util_pct: None, max_dedicated_mb: None, ..r })
+        .collect();
+    let mut g = build(&Inputs { usage: &usage, answers: &answers, at: &at, tasks: &tasks, hw: &hw, residency: &residency, usage_bytes: false }, to, to - from);
+    for n in &mut g.nodes {
+        n.last_unix_ms = n.last_unix_ms.filter(|t| *t > 0);
+    }
     if let Some(e) = err {
         g.unavailable.insert(0, format!("agent telemetry unavailable: {e}"));
     }

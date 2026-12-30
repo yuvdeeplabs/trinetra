@@ -28,6 +28,9 @@ import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
 import V2Page, { V2_SECTIONS } from "./v2/Views";
 import { DeckFoot, DeckTop } from "./v2/deck/Shell";
+import { ReplayBar } from "./v2/deck/ReplayBar";
+import { useReplay } from "./v2/deck/replay";
+import { appLink } from "./v2/api";
 import Tools from "./tools/Tools";
 import Sessions from "./tools/Sessions";
 import Explorer from "./usage/Explorer";
@@ -191,7 +194,8 @@ export default function App() {
     set: (patch) =>
       aiBuilt &&
       setFocusState((f) => {
-        const n = { ...f, ...patch };
+        // another program without its other name: the old one's must not stay
+        const n = { ...f, ...("app" in patch && patch.app !== f.app && !("appId" in patch) ? { appId: undefined, appLabel: undefined } : {}), ...patch };
         saveFocus(n);
         return n;
       }),
@@ -202,6 +206,26 @@ export default function App() {
         return n;
       }),
   };
+  // the selected program under the name the application pages know it by
+  useEffect(() => {
+    if (!aiBuilt || !focus.app || focus.appId !== undefined) return;
+    const app = focus.app;
+    appLink(app).then((l) => setFocusState((f) => (f.app === app && f.appId === undefined ? { ...f, appId: l.id, appLabel: l.name ?? f.appLabel } : f)), () => {});
+  }, [aiBuilt, focus.app, focus.appId]);
+  // a selected period belongs to the moment replayed: moving elsewhere, or back to live, ends it
+  const { at } = useReplay();
+  const wasAt = useRef(at);
+  useEffect(() => {
+    if (wasAt.current === at) return;
+    wasAt.current = at;
+    // (decided on the newest state: the page that moved the moment may have selected a new period with it)
+    setFocusState((f) => {
+      if (!f.range || (at != null && at >= f.range.from && at <= f.range.to)) return f;
+      const n = { ...f, range: null };
+      saveFocus(n);
+      return n;
+    });
+  }, [at]);
   const [onboarded, setOnboarded] = useState(() => localStorage.getItem("trinetra.onboarded") === "1");
   const requested = useRef(new Set<string>());
   const content = useRef<HTMLElement>(null);
@@ -259,7 +283,7 @@ export default function App() {
       // AI builds: the widget's "now" is Now's overview; a tool opens over Tools, so Back leads there
       if (!aiRef.current) setStack([{ section: to }]);
       else if (to === "now" || to === "monitor") setStack([{ section: "now" }]);
-      else if (V2_SECTIONS.has(to)) setStack([{ section: to }]);
+      else if (V2_SECTIONS.has(to) || DESTS.some((d) => d.id === to)) setStack([{ section: to }]);
       else setStack([{ section: destOf(to) ?? "network" }, { section: to }]);
     });
     return () => {
@@ -328,17 +352,15 @@ export default function App() {
   const tools = (
     <Tools
       appName={appName}
-      onOpen={(section, usage) => {
-        focusApi.clear();
-        nav.push({ section, usage });
-      }}
+      onOpen={(section, usage) => nav.push({ section, usage })}
     />
   );
   let page;
   const lensBar = (inPage?: boolean) => lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} inPage={inPage} onLens={(k) => setStack([{ section: k as Section }])} />;
   const immersive = onboarded && !!snapshot && top.section === "bindu";
   // the destination of the page at the bottom of the stack, and whether its lenses are showing
-  const dest = aiBuilt ? destOf(stack[0].section) : null;
+  // (Labs belong to Settings, whatever page they were opened from)
+  const dest = aiBuilt && !stack.some((f) => f.section === "labs") ? destOf(stack[0].section) : null;
   // (a destination with a single lens, River, has nothing to switch: its page names itself)
   const lensTop = !!dest && stack.length === 1 && onboarded && !!snapshot && DESTS.find((d) => d.id === dest)!.lenses.length > 1;
   if (!onboarded) {
@@ -369,7 +391,7 @@ export default function App() {
   } else if (top.section === "bindu") {
     page = <Bindu appName={appName} icons={icons} />;
   } else if (top.section === "river") {
-    page = <River filter={top.filter} />;
+    page = <River filter={top.filter} deck={aiBuilt} icon={aiBuilt ? (id) => icons[snapshot.apps.find((a) => a.id === id)?.iconKey ?? ""] : undefined} />;
   } else if (top.section === "lab") {
     page = <Lab filter={top.filter} startCapture={top.startCapture} guided={aiBuilt} />;
   } else if (top.intel) {
@@ -457,9 +479,8 @@ export default function App() {
                 items={DESTS}
                 tab={dest}
                 onTab={(t) => {
-                  // a destination starts fresh: no selection carried from elsewhere (a replayed moment is)
-                  focusApi.clear();
-                  setStack([{ section: DESTS.find((d) => d.id === t)!.lenses[0][0] as Section }]);
+                  // the selection and the replayed moment go along; the bar below the tabs shows and clears them
+                  setStack([t === "river" ? { section: t, filter: { app: focus.app, ...(focus.range ? { from: Math.floor(focus.range.from / 1000), to: Math.ceil(focus.range.to / 1000) } : {}) } } : { section: DESTS.find((d) => d.id === t)!.lenses[0][0] as Section }]);
                 }}
                 settingsOpen={settings}
                 onSettings={() => setSettings(!settings)}
@@ -467,6 +488,7 @@ export default function App() {
             ) : (
               <DeckTop items={[]} tab={null} onTab={() => {}} settingsOpen={false} />
             )}
+            {onboarded && snapshot ? <FocusBar here={top.section} aiBuilt deck program={top.section === "programs" && !!top.v2} appName={appName} /> : null}
             <main className={deck ? "dk-main" : immersive ? "dk-main content immersive" : "dk-main content"} ref={content}>
               {deck ? (
                 page
@@ -480,10 +502,11 @@ export default function App() {
                     </button>
                   )}
                   {page}
+                  {immersive && <ReplayBar />}
                 </div>
               )}
             </main>
-            {onboarded && snapshot ? <DeckFoot onUsage={() => nav.push({ section: "history" })} /> : <span />}
+            {onboarded && snapshot ? <DeckFoot onUsage={() => nav.push({ section: "history" })} paused={snapshot.paused} onResume={resume} /> : <span />}
             {settings && (
               <Settings
                 onClose={() => setSettings(false)}

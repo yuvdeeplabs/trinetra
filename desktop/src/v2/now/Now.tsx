@@ -51,6 +51,12 @@ export default function Resource({ initial, onApp, onHistory, onConnections }: {
   const chosen = useRef(!!initial);
   useEffect(() => {
     if (!s || waiting) return;
+    // "gpu:<name>" comes from Bindu, which knows a GPU by its name only
+    if (picked?.startsWith("gpu:")) {
+      const gpus = list.filter((r) => r.kind === "gpu");
+      const named = gpus.find((r) => r.gpu != null && s.gpus[r.gpu]?.name === picked.slice(4)) ?? gpus[0];
+      if (named) return setPicked(named.id);
+    }
     if (picked && (chosen.current || lock) && list.some((r) => r.id === picked)) return;
     setPicked(lock && list.some((r) => r.id === lock) ? lock : busiest);
     // eslint-disable-next-line react-hooks/exhaustive-deps

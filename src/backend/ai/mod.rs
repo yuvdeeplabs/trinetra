@@ -25,6 +25,7 @@ pub mod graph;
 pub mod pulse;
 mod gpu;
 mod loopback;
+pub mod past;
 pub mod replay;
 pub mod report;
 mod store;

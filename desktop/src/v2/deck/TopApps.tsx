@@ -1,6 +1,7 @@
 // The programs that use the most, now or at the replayed moment. While the pointer or the keyboard
 // is in the list the rows keep their places; a triangle opens a row, the row itself the program.
 import { Fragment, useMemo, useRef, useState } from "react";
+import { useFocus } from "../../focus";
 import type { AppRow } from "../api";
 import { fmtMb, fmtPct, fmtRate, NA, NA_LONG } from "../parts/fmt";
 import { bits } from "./units";
@@ -51,6 +52,7 @@ export function TopApps({ apps, icon, onApp, note, title = "Top applications", e
     order.current = { sort, ids: list.map((a) => a.id) };
     return list.slice(0, LIMIT);
   }, [apps, sort, held]);
+  const chosen = useFocus().focus.appId;
   return (
     <section className="dk-panel dk-apps" aria-label={title}>
       <h2 className="dk-title">
@@ -83,7 +85,7 @@ export function TopApps({ apps, icon, onApp, note, title = "Top applications", e
           <tbody>
             {rows.map((a) => (
               <Fragment key={a.id}>
-                <tr onClick={() => onApp(a.id)}>
+                <tr onClick={() => onApp(a.id)} aria-selected={a.id === chosen || undefined}>
                   <td className="dk-tri">
                     <button
                       aria-expanded={open === a.id}

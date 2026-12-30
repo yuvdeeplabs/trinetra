@@ -24,7 +24,7 @@ import "../pulse/pulse.css";
 import "./eye.css";
 import "./simple.css";
 
-export type Tab = "now" | "programs" | "network" | "tokens" | "explore" | "insights";
+export type Tab = "now" | "bindu" | "river" | "programs" | "network" | "tokens" | "explore" | "insights";
 interface Dest {
   id: Tab;
   label: string;
@@ -34,13 +34,15 @@ interface Dest {
 }
 export const DESTS: Dest[] = [
   { id: "now", label: "Now", what: "How your computer is doing", lenses: [["now", "Now"]] },
+  { id: "bindu", label: "Bindu", what: "What reaches what: programs, services, networks and AI", lenses: [["bindu", "Bindu"]] },
+  { id: "river", label: "River", what: "How traffic moves, program by program", lenses: [["river", "River"]] },
   { id: "programs", label: "Apps", what: "Every program and what it does", lenses: [["programs", "Apps"]] },
   { id: "network", label: "Network", what: "Traffic, connections and tools to look closer", lenses: [["network", "Network"]] },
   { id: "tokens", label: "AI & Tokens", what: "What AI programs used", lenses: [["tokens", "AI & Tokens"]] },
   { id: "explore", label: "History", what: "Any period, in every measure", lenses: [["explore", "History"]] },
   { id: "insights", label: "Insights", what: "What was out of the ordinary", lenses: [["insights", "Insights"]] },
 ];
-const LABS = new Set(["monitor", "mosaic", "instruments", "bindu", "metro", "river", "halo", "timeline", "pulse"]);
+const LABS = new Set(["monitor", "mosaic", "instruments", "metro", "halo", "timeline", "pulse"]);
 /** The destination a page belongs to (null: a tool, opened over whatever was there) */
 export const destOf = (section: string): Tab | null => DESTS.find((d) => d.lenses.some(([k]) => k === section))?.id ?? (section === "resource" ? "now" : LABS.has(section) || section === "tools" || section === "labs" || section === "sessions" ? "network" : null);
 
@@ -53,9 +55,7 @@ export const PAGE_NAMES: Record<string, string> = {
   monitor: "Monitor",
   mosaic: "Mosaic",
   instruments: "Instruments",
-  bindu: "Bindu",
   metro: "Metro",
-  river: "River",
   halo: "Halo",
   timeline: "Timeline",
   pulse: "Timeline in detail",
