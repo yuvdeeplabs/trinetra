@@ -172,9 +172,9 @@ function Processes({ procs }: { procs: ProcRow[] }) {
   );
 }
 
-const destName = (d: Destination) => d.name || (d.asn ? d.asn : "Not identified");
+const destName = (d: Destination) => d.name || (d.asn ? `AS${d.asn}` : "Not identified");
 const DEST: Column<Destination>[] = [
-  { key: "name", label: "Name", value: destName, render: (d) => <>{destName(d)}{d.name && d.asn ? <span className="v2-dim"> {d.asn}</span> : null}</> },
+  { key: "name", label: "Name", value: destName, render: (d) => <>{destName(d)}{d.name && d.asn ? <span className="v2-dim"> AS{d.asn}</span> : null}</> },
   { key: "in", label: "Received", value: (d) => d.bytesIn, render: (d) => fmtBytes(d.bytesIn) },
   { key: "out", label: "Sent", value: (d) => d.bytesOut, render: (d) => fmtBytes(d.bytesOut) },
 ];
