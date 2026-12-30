@@ -297,3 +297,16 @@ fn a_withdrawn_source_adds_nothing_more() {
     drop(st);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_cancelled_call_in_gateway_and_engine_log_is_one_call() {
+    let d = Dir::new("cancelled");
+    let mut st = d.store();
+    read(&mut st, "ollama_log", &d.write("server.log", "[GIN] 2026/12/29 - 19:05:49 | 200 | 8.39s | 127.0.0.1 | POST \"/api/chat\"\n[GIN] 2026/12/29 - 19:05:49 | 200 | 9.18ms | 127.0.0.1 | POST \"/api/generate\"\n"));
+    let end: i64 = st.db.query_row("select max(t) from ai_event", [], |r| r.get(0)).expect("rows");
+    let gw = Event { id: "gateway:9".into(), t: end - 8000, latency_ms: Some(8393.0), source: "gateway", app: "Aider".into(), provider: "Ollama".into(), place: "local", status: "cancelled", billing: "local", ..Event::default() };
+    st.add_live(&[gw], 0).expect("added");
+    let mut q = st.db.prepare("select source, status from ai_event order by latency_ms desc").expect("query");
+    let v: Vec<(String, String)> = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).expect("rows").map(|r| r.expect("row")).collect();
+    assert_eq!(v, [("gateway,ollama_log".to_owned(), "cancelled".to_owned()), ("ollama_log".to_owned(), "ok".to_owned())]);
+}

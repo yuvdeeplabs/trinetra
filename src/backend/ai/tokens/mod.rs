@@ -429,15 +429,18 @@ impl Store {
 
     /// The engine's log also sees calls that a program or the gateway recorded itself. A local call
     /// with the same counts at the same time is that call: the log's copy goes, its duration stays.
+    /// A cancelled call has no counts on either side: there the same end and duration tell.
     fn reconcile(&self, since: i64) -> rusqlite::Result<()> {
         // a log read again (renamed, rotated) brings back calls that were already joined
         self.db.execute("delete from ai_event where source = 'ollama_log' and id in (select id from ai_merged)", [])?;
         let mut st = self.db.prepare_cached(
             "select o.id, e.id, o.latency_ms from ai_event o join ai_event e on e.t between o.t - coalesce(o.latency_ms, 0) - 15000 and o.t + 15000
              where o.source = 'ollama_log' and instr(e.source, 'ollama_log') = 0 and e.place <> 'cloud' and o.t >= ?1 - 900000
-               and o.output > 0 and e.output = o.output
+               and ((o.output is null and e.output is null and e.source = 'gateway'
+                     and abs(e.latency_ms - o.latency_ms) < 250 and abs(e.t + e.latency_ms - o.t) < 2000)
+                 or (o.output > 0 and e.output = o.output
                and (coalesce(e.uncached,0) + coalesce(e.cache_read,0) + coalesce(e.cache_write,0) in (o.uncached + coalesce(o.cache_read,0), o.uncached)
-                    or e.uncached = o.uncached + coalesce(o.cache_read,0))
+                    or e.uncached = o.uncached + coalesce(o.cache_read,0))))
              order by abs(e.t + coalesce(e.latency_ms, 0) - o.t)",
         )?;
         let pairs: Vec<(String, String, Option<f64>)> = st.query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
