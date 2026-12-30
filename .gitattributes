@@ -10,6 +10,7 @@
 *.icns              binary
 *.ico               binary
 *.ttf               binary
+*.woff2             binary
 *.mp3               binary
 *.rtf               binary
 *.mmdb              binary
