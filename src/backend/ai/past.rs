@@ -56,12 +56,14 @@ pub struct AppLink {
 /// programs: the lanes' total has it, the programs don't, and the difference is said.
 fn untraced(h: &History, from: u64, to: u64) -> u64 {
     let (from, to) = bucket_range(from, to);
-    h.past(from, to)
-        .map(|b| {
-            let (i, o) = b.app_service.values().fold((0u64, 0u64), |s, c| (s.0 + c.bytes_in, s.1 + c.bytes_out));
-            b.total.bytes_in.saturating_sub(i) + b.total.bytes_out.saturating_sub(o)
-        })
-        .sum()
+    // over the whole period: the card and the connections are read a moment apart, so a single step may
+    // have a little more of either
+    let (mut all, mut traced) = (Cell::default(), Cell::default());
+    for b in h.past(from, to) {
+        all.add(b.total);
+        b.app_service.values().for_each(|c| traced.add(*c));
+    }
+    all.bytes_in.saturating_sub(traced.bytes_in) + all.bytes_out.saturating_sub(traced.bytes_out)
 }
 
 const fn floor(t: u64) -> u64 {

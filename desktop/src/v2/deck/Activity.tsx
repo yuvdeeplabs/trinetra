@@ -100,7 +100,7 @@ const Plot = memo(function Plot({ s, range, scale, skip }: { skip: string; s: Tr
         const y = Math.round(y0 + i * unit) + 0.5;
         c.moveTo(x0 - 7 * u, y);
         c.lineTo(x0, y);
-        if ((i - scale.up) % every === 0) c.fillText(axisLabel(Math.abs(scale.up - i) * scale.step, scale.up * scale.step), x0 - 17 * u, y);
+        if ((i - scale.up) % every === 0) c.fillText(axisLabel(Math.abs(scale.up - i) * scale.step, scale.up * scale.step), x0 - 17 * u, y, x0 - 19 * u); // "12.5 Mbps" is squeezed, not cut
       }
       c.textAlign = "center";
       for (const k of ticks) {

@@ -105,6 +105,10 @@ fn traffic_without_a_program_is_said_not_dropped() {
     let g = history_graph(&s, T, T + 3 * BUCKET_SECS, T + 9000, &[]);
     let river: u64 = w.total.iter().map(|v| v[0] + v[1]).sum();
     assert_eq!(river, g.graph.bytes_in + g.graph.bytes_out + g.untraced, "River and Bindu agree");
+    // counted by the connections a step earlier than by the card: not traffic without a program
+    s.record(T, "a", Some("S1"), net("1"), cell(500, 0, true));
+    s.record_total(T + 2 * BUCKET_SECS, 500, 0);
+    assert_eq!(untraced(&s, T, T + 3 * BUCKET_SECS), 42);
 }
 
 #[test]

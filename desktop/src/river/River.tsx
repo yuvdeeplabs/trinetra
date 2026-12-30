@@ -558,7 +558,8 @@ export default function River({ filter: initial, deck, icon }: { filter?: Traffi
     const liveEnd = () => (reduced || history ? Math.floor(nowSec()) : nowSec() - 1);
     draw(c, stRef.current, colors, liveEnd());
     if (!follow || !visible || reduced || history) return;
-    return paced(1000 / 30, () => draw(c, stRef.current, colors, liveEnd()));
+    // not oftener than the picture moves by one screen pixel
+    return paced(Math.max(1000 / 30, (windowSecs * 1000) / (size.w * dpr)), () => draw(c, stRef.current, colors, liveEnd()));
   }, [size, follow, visible, reduced, history, colors, data, selection, cursor, dragging, viewEnd, windowSecs, lanes.join("|")]);
 
   // time / lane under the pointer

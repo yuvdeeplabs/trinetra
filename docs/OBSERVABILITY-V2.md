@@ -9,10 +9,18 @@ back, and which program causes it"; the second is "what did AI use".
 |---|---|---|
 | Now (start page) | Which resource is under pressure, which programs cause it | `desktop/src/v2/now` |
 | AI & Tokens | Tokens per app, project, branch, model, session, agent | `desktop/src/v2/tokens` |
+| Bindu | Who reaches what: programs, services, networks; or the AI relationships | `desktop/src/bindu` |
+| River | Traffic of every program over time, both directions | `desktop/src/river` |
 | Apps | One program: processes, local connections, models, files, tokens | `desktop/src/v2/apps` |
 | History | Any period, zoomed like a map, compared with the one before | `desktop/src/v2/history` |
 | Insights | What was out of the ordinary, with its numbers | `desktop/src/v2/insights` |
-| Tools, Labs | Packets, sessions, lookups; Mosaic, Bindu, Halo, River and other experiments | existing |
+| Tools (in Network) | Packets, sessions, lookups | existing |
+| Labs (in Settings) | Mosaic, Halo, Timeline, Metro, Instruments, Monitor: kept for the owner's review | existing |
+
+One moment (Time Replay) and one selection (program, period) hold on every page; the bar below the tabs shows
+and clears the selection. Bindu and River read the past through `src/backend/ai/past.rs`: seconds for the last
+15 minutes, then 5-minute steps for as long as the history is kept (24 hours, up to 72), then (Bindu) the day's totals. Not kept:
+single connections and protocols after 15 minutes; GPU use and traffic amounts of past AI relationships.
 
 `Ctrl+Shift+Space` opens Now from anywhere (changeable in Settings). `Ctrl+Shift+Escape` is left to the system.
 VS Code and Visual Studio use the same keys for parameter hints; change or remove the shortcut if you need them there.
