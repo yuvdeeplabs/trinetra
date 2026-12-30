@@ -18,7 +18,7 @@ mod other;
 #[cfg(not(windows))]
 use other as imp;
 
-pub use describe::describe;
+pub use describe::{describe, label};
 pub use group::Grouper;
 pub use links::{LocalLink, TcpRow, TcpState, match_links};
 

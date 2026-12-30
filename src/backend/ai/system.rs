@@ -200,6 +200,8 @@ pub struct Pressure {
     pub resource: &'static str,
     pub pct: f64,
     pub why: String,
+    /// Which GPU, for "gpu" and "vram"
+    pub gpu: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -306,6 +308,7 @@ fn collect() {
     let mut store = tokens::db_path().and_then(|p| Store::open(&p).ok());
     let mut minute = Minute::default();
     let mut rolled = 0;
+    let mut resumed = false;
     let (mut services_at, mut models_at): (Option<Instant>, Option<Instant>) = (None, None);
     while !super::resources_stopping() {
         let t = Instant::now();
@@ -326,6 +329,11 @@ fn collect() {
         }
         if store.is_none() {
             store = tokens::db_path().and_then(|p| Store::open(&p).ok());
+        }
+        if let Some(store) = store.as_ref().filter(|_| !resumed) {
+            resumed = true;
+            // a few dozen rows, once
+            let _ = resume(store, &mut sys());
         }
         // written without holding the readings: the database can keep a writer waiting
         let done = minute.add(&sys());
@@ -420,7 +428,7 @@ fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>) -> App
     let sum = |f: fn(&pi::Proc) -> Option<f64>| total(procs.iter().map(|p| f(p)));
     AppRow {
         id: id.to_owned(),
-        name: names::app_name(file, exe.as_deref().unwrap_or("")).name,
+        name: readable(file, exe.as_deref(), i.and_then(|i| i.description.as_deref())),
         publisher: i.and_then(|i| i.publisher.clone()),
         version: i.and_then(|i| i.version.clone()),
         what: pi::describe(file),
@@ -437,6 +445,32 @@ fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>) -> App
         net_in_bps: None,
         net_out_bps: None,
     }
+}
+
+/// The network view's name; where that is only the file's name, what Windows' own programs are
+/// called or how the program describes itself.
+fn readable(file: &str, exe: Option<&str>, description: Option<&str>) -> String {
+    let name = names::app_name(file, exe.unwrap_or("")).name;
+    let raw = names::stem(file);
+    if name != raw {
+        return name;
+    }
+    match raw.to_ascii_lowercase().as_str() {
+        "node" => return "Node.js".into(),
+        "ollama app" | "ollama" => return "Ollama".into(),
+        _ => {}
+    }
+    // a program elsewhere that only borrows a system file's name keeps its plain name
+    let windows = exe.is_none_or(|e| {
+        let e = e.to_lowercase().replace('/', "\\");
+        e.contains(":\\windows\\")
+    });
+    if let Some(l) = pi::label(file).filter(|_| windows) {
+        return l.into();
+    }
+    let d = description.map(|d| d.trim_matches(|c: char| c == '\0' || c.is_whitespace())).unwrap_or("");
+    let usable = (3..=40).contains(&d.chars().count()) && !d.to_ascii_lowercase().ends_with(".exe");
+    if usable { d.into() } else { name }
 }
 
 fn note_links(list: &mut Vec<Link>, seen: &[pi::LocalLink], procs: &[pi::Proc], app_of: &HashMap<String, String>, apps: &[AppRow], now: i64) {
@@ -472,12 +506,14 @@ fn pressure(points: &VecDeque<Point>, gpus: &[VecDeque<Point>], s: &pi::Sample, 
         let v: Vec<f64> = ring.iter().rev().take_while(|p| p[0].is_some_and(|t| t >= from)).filter_map(|p| p[k]).collect();
         (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
     };
-    let most = |k: usize, scale: &dyn Fn(usize, f64) -> Option<f64>| gpus.iter().enumerate().filter_map(|(i, r)| scale(i, mean(r, k)?)).max_by(f64::total_cmp);
+    let most = |k: usize, scale: &dyn Fn(usize, f64) -> Option<f64>| gpus.iter().enumerate().filter_map(|(i, r)| Some((i, scale(i, mean(r, k)?)?))).max_by(|a, b| a.1.total_cmp(&b.1));
+    let busy = most(1, &|_, v| Some(v));
+    let full = most(2, &|i, v| s.gpus.get(i)?.dedicated_total_mb.filter(|t| *t > 1024.0).map(|t| v * 100.0 / t));
     let all = [
         ("cpu", mean(points, 1), "processor time"),
         ("memory", mean(points, 2).map(|m| m * 100.0 / s.system.mem.total_mb.max(1.0)), "physical memory in use"),
-        ("gpu", most(1, &|_, v| Some(v)), "GPU busy time"),
-        ("vram", most(2, &|i, v| s.gpus.get(i)?.dedicated_total_mb.filter(|t| *t > 1024.0).map(|t| v * 100.0 / t)), "dedicated GPU memory in use"),
+        ("gpu", busy.map(|b| b.1), "GPU busy time"),
+        ("vram", full.map(|b| b.1), "dedicated GPU memory in use"),
         ("disk", mean(points, 3), "time the busiest disk was active"),
     ];
     let of = |r: &str| all.iter().find(|a| a.0 == r).and_then(|a| a.1);
@@ -485,7 +521,12 @@ fn pressure(points: &VecDeque<Point>, gpus: &[VecDeque<Point>], s: &pi::Sample, 
     let keep = before.and_then(|b| all.iter().find(|a| a.0 == b.resource)).filter(|b| of(b.0).zip(top.1).is_some_and(|(cur, best)| best - cur < HYSTERESIS));
     let (resource, pct, what) = keep.unwrap_or(top);
     let pct = (*pct)?;
-    Some(Pressure { resource, pct, why: format!("{pct:.0} % {what}, average of the last 30 seconds") })
+    let gpu = match *resource {
+        "gpu" => busy,
+        "vram" => full,
+        _ => None,
+    };
+    Some(Pressure { gpu: gpu.map(|g| g.0), resource, pct, why: format!("{pct:.0} % {what}, average of the last 30 seconds") })
 }
 
 /// A running process: when it started, its program file and its application's name.
@@ -608,7 +649,8 @@ impl Store {
              create table if not exists sys_use(span integer not null, t integer not null, n integer not null, cpu real, cpu_max real, mem real,
                gpu real, vram real, disk real, net_in real, net_out real, primary key(span, t)) without rowid;
              create table if not exists link_use(client integer not null, server integer not null, port integer not null, first integer not null,
-               last integer not null, primary key(client, server, port)) without rowid;",
+               last integer not null, primary key(client, server, port)) without rowid;
+             create table if not exists gpu_use(t integer not null, gpu text not null, util real, dedicated real, shared real, primary key(t, gpu)) without rowid;",
         )?;
         Ok(Self { db })
     }
@@ -646,6 +688,7 @@ impl Store {
                 )?;
             }
         }
+        self.db.execute("delete from gpu_use where t < ?1 - ?2 * 86400", [now, MINUTE_DAYS])?;
         self.db.execute("delete from link_use where last < ?1", [now - HOUR_DAYS * 86_400])?;
         self.db.execute("delete from app where id not in (select app from app_use union select client from link_use union select server from link_use)", [])?;
         Ok(())
@@ -665,6 +708,42 @@ impl Avg {
     }
 }
 
+/// GPUs by name, numbered when there are several alike: the system's own ids change with every start.
+fn gpu_keys(gpus: &[pi::Gpu]) -> Vec<String> {
+    let mut seen: HashMap<&str, u32> = HashMap::new();
+    gpus.iter()
+        .map(|g| {
+            let name = g.name.as_deref().unwrap_or("GPU");
+            let n = seen.entry(name).or_default();
+            *n += 1;
+            format!("{name}#{n}")
+        })
+        .collect()
+}
+
+/// The last minutes of an earlier run, so the live graphs don't start empty. Averages of a minute,
+/// placed in its middle; what wasn't stored stays unknown.
+fn resume(store: &Store, s: &mut Sys) -> rusqlite::Result<()> {
+    let Some(x) = &s.sample else { return Ok(()) };
+    let (from, to) = ((x.ts_ms - RING_MS) / 1000, x.ts_ms / 1000 - MINUTE);
+    let at = |t: i64| Some(((t + MINUTE / 2) * 1000) as f64);
+    let mut st = store.db.prepare("select t, cpu, mem, disk, net_in, net_out from sys_use where span = 60 and t >= ?1 and t <= ?2 order by t")?;
+    let old: Vec<Point> = st.query_map([from, to], |r| Ok(vec![at(r.get(0)?), r.get(1)?, r.get(2)?, None, r.get(3)?, r.get(4)?, r.get(5)?]))?.collect::<Result<_, _>>()?;
+    let mut gpus = vec![];
+    let mut st = store.db.prepare("select t, util, dedicated, shared from gpu_use where gpu = ?1 and t >= ?2 and t <= ?3 order by t")?;
+    for key in gpu_keys(&x.gpus) {
+        let v: Vec<Point> = st.query_map(params![key, from, to], |r| Ok(vec![at(r.get(0)?), r.get(1)?, r.get(2)?, r.get(3)?]))?.collect::<Result<_, _>>()?;
+        gpus.push(v);
+    }
+    let put = |ring: &mut VecDeque<Point>, old: Vec<Point>| {
+        let first = ring.front().and_then(|p| p[0]).unwrap_or(f64::INFINITY);
+        old.into_iter().rev().filter(|p| p[0].is_some_and(|t| t < first)).for_each(|p| ring.push_front(p));
+    };
+    put(&mut s.points, old);
+    s.gpu_points.iter_mut().zip(gpus).for_each(|(r, v)| put(r, v));
+    Ok(())
+}
+
 /// The minute being added up.
 #[derive(Default)]
 struct Minute {
@@ -673,6 +752,8 @@ struct Minute {
     /// cpu, memory, gpu, vram, disk, net in, net out
     sys: [Avg; 7],
     cpu_max: Option<f64>,
+    /// busy, dedicated, shared memory by [`gpu_keys`]
+    gpus: HashMap<String, [Avg; 3]>,
     /// cpu, private memory, gpu, vram, input/output
     apps: HashMap<String, (String, [Avg; 5])>,
 }
@@ -703,6 +784,10 @@ impl Minute {
             a.add(v);
         }
         self.cpu_max = self.cpu_max.into_iter().chain(at(1)).reduce(f64::max);
+        for (key, ring) in gpu_keys(&x.gpus).into_iter().zip(&s.gpu_points) {
+            let Some(p) = ring.back() else { continue };
+            self.gpus.entry(key).or_default().iter_mut().zip(&p[1..]).for_each(|(a, v)| a.add(*v));
+        }
         for a in &s.apps {
             let e = self.apps.entry(a.id.clone()).or_insert_with(|| (a.name.clone(), <[Avg; 5]>::default()));
             for (v, x) in e.1.iter_mut().zip([a.cpu_pct, a.private_mb, a.gpu_pct, a.vram_mb, total([a.read_bps, a.write_bps].into_iter())]) {
@@ -736,6 +821,10 @@ impl Done {
             let tx = store.db.unchecked_transaction()?;
             let v = done.sys.map(Avg::get);
             store.db.execute("insert or replace into sys_use values(60,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![t, done.n, v[0], done.cpu_max, v[1], v[2], v[3], v[4], v[5], v[6]])?;
+            for (k, v) in &done.gpus {
+                let v = v.map(Avg::get);
+                store.db.prepare_cached("insert or replace into gpu_use values(?1,?2,?3,?4,?5)")?.execute(params![t, k, v[0], v[1], v[2]])?;
+            }
             for (k, name, v) in &apps {
                 let id = store.app(k, name)?;
                 store.db.prepare_cached("insert or replace into app_use values(60,?1,?2,?3,?4,?5,?6,?7,?8)")?.execute(params![t, id, done.n, v[0], v[1], v[2], v[3], v[4]])?;
@@ -759,7 +848,7 @@ impl Done {
 /// The user deleted Trinetra's history.
 pub(crate) fn delete_all() -> Result<(), String> {
     let Some(p) = tokens::db_path() else { return Ok(()) };
-    Store::open(&p).and_then(|s| s.db.execute_batch("delete from app_use; delete from sys_use; delete from link_use; delete from app;")).map_err(|e| e.to_string())
+    Store::open(&p).and_then(|s| s.db.execute_batch("delete from app_use; delete from sys_use; delete from link_use; delete from gpu_use; delete from app;")).map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------------------------------ answers
@@ -877,7 +966,7 @@ impl Monitor {
         let state = self.lock();
         let id = net_id.map(str::to_owned).or_else(|| {
             let meta = state.history.app_meta();
-            let mut same = meta.iter().filter(|(k, m)| **k == app.id || m.0 == app.name).map(|(k, _)| k.clone());
+            let mut same = meta.iter().filter(|(k, m)| **k == app.id || m.0 == app.name || readable(&m.0, None, None) == app.name).map(|(k, _)| k.clone());
             let first = same.next();
             first.filter(|_| same.next().is_none())
         })?;

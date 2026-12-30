@@ -96,7 +96,7 @@ export default function AppExplore(p: AppExploreProps) {
         {tab === "overview" && <Overview d={d} />}
         {tab === "processes" && <Processes procs={d.procs} />}
         {tab === "links" && <Dependencies d={d} onApp={openApp} />}
-        {tab === "network" && <Network list={d.destinations} />}
+        {tab === "network" && <Network list={d.destinations} onAddress={p.onAddress} />}
         {tab === "cpu" && <Minutes d={d} range={range} onRange={zoom} onHistory={p.onHistory} which="cpu" />}
         {tab === "gpu" && <Minutes d={d} range={range} onRange={zoom} onHistory={p.onHistory} which="gpu" />}
         {tab === "files" && <Files files={d.files} onSession={p.onSession} />}
@@ -179,7 +179,7 @@ const DEST: Column<Destination>[] = [
   { key: "out", label: "Sent", value: (d) => d.bytesOut, render: (d) => fmtBytes(d.bytesOut) },
 ];
 
-function Network({ list }: { list: Destination[] | null }) {
+function Network({ list, onAddress }: { list: Destination[] | null; onAddress: (a: string) => void }) {
   if (!list)
     return <Empty compact title="This program's traffic can't be told apart">Several applications share its program file, or none of its traffic has been recorded. Live Sessions in Tools lists every connection.</Empty>;
   const of = (kind: Destination["kind"]) => list.filter((d) => d.kind === kind);
@@ -188,7 +188,7 @@ function Network({ list }: { list: Destination[] | null }) {
     <>
       <section className="v2-section">
         <h2>Networks it exchanged data with</h2>
-        <Table label="Networks" rows={of("network")} rowKey={key} columns={DEST} defaultSort={{ key: "in", dir: "desc" }} empty={<Empty compact title="No traffic recorded in this period">Traffic is stored in steps of 5 minutes.</Empty>} />
+        <Table label="Networks" rows={of("network")} rowKey={key} onRow={(r) => r.asn && onAddress(`AS${r.asn}`)} columns={DEST} defaultSort={{ key: "in", dir: "desc" }} empty={<Empty compact title="No traffic recorded in this period">Traffic is stored in steps of 5 minutes.</Empty>} />
       </section>
       <section className="v2-section">
         <h2>Services</h2>

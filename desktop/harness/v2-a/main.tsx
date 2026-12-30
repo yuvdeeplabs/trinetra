@@ -154,7 +154,7 @@ function Page() {
         <div id="log">{log}</div>
       </nav>
       <main className="content">
-        {q.has("bench") ? <Bench /> : view === "now" ? <Now onApp={open} onSession={say("session")} onHistory={say("history")} /> : view === "apps" ? <AppsList onApp={open} /> : <AppExplore id={id} fromMs={r[0]} toMs={r[1]} onApp={open} onSession={say("session")} onHistory={say("history")} onAddress={say("address")} onRange={(a, b) => setR([a, b])} />}
+        {q.has("bench") ? <Bench /> : view === "now" ? <Now onApp={open} onSession={say("session")} onHistory={say("history")} onConnections={say("connections")} /> : view === "apps" ? <AppsList onApp={open} /> : <AppExplore id={id} fromMs={r[0]} toMs={r[1]} onApp={open} onSession={say("session")} onHistory={say("history")} onAddress={say("address")} onRange={(a, b) => setR([a, b])} />}
       </main>
     </div>
   );

@@ -100,15 +100,27 @@ fn create_modify_rename_delete() {
 }
 
 #[test]
+fn what_happened_before_watching_is_not_reported() {
+    let dir = Dir::new();
+    let (sub, old) = (dir.0.join("sub"), dir.0.join("old.txt"));
+    fs::create_dir(&sub).unwrap();
+    fs::write(&old, "1").unwrap();
+    fs::write(dir.0.join("untouched.txt"), "1").unwrap();
+    let (w, events) = start(vec![dir.0.clone()]);
+    fs::write(sub.join("new.txt"), "1").unwrap();
+    fs::write(&old, "22").unwrap();
+    let mut out = seen(&collect(&events));
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(out, [(Op::Create, "new.txt".into()), (Op::Modify, "old.txt".into())]);
+    w.stop();
+}
+
+#[test]
 fn excluded_sensitive_and_refused() {
     let dir = Dir::new();
     let nested = dir.0.join("sub");
     fs::create_dir_all(dir.0.join("node_modules")).unwrap();
     fs::create_dir_all(&nested).unwrap();
-    // macOS also reports what happened just before watching began
-    if cfg!(target_os = "macos") {
-        std::thread::sleep(Duration::from_secs(3));
-    }
     let (w, events) = start(vec![
         dir.0.clone(),
         nested.clone(),

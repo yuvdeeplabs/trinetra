@@ -272,7 +272,7 @@ export interface SystemNow {
   models: LoadedModel[];
   links: LocalLink[];
   /** resource under the highest sustained pressure (with hysteresis), and why */
-  pressure: { resource: ResourceId; pct: number; why: string } | null;
+  pressure: { resource: ResourceId; pct: number; why: string; /** index in `gpus` */ gpu?: number | null } | null;
   /** [ms, cpu %, memory in use MB, disk busy %, disk B/s, net in B/s, net out B/s]; newest last */
   points: (number | null)[][];
   /** one list per GPU: [ms, busy %, dedicated MB, shared MB] */

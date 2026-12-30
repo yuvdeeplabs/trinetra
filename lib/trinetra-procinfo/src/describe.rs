@@ -1,5 +1,51 @@
 //! Plain explanations of common system and background processes.
 
+/// A readable name for system programs whose file says nothing usable about them.
+#[must_use]
+pub fn label(exe_name: &str) -> Option<&'static str> {
+    let n = exe_name.to_ascii_lowercase();
+    Some(match n.strip_suffix(".exe").unwrap_or(&n) {
+        "dwm" => "Desktop Window Manager",
+        "csrss" => "Windows client/server runtime",
+        "registry" => "Windows registry",
+        "memory compression" => "Windows memory compression",
+        "secure system" => "Windows secure system",
+        "smss" => "Windows session manager",
+        "wininit" => "Windows start-up",
+        "winlogon" => "Windows sign-in",
+        "lsaiso" => "Windows Credential Guard",
+        "fontdrvhost" => "Windows font driver host",
+        "explorer" => "Windows Explorer",
+        "sihost" => "Windows shell infrastructure",
+        "taskhostw" => "Windows task host",
+        "ctfmon" => "Windows text input",
+        "textinputhost" => "Windows touch keyboard and emoji panel",
+        "conhost" | "openconsole" => "Windows console host",
+        "dllhost" => "Windows COM surrogate",
+        "rundll32" => "Windows DLL runner",
+        "runtimebroker" => "Windows runtime broker",
+        "applicationframehost" => "Windows app frames",
+        "startmenuexperiencehost" => "Windows Start menu",
+        "shellexperiencehost" => "Windows shell panels",
+        "searchindexer" | "searchprotocolhost" | "searchfilterhost" | "searchapp" => "Windows Search indexing",
+        "lockapp" => "Windows lock screen",
+        "audiodg" => "Windows audio",
+        "wmiprvse" => "Windows management (WMI)",
+        "securityhealthservice" | "securityhealthsystray" => "Windows Security",
+        "smartscreen" => "Microsoft Defender SmartScreen",
+        "sppsvc" => "Windows licensing",
+        "trustedinstaller" | "tiworker" => "Windows update installer",
+        "compattelrunner" => "Windows compatibility telemetry",
+        "vmmem" | "vmmemwsl" => "Virtual machine memory (WSL)",
+        "vmcompute" => "Windows virtual machine service",
+        "wslservice" => "Windows Subsystem for Linux",
+        "taskmgr" => "Task Manager",
+        "powershell" => "Windows PowerShell",
+        "cmd" => "Command Prompt",
+        _ => return None,
+    })
+}
+
 /// One line about a well-known process name (with or without `.exe`, any case).
 #[must_use]
 pub fn describe(exe_name: &str) -> Option<&'static str> {

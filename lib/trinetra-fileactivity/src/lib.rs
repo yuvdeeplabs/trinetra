@@ -156,6 +156,7 @@ impl Watcher {
         }
         // parents sort before their children, which they cover
         checked.sort_by_key(|p| fold(&p.to_string_lossy()));
+        let since = SystemTime::now();
         let mut roots: Vec<Root> = Vec::new();
         for path in checked {
             let key = fold(&path.to_string_lossy());
@@ -182,6 +183,7 @@ impl Watcher {
             tokens: BURST,
             refilled: 0,
             started: Instant::now(),
+            since,
             sink,
             shared: shared.clone(),
         };
@@ -244,6 +246,32 @@ fn reason(e: &notify::Error) -> String {
     }
 }
 
+/// How far back macOS's repeated notifications are looked for.
+const BEFORE: Duration = Duration::from_secs(300);
+
+#[derive(Debug, PartialEq)]
+enum Notified {
+    /// As the system says
+    Real,
+    /// It existed before; its content changed since
+    Edited,
+    /// It happened before watching began
+    Earlier,
+}
+
+/// macOS (`FSEvents`) delivers notifications of the moments before a folder was watched, and repeats
+/// "created" with later changes of the same file. The file's own times tell the difference. Only
+/// times shortly before `since` count: unpacked or copied files can carry old ones.
+fn notified(created: bool, born: Option<SystemTime>, modified: Option<SystemTime>, folder: bool, since: SystemTime) -> Notified {
+    let before = |t: Option<SystemTime>| t.and_then(|t| since.duration_since(t).ok()).is_some_and(|d| !d.is_zero() && d <= BEFORE);
+    match (created, before(born), before(modified)) {
+        (true, true, _) if folder => Notified::Earlier,
+        (true, true, true) | (false, _, true) => Notified::Earlier,
+        (true, true, false) => Notified::Edited,
+        _ => Notified::Real,
+    }
+}
+
 struct Root {
     path: PathBuf,
     key: String,
@@ -258,6 +286,8 @@ struct Worker {
     tokens: f64,
     refilled: u64,
     started: Instant,
+    /// Taken before the first folder was watched
+    since: SystemTime,
     sink: SyncSender<Event>,
     shared: Arc<Shared>,
 }
@@ -373,6 +403,19 @@ impl Worker {
                 | EventKind::Other => return,
                 EventKind::Modify(_) | EventKind::Any => Raw::Modify(name),
             };
+            let raw = match raw {
+                Raw::Create(name) | Raw::Modify(name) if cfg!(target_os = "macos") => {
+                    let created = matches!(event.kind, EventKind::Create(_));
+                    let m = path.symlink_metadata().ok();
+                    let time = |f: fn(&std::fs::Metadata) -> std::io::Result<SystemTime>| m.as_ref().and_then(|m| f(m).ok());
+                    match notified(created, time(std::fs::Metadata::created), time(std::fs::Metadata::modified), m.as_ref().is_some_and(std::fs::Metadata::is_dir), self.since) {
+                        Notified::Earlier => continue,
+                        Notified::Real if created => Raw::Create(name),
+                        Notified::Real | Notified::Edited => Raw::Modify(name),
+                    }
+                }
+                raw => raw,
+            };
             let key = fold(&path.to_string_lossy());
             let Some(root) = self.root_of(&key) else {
                 continue;
@@ -477,5 +520,28 @@ impl Worker {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod before_watching {
+    use super::*;
+
+    #[test]
+    fn earlier_events_are_told_from_new_ones() {
+        let since = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let ago = |s: u64| Some(since - Duration::from_secs(s));
+        let after = Some(since + Duration::from_millis(1));
+        // a folder made just before, even when something was put in it since
+        assert_eq!(notified(true, ago(1), after, true, since), Notified::Earlier);
+        assert_eq!(notified(true, ago(1), ago(1), false, since), Notified::Earlier);
+        assert_eq!(notified(false, ago(1), ago(1), false, since), Notified::Earlier);
+        // made before, written since
+        assert_eq!(notified(true, ago(1), after, false, since), Notified::Edited);
+        assert_eq!(notified(false, ago(1), after, false, since), Notified::Real);
+        // new, also when unpacked with an old date or when the file is gone already
+        assert_eq!(notified(true, after, after, false, since), Notified::Real);
+        assert_eq!(notified(true, ago(90_000), ago(90_000), false, since), Notified::Real);
+        assert_eq!(notified(true, None, None, false, since), Notified::Real);
     }
 }

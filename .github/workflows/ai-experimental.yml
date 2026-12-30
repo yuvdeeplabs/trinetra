@@ -76,6 +76,10 @@ jobs:
         run: |
           cargo clippy -p trinetra-procinfo -p trinetra-fileactivity -p trinetra-gateway -- -D warnings
           cargo test -p trinetra-procinfo -p trinetra-fileactivity -p trinetra-gateway
+      - name: File notifications, repeated
+        shell: bash
+        run: |
+          for i in $(seq 1 15); do cargo test -q -p trinetra-fileactivity --test live || exit 1; done
       - name: Minimum supported Rust (1.98)
         if: runner.os == 'Linux'
         run: |

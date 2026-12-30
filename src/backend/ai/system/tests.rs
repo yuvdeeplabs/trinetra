@@ -76,6 +76,49 @@ fn bins_follow_the_stored_resolution() {
 }
 
 #[test]
+fn the_most_loaded_gpu_is_named() {
+    let mut s = pi::Sample::default();
+    s.ts_ms = 100_000;
+    s.system.mem.total_mb = 1000.0;
+    s.gpus = vec![pi::Gpu::default(), pi::Gpu { dedicated_total_mb: Some(12_000.0), ..pi::Gpu::default() }];
+    let sys = VecDeque::from([vec![Some(99_000.0), Some(20.0), Some(690.0), None, None, None, None]]);
+    // the first GPU is the busier one at this instant, the second over the half minute
+    let gpus = [VecDeque::from([vec![Some(90_000.0), Some(1.0), None, None], vec![Some(99_000.0), Some(99.0), None, None]]), VecDeque::from([vec![Some(90_000.0), Some(97.0), Some(3000.0), None], vec![Some(99_000.0), Some(95.0), Some(3000.0), None]])];
+    let p = pressure(&sys, &gpus, &s, None).expect("one");
+    assert_eq!((p.resource, p.gpu, p.pct.round()), ("gpu", Some(1), 96.0));
+}
+
+#[test]
+fn the_graph_goes_on_after_a_restart() {
+    let store = Store::open(std::path::Path::new(":memory:")).expect("db");
+    let now: i64 = 1_800_000_000;
+    for m in [1200, 180, 120] {
+        store.db.execute("insert into sys_use(span,t,n,cpu,mem) values(60,?1,30,?2,500)", [now - m, m]).expect("row");
+        store.db.execute("insert into gpu_use values(?1,'RTX#1',50,1000,null)", [now - m]).expect("row");
+    }
+    let mut s = Sys::default();
+    let mut x = pi::Sample::default();
+    x.ts_ms = now * 1000;
+    x.gpus = vec![pi::Gpu { name: Some("Other".into()), ..pi::Gpu::default() }, pi::Gpu { name: Some("RTX".into()), ..pi::Gpu::default() }];
+    s.sample = Some(x);
+    s.points.push_back(vec![Some((now * 1000) as f64), Some(1.0), None, None, None, None, None]);
+    s.gpu_points = vec![VecDeque::new(), VecDeque::new()];
+    resume(&store, &mut s).expect("resumed");
+    let cpu: Vec<_> = s.points.iter().map(|p| p[1]).collect();
+    assert_eq!(cpu, [Some(180.0), Some(120.0), Some(1.0)], "15 minutes, oldest first");
+    assert_eq!(s.points[0][3], None, "the disk's busy time isn't stored: unknown");
+    assert_eq!((s.gpu_points[0].len(), s.gpu_points[1].len()), (0, 2));
+}
+
+#[test]
+fn programs_have_readable_names() {
+    assert_eq!(readable("dwm.exe", None, None), "Desktop Window Manager");
+    assert_eq!(readable("dwm.exe", Some("C:\\Users\\x\\dwm.exe"), None), "dwm", "not Windows' own");
+    assert_eq!(readable("zzhelper.exe", None, Some("Example Helper")), "Example Helper");
+    assert_eq!(readable("zzhelper.exe", None, Some("zzhelper.exe")), "zzhelper");
+}
+
+#[test]
 fn a_minute_is_handed_over_and_stored() {
     let mut store = Store::open(std::path::Path::new(":memory:")).expect("db");
     let mut s = Sys { apps: vec![AppRow { id: "a".into(), name: "A".into(), cpu_pct: Some(50.0), ..AppRow::default() }], ..Sys::default() };

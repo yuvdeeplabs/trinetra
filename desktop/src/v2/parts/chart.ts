@@ -66,11 +66,21 @@ export function lower(t: number[], v: number): number {
   }
   return a;
 }
+/** Whether sample `i` continues the line from the one before. Readings are slower in the background
+ * (10 s) and after a restart (stored minutes): there the spacing of the neighbours counts */
+export function joined(t: number[], i: number, gap: number): boolean {
+  const d = t[i] - t[i - 1];
+  if (d <= gap) return true;
+  if (d > 100_000) return false;
+  const near = Math.max(i > 1 ? t[i - 1] - t[i - 2] : 0, i + 1 < t.length ? t[i + 1] - t[i] : 0);
+  return d <= near * (near < 30_000 ? 2.5 : 1.5);
+}
 /** Index of the sample nearest to `v`, or -1 when none is within `gap` */
 export function nearest(t: number[], v: number, gap: number): number {
   const i = lower(t, v);
   const j = i > 0 && (i >= t.length || v - t[i - 1] <= t[i] - v) ? i - 1 : i;
-  return j < t.length && Math.abs(t[j] - v) <= gap ? j : -1;
+  if (j >= t.length) return -1;
+  return Math.abs(t[j] - v) <= gap || (i > 0 && i < t.length && joined(t, i, gap)) ? j : -1;
 }
 /** A pause between samples longer than this is a gap: three typical periods */
 export function typicalGap(t: number[]): number {
@@ -167,7 +177,7 @@ export function drawChart(c: CanvasRenderingContext2D, dpr: number, s: Scale, t:
     };
     for (let i = a; i < b; i++) {
       const v = ser.values[i];
-      if (v == null || (pen > 0 && t[i] - lt > gap)) lift();
+      if (v == null || (pen > 0 && t[i] - lt > gap && !(t[i - 1] === lt && joined(t, i, gap)))) lift();
       if (v == null) continue;
       lt = t[i];
       const x = s.x(t[i]);

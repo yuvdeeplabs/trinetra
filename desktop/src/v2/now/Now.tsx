@@ -30,21 +30,24 @@ const SPANS = [
   { id: "900000", label: "15 min" },
 ];
 
-export default function Now({ onApp, onHistory }: { onApp: (id: string) => void; onSession: (id: string) => void; onHistory: (fromMs: number, toMs: number) => void }) {
+export default function Now({ onApp, onHistory, onConnections }: { onApp: (id: string) => void; onSession: (id: string) => void; onConnections: () => void; onHistory: (fromMs: number, toMs: number) => void }) {
   const { value: s, error } = useSystem();
   const [picked, setPicked] = useState<string | null>(null);
   const [lock, setLock] = useState(readLock);
   const list = useMemo(() => (s ? resources(s) : []), [s]);
   const ids = list.map((r) => r.id).join();
-  // chosen once, with the first snapshot; after that only the user switches
+  // follows the highest sustained load (steadied by the engine) until the user picks one
+  const busiest = s ? pressed(s, list) : null;
+  const chosen = useRef(false);
   useEffect(() => {
     if (!s) return;
-    if (picked && list.some((r) => r.id === picked)) return;
-    setPicked(lock && list.some((r) => r.id === lock) ? lock : pressed(s, list));
+    if (picked && (chosen.current || lock) && list.some((r) => r.id === picked)) return;
+    setPicked(lock && list.some((r) => r.id === lock) ? lock : busiest);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids, picked]);
+  }, [ids, picked, busiest, lock]);
   const pick = useCallback(
     (id: string) => {
+      chosen.current = true;
       setPicked(id);
       if (lock) {
         setLock(id);
@@ -89,6 +92,7 @@ export default function Now({ onApp, onHistory }: { onApp: (id: string) => void;
           title={lock ? "Now opens with this resource. Click to open with the busiest one again" : "Keep this resource when Now opens, instead of the busiest one"}
           onClick={() => {
             const next = lock ? null : r.id;
+            if (!next) chosen.current = false; // back to following the load
             setLock(next);
             writeLock(next);
           }}
@@ -107,10 +111,10 @@ export default function Now({ onApp, onHistory }: { onApp: (id: string) => void;
       <section className="v2-section">
         <h2>Programs using the most</h2>
         <Consumers apps={s.apps} sort={r.sort} onApp={app} limit={15} />
-        {r.kind === "memory" && <p className="v2-note">Ranked by committed memory: what a program asked for, not what it holds in RAM. The system doesn't give this list the RAM per program yet; a program's own page shows it per process.</p>}
+        {r.kind === "memory" && <p className="v2-note">RAM is what a program holds by itself; memory it shares with others isn't in it. Committed is what it asked for.</p>}
         {(r.kind === "vram" || r.kind === "gpu") && <p className="v2-note">{SHARED_VRAM}</p>}
       </section>
-      {r.kind === "network" && <NetworkPanel s={s} onApp={app} />}
+      {r.kind === "network" && <NetworkPanel s={s} onApp={app} onConnections={onConnections} />}
     </div>
   );
 }

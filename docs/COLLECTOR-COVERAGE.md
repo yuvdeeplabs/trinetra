@@ -30,5 +30,5 @@ Tested: ran on real hardware or a CI machine. Supported: implemented, not yet ru
 - **Committed memory is not RAM.** A program can ask for 13 GB and hold very little of it.
 - **File changes:** Windows can drop notifications when very many files change at once, and the library doesn't
   report that. "0 lost" is not proof of completeness. In a burst of 3,000 files, 813 were lost and counted.
-- **File activity on macOS:** changes made in the seconds before watching began can be reported too.
+- **File activity on macOS:** renames and deletions of the seconds before watching began can be reported too.
 - **Model worker:** which process holds a loaded model is inferred from GPU memory; with doubt it stays unnamed.

@@ -222,9 +222,12 @@ export function Links({ links, onApp, self }: { links: LocalLink[]; onApp: (id: 
   return <Table label="Connections between programs of this computer" rows={links} rowKey={(l) => `${l.clientId} ${l.clientPid} ${l.serverId} ${l.serverPid} ${l.port}`} columns={cols} defaultSort={{ key: "last", dir: "desc" }} limit={12} />;
 }
 
-export function NetworkPanel({ s, onApp }: { s: SystemNow; onApp: (id: string) => void }) {
+export function NetworkPanel({ s, onApp, onConnections }: { s: SystemNow; onApp: (id: string) => void; onConnections: () => void }) {
   return (
     <section className="v2-section">
+      <p>
+        <button className="v2-btn" onClick={onConnections}>Every connection now</button> <span className="v2-dim">Or select a program above: its Network tab lists the networks and services it reached.</span>
+      </p>
       <h2>Programs talking to each other on this computer</h2>
       {s.links.length ? <Links links={s.links} onApp={onApp} /> : <p className="v2-note">No connection between two programs has been seen.</p>}
     </section>

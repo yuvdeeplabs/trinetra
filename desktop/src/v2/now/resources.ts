@@ -116,6 +116,8 @@ export function charts(r: Resource, s: SystemNow): Chart[] {
 /** The dial of the resource under the most pressure */
 export function pressed(s: SystemNow, list: Resource[]): string {
   const p = s.pressure?.resource ?? "cpu";
+  const named = list.find((r) => r.kind === p && r.gpu === s.pressure?.gpu);
+  if (named) return named.id;
   const best = (kind: Kind) => list.filter((r) => r.kind === kind).sort((a, b) => (b.frac ?? -1) - (a.frac ?? -1))[0]?.id;
   return (p === "gpu" || p === "vram" ? best(p) : list.find((r) => r.id === p)?.id) ?? "cpu";
 }

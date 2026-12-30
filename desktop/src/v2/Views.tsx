@@ -79,7 +79,7 @@ export default function V2Page({ frame, notice }: { frame: Frame; notice?: React
       page = <Labs onOpen={(section) => nav.push({ section })} />;
       break;
     default:
-      page = <Now onApp={app} onSession={session} onHistory={(a, b) => nav.push({ section: "explore", period: [a, b] })} />;
+      page = <Now onApp={app} onSession={session} onConnections={() => nav.push({ section: "sessions" })} onHistory={(a, b) => nav.push({ section: "explore", period: [a, b] })} />;
   }
   return (
     <div className="v2-page">
