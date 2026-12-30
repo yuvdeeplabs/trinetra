@@ -291,6 +291,7 @@ struct GpuCounters {
     engines: Option<PDH_HCOUNTER>,
     proc_dedicated: Option<PDH_HCOUNTER>,
     proc_shared: Option<PDH_HCOUNTER>,
+    proc_committed: Option<PDH_HCOUNTER>,
     dedicated: Option<PDH_HCOUNTER>,
     shared: Option<PDH_HCOUNTER>,
 }
@@ -317,10 +318,11 @@ fn engine_node(instance: &str) -> Option<u32> {
 /// Raw counter arrays -> adapters and processes. Utilisation follows Task Manager: an engine's
 /// load is the sum over processes, an adapter's (and a process's) is its busiest engine.
 /// Memory readings above what the adapter or computer has are dropped, and so is a process's above
-/// what its whole adapter has in use: Windows counts surfaces shared with the desktop compositor
-/// again and again.
-fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], mem: [&[(String, f64)]; 4]) -> (Vec<Gpu>, HashMap<u32, ProcGpu>) {
-    let [proc_dedicated, proc_shared, dedicated, shared] = mem;
+/// what its whole adapter has in use, or far above what the process committed there: Windows counts
+/// surfaces shared with the desktop compositor again and again.
+fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], mem: [&[(String, f64)]; 5]) -> (Vec<Gpu>, HashMap<u32, ProcGpu>) {
+    let [proc_dedicated, proc_shared, dedicated, shared, proc_committed] = mem;
+    let committed: HashMap<&str, f64> = proc_committed.iter().map(|(n, v)| (n.as_str(), v / MIB)).collect();
     let software: HashSet<u64> = adapters.iter().filter(|a| a.software).map(|a| a.luid).collect();
     let info = |luid: u64| adapters.iter().find(|a| a.luid == luid);
     let capacity = |luid: u64| info(luid).map(|a| mb(a.dedicated_bytes)).filter(|&m| m > 0.0);
@@ -390,7 +392,9 @@ fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], m
             // both counters are read at nearly the same moment: a little more is only that
             let in_use = gpus.get(&i.luid).and_then(|g| if is_shared { g.shared_used_mb } else { g.dedicated_used_mb }).map(|m| m * 1.1 + 64.0);
             let limit = if is_shared { total_mb } else { capacity(i.luid).unwrap_or(total_mb) };
-            if v > in_use.map_or(limit, |m| m.min(limit)) {
+            // shared surfaces put some programs a little above what they committed
+            let own = committed.get(name.as_str()).filter(|_| !is_shared).map_or(f64::INFINITY, |c| c * 1.5 + 64.0);
+            if v > in_use.map_or(limit, |m| m.min(limit)).min(own) {
                 continue;
             }
             let p = procs.entry(pid).or_default();
@@ -414,6 +418,7 @@ impl GpuCounters {
             engines: add(r"\GPU Engine(*)\Utilization Percentage"),
             proc_dedicated: add(r"\GPU Process Memory(*)\Dedicated Usage"),
             proc_shared: add(r"\GPU Process Memory(*)\Shared Usage"),
+            proc_committed: add(r"\GPU Process Memory(*)\Total Committed"),
             dedicated: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
             shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             query,
@@ -618,7 +623,7 @@ impl Sampler {
             let start = Instant::now();
             if c.query.collect() {
                 let engines = values(c.engines);
-                let mem = [values(c.proc_dedicated), values(c.proc_shared), values(c.dedicated), values(c.shared)];
+                let mem = [values(c.proc_dedicated), values(c.proc_shared), values(c.dedicated), values(c.shared), values(c.proc_committed)];
                 // adapters change rarely (driver update, eGPU): re-read when an unknown one appears
                 let unknown = mem[2].iter().filter_map(|(n, _)| parse_instance(n)).any(|i| !self.adapters.iter().any(|a| a.luid == i.luid));
                 if self.adapters_at.is_none_or(|t| unknown && t.elapsed() > Duration::from_secs(60)) {
@@ -627,7 +632,7 @@ impl Sampler {
                 }
                 let total = s.system.mem.total_mb;
                 let total = if total > 0.0 { total } else { f64::INFINITY };
-                let (gpus, by_pid) = gpu_reading(&self.adapters, total, &engines, [&mem[0], &mem[1], &mem[2], &mem[3]]);
+                let (gpus, by_pid) = gpu_reading(&self.adapters, total, &engines, [&mem[0], &mem[1], &mem[2], &mem[3], &mem[4]]);
                 self.gpu_reading = GpuReading { ts_ms: s.ts_ms, gpus, by_pid };
                 self.gpu_by_id = s.procs.iter().filter_map(|p| Some((p.id.clone(), *self.gpu_reading.by_pid.get(&p.pid)?))).collect();
                 let cost = start.elapsed().as_nanos().div_ceil(GPU_BUDGET.as_nanos());
@@ -897,12 +902,14 @@ mod tests {
         let a = |mib: f64| vec![("luid_0x00000000_0x00000001_phys_0".to_owned(), mib * MIB)];
         let engines = vec![e(1, 0, "3D", 20.0), e(2, 0, "3D", 30.0), e(2, 1, "Copy", 70.0), e(1, 2, "Copy", 5.0)];
         // 3 is within the adapter's 12 GB, but the whole adapter has only 4 GB in use
-        let pd = vec![m(1, 766_617.0), m(2, 100.0), m(3, 5130.0)];
-        let (gpus, procs) = gpu_reading(&[adapter], 16000.0, &engines, [&pd, &[], &a(4000.0), &a(99_999.0)]);
+        let pd = vec![m(1, 766_617.0), m(2, 100.0), m(3, 5130.0), m(4, 3900.0)];
+        let (gpus, procs) = gpu_reading(&[adapter], 16000.0, &engines, [&pd, &[], &a(4000.0), &a(99_999.0), &[m(2, 60.0), m(4, 700.0)]]);
         assert_eq!(gpus[0].util_pct, Some(70.0));
         assert_eq!(gpus[0].engines, vec![("3D".to_owned(), 50.0), ("Copy".to_owned(), 70.0)]);
         assert_eq!((gpus[0].dedicated_used_mb, gpus[0].shared_used_mb), (Some(4000.0), None));
         assert_eq!((procs[&1].dedicated_mb, procs[&1].util), (None, Some(20.0)));
+        // 4 fits the adapter, but it committed only 700 MB
+        assert!(procs.get(&4).is_none_or(|p| p.dedicated_mb.is_none()));
         assert!(procs.get(&3).is_none_or(|p| p.dedicated_mb.is_none()));
         assert_eq!((procs[&2].dedicated_mb, procs[&2].util), (Some(100.0), Some(70.0)));
     }
