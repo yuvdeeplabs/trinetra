@@ -105,6 +105,10 @@ fn excluded_sensitive_and_refused() {
     let nested = dir.0.join("sub");
     fs::create_dir_all(dir.0.join("node_modules")).unwrap();
     fs::create_dir_all(&nested).unwrap();
+    // macOS also reports what happened just before watching began
+    if cfg!(target_os = "macos") {
+        std::thread::sleep(Duration::from_secs(3));
+    }
     let (w, events) = start(vec![
         dir.0.clone(),
         nested.clone(),

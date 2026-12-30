@@ -36,8 +36,7 @@ called; the OpenAI and Anthropic routes of the gateway were tested only against 
 
 ## Tests
 
-- Engine: 218 tests in the last full backend run, all passing after one repair; token, system, file and
-  insight tests repeated after each change.
+- Engine: all 219 backend tests pass on the final code (24 more need a live system and are run by hand).
 - Gateway: 9 unit, 16 integration, 6 settings-file tests. File activity: 19 and 4. Process data: 11.
 - The build without the `ai` feature compiles and passes the same lints.
 - Continuous integration builds and tests Windows, Linux and macOS.
