@@ -381,6 +381,7 @@ fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], m
         let v = v.min(100.0);
         p.util = Some(p.util.map_or(v, |u| u.max(v)));
     }
+    let mut dropped: HashSet<(u32, bool)> = HashSet::new();
     for (list, is_shared) in [(proc_dedicated, false), (proc_shared, true)] {
         for (name, v) in list {
             let Some(i) = parse_instance(name) else { continue };
@@ -395,11 +396,18 @@ fn gpu_reading(adapters: &[Adapter], total_mb: f64, engines: &[(String, f64)], m
             // shared surfaces put some programs a little above what they committed
             let own = committed.get(name.as_str()).filter(|_| !is_shared).map_or(f64::INFINITY, |c| c * 1.5 + 64.0);
             if v > in_use.map_or(limit, |m| m.min(limit)).min(own) {
+                dropped.insert((pid, is_shared));
                 continue;
             }
             let p = procs.entry(pid).or_default();
             let slot = if is_shared { &mut p.shared_mb } else { &mut p.dedicated_mb };
             *slot = Some(slot.unwrap_or(0.0) + v);
+        }
+    }
+    // without one adapter's share the rest is no total
+    for (pid, is_shared) in dropped {
+        if let Some(p) = procs.get_mut(&pid) {
+            *(if is_shared { &mut p.shared_mb } else { &mut p.dedicated_mb }) = None;
         }
     }
     let mut gpus: Vec<Gpu> = gpus.into_values().collect();
@@ -902,7 +910,7 @@ mod tests {
         let a = |mib: f64| vec![("luid_0x00000000_0x00000001_phys_0".to_owned(), mib * MIB)];
         let engines = vec![e(1, 0, "3D", 20.0), e(2, 0, "3D", 30.0), e(2, 1, "Copy", 70.0), e(1, 2, "Copy", 5.0)];
         // 3 is within the adapter's 12 GB, but the whole adapter has only 4 GB in use
-        let pd = vec![m(1, 766_617.0), m(2, 100.0), m(3, 5130.0), m(4, 3900.0)];
+        let pd = vec![m(1, 766_617.0), m(2, 100.0), m(3, 5130.0), m(4, 3900.0), (m(4, 0.02).0.replace("0x00000001_phys", "0x00000002_phys"), 0.02 * MIB)];
         let (gpus, procs) = gpu_reading(&[adapter], 16000.0, &engines, [&pd, &[], &a(4000.0), &a(99_999.0), &[m(2, 60.0), m(4, 700.0)]]);
         assert_eq!(gpus[0].util_pct, Some(70.0));
         assert_eq!(gpus[0].engines, vec![("3D".to_owned(), 50.0), ("Copy".to_owned(), 70.0)]);
