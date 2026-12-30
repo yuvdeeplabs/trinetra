@@ -119,6 +119,16 @@ fn programs_have_readable_names() {
 }
 
 #[test]
+fn a_protected_service_gets_its_listed_name() {
+    let mut p = pi::Proc::default();
+    (p.name, p.pid) = ("zzsvc.exe".into(), 7);
+    let one = HashMap::from([(7, vec!["Example Device Service".to_owned()])]);
+    let two = HashMap::from([(7, vec!["A service".to_owned(), "B service".to_owned()])]);
+    let name = |s: &HashMap<u32, Vec<String>>| app_row("zzsvc", &[&p], &HashMap::new(), s).name;
+    assert_eq!((name(&one).as_str(), name(&two).as_str()), ("Example Device Service", "zzsvc"));
+}
+
+#[test]
 fn a_minute_is_handed_over_and_stored() {
     let mut store = Store::open(std::path::Path::new(":memory:")).expect("db");
     let mut s = Sys { apps: vec![AppRow { id: "a".into(), name: "A".into(), cpu_pct: Some(50.0), ..AppRow::default() }], ..Sys::default() };

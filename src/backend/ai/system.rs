@@ -385,7 +385,7 @@ fn take(sample: pi::Sample, links: &[pi::LocalLink]) {
             groups.entry(a).or_default().push(p);
         }
     }
-    let apps: Vec<AppRow> = groups.iter().map(|(id, procs)| app_row(id, procs, &s.known)).collect();
+    let apps: Vec<AppRow> = groups.iter().map(|(id, procs)| app_row(id, procs, &s.known, &s.services)).collect();
     let mut by_exe: HashMap<String, Option<String>> = HashMap::new();
     for (id, e) in &exes {
         let Some(app) = app_of.get(id) else { continue };
@@ -415,7 +415,7 @@ fn take(sample: pi::Sample, links: &[pi::LocalLink]) {
     s.sample = Some(sample);
 }
 
-fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>) -> AppRow {
+fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>, services: &HashMap<u32, Vec<String>>) -> AppRow {
     let ident = |p: &pi::Proc| known.get(&p.id).and_then(|k| k.ident.as_ref());
     // the process the application is named after: the one whose path is the id, else the oldest
     let main = procs
@@ -425,10 +425,15 @@ fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>) -> App
     let i = main.and_then(ident);
     let exe = i.and_then(|i| i.exe.clone());
     let file = main.map_or(id, |p| p.name.as_str());
+    // a protected service's file can't be read, but the system lists the name of the service
+    let mut listed: Vec<&str> = procs.iter().filter_map(|p| services.get(&p.pid)).flatten().map(String::as_str).collect();
+    listed.sort_unstable();
+    listed.dedup();
+    let service = if let [one] = listed[..] { Some(one) } else { None };
     let sum = |f: fn(&pi::Proc) -> Option<f64>| total(procs.iter().map(|p| f(p)));
     AppRow {
         id: id.to_owned(),
-        name: readable(file, exe.as_deref(), i.and_then(|i| i.description.as_deref())),
+        name: readable(file, exe.as_deref(), i.and_then(|i| i.description.as_deref()).or(service)),
         publisher: i.and_then(|i| i.publisher.clone()),
         version: i.and_then(|i| i.version.clone()),
         what: pi::describe(file),

@@ -34,10 +34,18 @@ A separate script counted the same record files.
 API-equivalent values are what the calls would cost at public prices, not money spent. No paid provider was
 called; the OpenAI and Anthropic routes of the gateway were tested only against a stand-in server.
 
+## Drill-down and names
+
+Real: each of the 155 programs running at the time opened its own page, the slowest in 33 ms. Windows' own
+programs have readable names; a program whose file can't be read takes the name of its service when it runs
+exactly one. Some helper programs still show their file name because nothing better is published. After a
+restart the live graphs, also those of each GPU, continue from the stored minutes.
+
 ## Tests
 
-- Engine: all 219 backend tests pass on the final code (24 more need a live system and are run by hand).
-- Gateway: 9 unit, 16 integration, 6 settings-file tests. File activity: 19 and 4. Process data: 11.
+- Engine: all 222 backend tests passed; one more was added since, and the system tests were repeated with it (24 more need a live system and are run by hand).
+- Gateway: 9 unit, 16 integration, 6 settings-file tests. File activity: 20 and 5; continuous
+  integration repeats the 5 live ones 15 times on each system. Process data: 11.
 - The build without the `ai` feature compiles and passes the same lints.
 - Continuous integration builds and tests Windows, Linux and macOS.
 - Endurance (engine before this work): the 8-hour run passed. The 24-hour run **failed**: three
