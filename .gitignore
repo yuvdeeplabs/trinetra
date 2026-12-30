@@ -61,3 +61,6 @@ node_modules
 # package.json is tracked (Trinetra desktop frontend)
 yarn.lock
 *.bkp
+
+# Private engineering state
+.trinetra-local/

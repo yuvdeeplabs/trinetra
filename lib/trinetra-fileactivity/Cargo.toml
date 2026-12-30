@@ -1,0 +1,14 @@
+[package]
+name = "trinetra-fileactivity"
+version = "0.1.0"
+description = "Opt-in file activity (names only, never contents) in folders the user chose"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+notify = "8"
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
