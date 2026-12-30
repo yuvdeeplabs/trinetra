@@ -164,7 +164,7 @@ impl Bins {
         }
     }
     fn rates(&self) -> Vec<Rate> {
-        self.sum.iter().map(|s| (s.2 > 0.0).then(|| (s.0 / s.2, s.1 / s.2))).collect()
+        self.sum.iter().map(|s| (s.2 > 0.0).then_some((s.0 / s.2, s.1 / s.2))).collect()
     }
 }
 
