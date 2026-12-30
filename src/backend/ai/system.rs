@@ -468,7 +468,7 @@ fn readable(file: &str, exe: Option<&str>, description: Option<&str>) -> String 
     if let Some(l) = pi::label(file).filter(|_| windows) {
         return l.into();
     }
-    let d = description.map(|d| d.trim_matches(|c: char| c == '\0' || c.is_whitespace())).unwrap_or("");
+    let d = description.map_or("", |d| d.trim_matches(|c: char| c == '\0' || c.is_whitespace()));
     let usable = (3..=40).contains(&d.chars().count()) && !d.to_ascii_lowercase().ends_with(".exe");
     if usable { d.into() } else { name }
 }
