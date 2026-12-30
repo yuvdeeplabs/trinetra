@@ -15,7 +15,7 @@ export function merge(old: Points, add: Points, now: number): Points {
   return i ? out.slice(i) : out;
 }
 
-export function useSystem() {
+export function useSystem(enabled = true) {
   const held = useRef<{ points: Points; gpu: Points[] }>({ points: [], gpu: [] });
   return useLivePoll<SystemNow>(
     async () => {
@@ -33,5 +33,6 @@ export function useSystem() {
     },
     [],
     2000,
+    enabled,
   );
 }

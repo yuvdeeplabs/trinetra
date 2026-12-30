@@ -7,21 +7,22 @@ import { CATS, known, share, type Cat } from "./model";
 
 const fill = (c: string) => `var(--tk-${c})`;
 
-export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+/** Width of the element, and the size of its text, by which the charts are drawn */
+export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number, number] {
   const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
+  const [{ w, em }, set] = useState({ w: 0, em: 20 });
   useEffect(() => {
     if (!ref.current) return;
-    const o = new ResizeObserver(([e]) => setW(Math.floor(e.contentRect.width)));
+    const o = new ResizeObserver(([e]) => set({ w: Math.floor(e.contentRect.width), em: parseFloat(getComputedStyle(e.target).fontSize) || 20 }));
     o.observe(ref.current);
     return () => o.disconnect();
   }, []);
-  return [ref, w];
+  return [ref, w, em];
 }
 
 /** One total split into its categories, with numbers and shares under it. */
 export function MixBar({ tok }: { tok: Tok }) {
-  const [ref, w] = useWidth<HTMLDivElement>();
+  const [ref, w, em] = useWidth<HTMLDivElement>();
   if (!known(tok)) return <p className="v2-dim">Not available: none of these {count(tok.calls)} calls stated its token counts.</p>;
   if (!tok.total) return <p className="v2-dim">No tokens recorded in this period.</p>;
   const label = CATS.map((c) => `${c.label} ${tokens(tok[c.id])}, ${pct(share(tok[c.id], tok.total))}`).join("; ");
@@ -33,7 +34,7 @@ export function MixBar({ tok }: { tok: Tok }) {
           return (
             <span key={c.id} style={{ flexGrow: s, background: fill(c.id) }} title={`${c.label}: ${count(tok[c.id])} (${pct(s)})`}>
               {c.id === "output" && tok.reasoning ? <i style={{ width: `${(tok.reasoning / Math.max(1, tok.output)) * 100}%` }} /> : null}
-              {s * w > 150 ? <b>{c.label} {pct(s)}</b> : null}
+              {s * w > em * 8.5 ? <b>{c.label} {pct(s)}</b> : null}
             </span>
           );
         })}
@@ -98,7 +99,7 @@ function ticks(max: number) {
   return Array.from({ length: Math.floor(max / step + 1e-6) + 1 }, (_, i) => i * step);
 }
 /** Stacked columns; a stepped area when there are too many to draw apart. */
-export function StackChart({ label, series, columns, xTicks, format, height = 180, onPick }: {
+export function StackChart({ label, series, columns, xTicks, format, height: units = 260, onPick }: {
   label: string;
   series: { name: string; color: string }[];
   columns: Column[];
@@ -107,10 +108,11 @@ export function StackChart({ label, series, columns, xTicks, format, height = 18
   height?: number;
   onPick?: (i: number) => void;
 }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
+  const [ref, width, em] = useWidth<HTMLDivElement>();
+  const height = (units / 20) * em;
   const [at, setAt] = useState<number | null>(null);
   const id = useId();
-  const n = columns.length, L = 52, R = 8, T = 10, B = 22;
+  const n = columns.length, L = em * 4.2, R = em * 0.6, T = em * 0.6, B = em * 1.7;
   const w = Math.max(10, width - L - R), h = height - T - B, slot = w / Math.max(1, n);
   const sum = (c: Column) => (c.values ?? []).reduce<number>((a, v) => a + (v ?? 0), 0);
   const max = Math.max(...columns.map(sum), 0);
@@ -144,7 +146,7 @@ export function StackChart({ label, series, columns, xTicks, format, height = 18
     return d;
   };
   return (
-    <div className="tk-chart" ref={ref} style={{ height }}>
+    <div className="tk-chart" ref={ref} style={{ height: `${units / 20}em` }}>
       {width > 0 && (
         <svg width={width} height={height} role="img" aria-label={`${label}. Use the arrow keys to read the values.`} aria-describedby={id} tabIndex={0} onKeyDown={key} onBlur={() => setAt(null)}
           style={onPick ? { cursor: "pointer" } : undefined}
@@ -156,19 +158,20 @@ export function StackChart({ label, series, columns, xTicks, format, height = 18
           {ys.map((v) => (
             <g key={v}>
               <line x1={L} x2={width - R} y1={y(v)} y2={y(v)} className={v ? "tk-grid" : "tk-axis"} />
-              <text x={L - 8} y={y(v) + 4} textAnchor="end">{v ? format(v) : "0"}</text>
+              <text x={L - em * 0.6} y={y(v) + em * 0.3} textAnchor="end">{v ? format(v) : "0"}</text>
             </g>
           ))}
           {xTicks.map((t) => {
             const x = L + (t.i + (dense ? 0 : 0.5)) * slot;
-            return <text key={t.i} x={x} y={height - 6} textAnchor={x > width - 40 ? "end" : x < L + 20 ? "start" : "middle"}>{t.label}</text>;
+            return <text key={t.i} x={x} y={height - em * 0.35} textAnchor={x > width - em * 3 ? "end" : x < L + em ? "start" : "middle"}>{t.label}</text>;
           })}
+          <line x1={L} x2={L} y1={T} y2={T + h} className="tk-axis" />
           {cur && <rect x={L + at! * slot} width={Math.max(1, slot)} y={T} height={h} className="tk-cursor" />}
           {dense
             ? series.map((s, k) => <path key={s.name} d={area(k)} fill={s.color} />)
             : columns.map((c, i) => {
                 let acc = 0;
-                const bw = Math.min(24, slot - 2), x = L + i * slot + (slot - bw) / 2, last = (c.values ?? []).reduce<number>((a, v, k) => ((v ?? 0) > 0 ? k : a), -1);
+                const bw = Math.min(em * 2.2, slot - Math.max(2, slot * 0.18)), x = L + i * slot + (slot - bw) / 2, last = (c.values ?? []).reduce<number>((a, v, k) => ((v ?? 0) > 0 ? k : a), -1);
                 return (c.values ?? []).map((v, k) => {
                   if (!v) return null;
                   const y1 = y(acc), y2 = y((acc += v)), hh = y1 - y2 - (k === last || y1 - y2 < 4 ? 0 : 1.5);
@@ -178,7 +181,7 @@ export function StackChart({ label, series, columns, xTicks, format, height = 18
               })}
         </svg>
       )}
-      <div id={id} role="status" className="tk-tip" hidden={!cur} style={cur ? { left: Math.min(Math.max(0, width - 236), Math.max(0, L + (at! + 0.5) * slot + (L + at! * slot > width / 2 ? -248 : 14))) } : undefined}>
+      <div id={id} role="status" className="tk-tip" hidden={!cur} style={cur ? { left: Math.min(Math.max(0, width - em * 16), Math.max(0, L + (at! + 0.5) * slot + (L + at! * slot > width / 2 ? -em * 16.7 : em * 0.7))) } : undefined}>
         {cur && (
           <>
             <strong>{cur.title}</strong>

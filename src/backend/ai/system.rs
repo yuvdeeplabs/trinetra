@@ -11,6 +11,7 @@
 
 use super::{hw, tokens};
 use crate::backend::{Monitor, app_summaries, history, names};
+use crate::networking::types::program_icon::ProgramIcon;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -282,6 +283,7 @@ fn now_ms() -> i64 {
 /// The monitor's tick: all traffic of the last interval, in bytes per second.
 pub(crate) fn note_network(bytes_in: f64, bytes_out: f64) {
     *NET.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), bytes_in, bytes_out));
+    super::replay::note(now_ms() / 1000, bytes_in, bytes_out);
 }
 
 fn network() -> (Option<f64>, Option<f64>) {
@@ -454,7 +456,7 @@ fn app_row(id: &str, procs: &[&pi::Proc], known: &HashMap<String, Known>, servic
 
 /// The network view's name; where that is only the file's name, what Windows' own programs are
 /// called or how the program describes itself.
-fn readable(file: &str, exe: Option<&str>, description: Option<&str>) -> String {
+pub(super) fn readable(file: &str, exe: Option<&str>, description: Option<&str>) -> String {
     let name = names::app_name(file, exe.unwrap_or("")).name;
     let raw = names::stem(file);
     if name != raw {
@@ -643,6 +645,10 @@ const MINUTE: i64 = 60;
 const HOUR: i64 = 3600;
 
 impl Store {
+    #[cfg(test)]
+    pub(super) fn connection(&self) -> &Connection {
+        &self.db
+    }
     pub fn open(p: &std::path::Path) -> rusqlite::Result<Self> {
         let db = Connection::open(p)?;
         db.busy_timeout(Duration::from_secs(5))?;
@@ -724,6 +730,58 @@ fn gpu_keys(gpus: &[pi::Gpu]) -> Vec<String> {
             format!("{name}#{n}")
         })
         .collect()
+}
+
+/// The same keys for GPUs as shown.
+pub(super) fn keys_of(gpus: &[Gpu]) -> Vec<String> {
+    gpu_keys(&gpus.iter().map(|g| pi::Gpu { name: Some(g.name.clone()), ..pi::Gpu::default() }).collect::<Vec<_>>())
+}
+
+/// The reading nearest to `t_ms` (None: older than the readings held, or a pause), the GPUs with
+/// theirs, and the size of the memory.
+pub(super) fn reading_at(t_ms: i64) -> (Option<Point>, Vec<Gpu>, Option<f64>) {
+    let hw = hw::snapshot();
+    let s = sys();
+    let near = |r: &VecDeque<Point>| {
+        let d = |p: &Point| p[0].map_or(f64::INFINITY, |t| (t - t_ms as f64).abs());
+        // readings come every 10 s in the background; a stored minute stands in its middle
+        r.iter().min_by(|a, b| d(a).total_cmp(&d(b))).filter(|p| d(p) <= 30_000.0).cloned()
+    };
+    let mut gpus: Vec<Gpu> = s.sample.iter().flat_map(|x| &x.gpus).map(|g| gpu_row(g, &hw)).collect();
+    for (k, g) in gpus.iter_mut().enumerate() {
+        let p = s.gpu_points.get(k).and_then(near);
+        (g.util_pct, g.dedicated_used_mb, g.shared_used_mb) = p.map_or((None, None, None), |p| (p[1], p[2], p[3]));
+        (g.temp_c, g.power_w) = (None, None);
+        g.engines.clear();
+    }
+    (near(&s.points), gpus, s.sample.as_ref().map(|x| x.system.mem.total_mb))
+}
+
+/// The icon in a program's own file. `id`: an application known here, running or stored.
+#[must_use]
+pub fn icon(id: &str) -> Option<ProgramIcon> {
+    let running = sys().apps.iter().find(|a| a.id == id).map(|a| a.exe.clone());
+    let path = if let Some(exe) = running {
+        exe?
+    } else {
+        // ids of programs that ended are the paths of their files
+        let db = tokens::query::read_only(&tokens::db_path()?).ok()?;
+        db.query_row("select key from app where key = ?1", [id], |r| r.get::<_, String>(0)).ok()?
+    };
+    if !std::path::Path::new(&path).is_file() {
+        return None;
+    }
+    let path = path.replace('/', std::path::MAIN_SEPARATOR_STR);
+    ProgramIcon::from_picon(&picon::get_icon(path)?)
+}
+
+/// The minute an earlier version stored for `t` (unix seconds).
+pub(super) fn older_minute(t: i64) -> Option<HistoryBin> {
+    let start = t.div_euclid(MINUTE) * MINUTE;
+    let mut b = [HistoryBin { t: start * 1000, ..HistoryBin::default() }];
+    older_minutes(&mut b, start, MINUTE, start + MINUTE);
+    let [b] = b;
+    b.cpu.is_some().then_some(b)
 }
 
 /// The last minutes of an earlier run, so the live graphs don't start empty. Averages of a minute,
@@ -852,6 +910,7 @@ impl Done {
 
 /// The user deleted Trinetra's history.
 pub(crate) fn delete_all() -> Result<(), String> {
+    super::replay::clear();
     let Some(p) = tokens::db_path() else { return Ok(()) };
     Store::open(&p).and_then(|s| s.db.execute_batch("delete from app_use; delete from sys_use; delete from link_use; delete from gpu_use; delete from app;")).map_err(|e| e.to_string())
 }
@@ -940,7 +999,7 @@ pub struct History {
 }
 
 /// Bin width for a period: at least what one stored row covers, and a whole number of rows.
-fn bin_width(from: i64, to: i64, bins: i64, now: i64) -> (i64, i64) {
+pub(super) fn bin_width(from: i64, to: i64, bins: i64, now: i64) -> (i64, i64) {
     let span = if from < now - (MINUTE_DAYS - 1) * 86_400 || to - from > 3 * 86_400 { HOUR } else { MINUTE };
     let want = (to - from).max(1).div_euclid(bins.clamp(10, 1000)).max(span);
     (span, (want + span - 1).div_euclid(span) * span)

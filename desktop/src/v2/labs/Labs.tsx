@@ -17,7 +17,7 @@ const LABS: [Section, string, string][] = [
 export default function Labs({ onOpen }: { onOpen: (s: Section) => void }) {
   return (
     <div className="v2 labs">
-      <h1 tabIndex={-1}>Labs</h1>
+      <div className="v2-row v2-head"><h1 tabIndex={-1}>Labs</h1></div>
       <p className="v2-dim">Experimental views of the same data. They may change or go away.</p>
       <ul>
         {LABS.map(([id, name, what]) => (

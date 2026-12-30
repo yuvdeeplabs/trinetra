@@ -7,7 +7,7 @@ export const SHARED_VRAM = "Windows counts GPU memory that programs share (windo
 const ENGINE: Record<string, string> = { VideoDecode: "Video decode", VideoEncode: "Video encode", VideoProcessing: "Video processing" };
 export const engineName = (n: string) => ENGINE[n.replace(/[\s_]/g, "")] ?? n;
 
-export function GpuPanel({ gpu, models, gpus, onApp }: { gpu: GpuDetail; models: LoadedModel[]; gpus: number; onApp: (id: string) => void }) {
+export function GpuPanel({ gpu, models, gpus, past, onApp }: { gpu: GpuDetail; models: LoadedModel[]; gpus: number; /** a replayed moment */ past?: boolean; onApp: (id: string) => void }) {
   return (
     <>
       <div className="v2-two">
@@ -28,15 +28,15 @@ export function GpuPanel({ gpu, models, gpus, onApp }: { gpu: GpuDetail; models:
           {gpu.engines.length ? (
             <div>
               {[...gpu.engines].sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name)).map((e) => (
-                <BarRow key={e.name} label={engineName(e.name)} value={e.pct} max={100} text={fmtPct(e.pct)} color="var(--v2-c3)" />
+                <BarRow key={e.name} label={engineName(e.name)} value={e.pct} max={100} text={fmtPct(e.pct)} />
               ))}
             </div>
           ) : (
-            <p className="v2-note">The driver states no engine counters for this GPU.</p>
+            <p className="v2-note">{past ? "The use of each engine isn't kept for this moment." : "The driver states no engine counters for this GPU."}</p>
           )}
         </section>
       </div>
-      <Models models={models} onApp={onApp} note={gpus > 1 ? "The engine doesn't state which GPU holds a model." : undefined} />
+      {!past && <Models models={models} onApp={onApp} note={gpus > 1 ? "The engine doesn't state which GPU holds a model." : undefined} />}
     </>
   );
 }
@@ -129,7 +129,7 @@ export function MemoryPanel({ m }: { m: MemoryDetail | null }) {
       <td className="v2-mem-bar">
         {bar && (
           <span className="v2-bar" aria-hidden="true">
-            {l.mb != null && l.mb > 0 && <i style={{ width: `${Math.min(100, (l.mb / Math.max(1, of)) * 100)}%`, background: "var(--v2-c7)" }} />}
+            {l.mb != null && l.mb > 0 && <i style={{ width: `${Math.min(100, (l.mb / Math.max(1, of)) * 100)}%` }} />}
           </span>
         )}
       </td>

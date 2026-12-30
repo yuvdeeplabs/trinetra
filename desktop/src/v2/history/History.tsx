@@ -1,7 +1,10 @@
 // The whole computer over any period, like a map: wheel and drag to zoom, back and forward through
-// the places visited, one crosshair in every chart. A gap means nothing was recorded.
+// the places visited, one crosshair in every chart; a click replays that moment. A gap means nothing was recorded.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { historyQuery, type HistoryQuery, type HistoryResult } from "../api";
+import { useIcons } from "../deck/data";
+import { replayAt, useReplay } from "../deck/replay";
+import { AppIcon } from "../deck/TopApps";
 import { Empty, Segments, Table, TimeChart, fmtBytes, fmtDate, fmtDateTime, fmtDuration, fmtMb, fmtPct, fmtRange, fmtTokens, type Column, type Range, type Series, type Unit } from "../parts";
 import "./history.css";
 
@@ -46,23 +49,38 @@ async function load(q: HistoryQuery): Promise<HistoryResult> {
 type Bin = HistoryResult["bins"][number];
 const CHARTS: { key: string; title: string; sub?: string; unit: Unit; yMax?: number; lines: { key: keyof Bin; name: string; color: string }[] }[] = [
   { key: "cpu", title: "Processor", sub: "% of all cores", unit: "pct", yMax: 100, lines: [{ key: "cpu", name: "Average", color: "var(--v2-c1)" }, { key: "cpuMax", name: "Highest", color: "var(--v2-c2)" }] },
-  { key: "mem", title: "Memory", unit: "mb", lines: [{ key: "memMb", name: "Memory", color: "var(--v2-c3)" }] },
-  { key: "gpu", title: "GPU", sub: "busiest GPU", unit: "pct", yMax: 100, lines: [{ key: "gpu", name: "GPU", color: "var(--v2-c4)" }] },
-  { key: "vram", title: "GPU memory", unit: "mb", lines: [{ key: "vramMb", name: "GPU memory", color: "var(--v2-c5)" }] },
-  { key: "net", title: "Network", unit: "rate", lines: [{ key: "netIn", name: "Received", color: "var(--v2-c1)" }, { key: "netOut", name: "Sent", color: "var(--v2-c2)" }] },
-  { key: "tokens", title: "AI tokens", sub: "per point", unit: "tokens", lines: [{ key: "tokens", name: "Tokens", color: "var(--v2-c4)" }] },
-  { key: "files", title: "File changes", sub: "per point, in the folders you record", unit: "count", lines: [{ key: "files", name: "Changes", color: "var(--v2-c3)" }] },
+  { key: "mem", title: "Memory", unit: "mb", lines: [{ key: "memMb", name: "Memory", color: "var(--v2-c1)" }] },
+  { key: "gpu", title: "GPU", sub: "busiest GPU", unit: "pct", yMax: 100, lines: [{ key: "gpu", name: "GPU", color: "var(--v2-c1)" }] },
+  { key: "vram", title: "GPU memory", unit: "mb", lines: [{ key: "vramMb", name: "GPU memory", color: "var(--v2-c1)" }] },
+  { key: "net", title: "Network", unit: "bits", lines: [{ key: "netIn", name: "Download", color: "var(--v2-c1)" }, { key: "netOut", name: "Upload", color: "var(--v2-c2)" }] },
+  { key: "tokens", title: "AI tokens", sub: "per point", unit: "tokens", lines: [{ key: "tokens", name: "Tokens", color: "var(--v2-c1)" }] },
+  { key: "files", title: "File changes", sub: "per point, in the folders you record", unit: "count", lines: [{ key: "files", name: "Changes", color: "var(--v2-c1)" }] },
 ];
 
 type AppRow = HistoryResult["apps"][number];
+function Icon({ id, name }: { id: string; name: string }) {
+  return <AppIcon url={useIcons([id])(id)} app={{ name, publisher: null }} />;
+}
 const COLS: Column<AppRow>[] = [
-  { key: "name", label: "Program", value: (a) => a.name },
+  { key: "name", label: "Application", value: (a) => a.name, render: (a) => <span className="hx-app"><Icon id={a.id} name={a.name} />{a.name}</span> },
   { key: "cpu", label: "CPU", value: (a) => a.cpu, render: (a) => fmtPct(a.cpu), title: "Average over the recorded period, of all cores" },
   { key: "mem", label: "Committed", value: (a) => a.memMb, render: (a) => fmtMb(a.memMb), title: "Average while it ran; memory asked for, not RAM use" },
   { key: "gpu", label: "GPU", value: (a) => a.gpu, render: (a) => fmtPct(a.gpu) },
   { key: "vram", label: "GPU memory", value: (a) => a.vramMb, render: (a) => fmtMb(a.vramMb) },
-  { key: "net", label: "Network", value: (a) => a.netBytes, render: (a) => fmtBytes(a.netBytes) },
+  { key: "net", label: "Data", title: "Received and sent in the period", value: (a) => a.netBytes, render: (a) => fmtBytes(a.netBytes) },
 ];
+
+/** A period of this length that holds the moment: up to now when that does, else around it */
+const periodAt = (at: number | null, ms: number): Range => {
+  const now = Date.now(), end = at == null || at >= now - ms ? now : Math.min(now, at + ms / 2);
+  return [end - ms, end];
+};
+/** The period, longer where needed to hold the moment */
+const holding = ([a, b]: Range, at: number | null): Range => {
+  if (at == null || (at >= a && at <= b)) return [a, b];
+  const more = Math.max((b - a) * 0.1, MIN);
+  return at < a ? [at - more, b] : [a, Math.min(Date.now(), at + more)];
+};
 
 export interface HistoryProps {
   from?: Range;
@@ -72,7 +90,8 @@ export interface HistoryProps {
 }
 
 export default function History({ from, onApp, onProject, onInsight }: HistoryProps) {
-  const [trail, setTrail] = useState<{ list: Place[]; at: number }>(() => ({ list: [{ range: from ?? [Date.now() - D, Date.now()], app: null }], at: 0 }));
+  const { at } = useReplay();
+  const [trail, setTrail] = useState<{ list: Place[]; at: number }>(() => ({ list: [{ range: holding(from ?? [Date.now() - D, Date.now()], at), app: null }], at: 0 }));
   const place = trail.list[trail.at];
   // zooming moves the charts at once; the place is visited when the hand rests
   const [view, setView] = useState<Range>(place.range);
@@ -93,6 +112,14 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
       return { list, at: list.length - 1 };
     });
   }, []);
+  // another moment was chosen elsewhere, or a view without it: the period grows to hold it
+  const held = useRef(at);
+  useEffect(() => {
+    if (held.current === at) return;
+    held.current = at;
+    const range = holding(place.range, at);
+    if (range[0] !== place.range[0] || range[1] !== place.range[1]) visit({ range, app: place.app });
+  }, [at, place, visit]);
   const step = (by: number) => {
     clearTimeout(timer.current);
     const at = Math.max(0, Math.min(trail.list.length - 1, trail.at + by));
@@ -102,12 +129,12 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
   const app = place.app;
   const zoom = useCallback(
     (r: Range | null) => {
-      const next: Range = r ? [Math.round(r[0]), Math.round(r[1])] : [Date.now() - D, Date.now()];
+      const next: Range = r ? [Math.round(r[0]), Math.round(r[1])] : periodAt(at, D);
       setView(next);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => visit({ range: next, app }), 250);
     },
-    [app, visit],
+    [app, visit, at],
   );
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -134,6 +161,8 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
   }, [place, compare, turn]);
 
   const d = data?.d;
+  const binMs = d?.binMs;
+  const replay = useCallback((t: number) => replayAt(t, binMs), [binMs]);
   const span = place.range[1] - place.range[0];
   const charts = useMemo(() => {
     if (!d) return [];
@@ -142,7 +171,7 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
     const past = new Map(data?.before?.bins.map((b, i) => [i, b]));
     return CHARTS.map((c) => {
       const series: Series[] = c.lines.map((l) => ({ key: l.key, name: l.name, color: l.color, values: d.bins.map((b) => b[l.key]), area: c.lines.length === 1 }));
-      if (data?.before && shift > 0) series.push({ key: "before", name: "Period before", color: "var(--v2-dim, #888)", values: d.bins.map((_, i) => past.get(i)?.[c.lines[0].key] ?? null), area: false });
+      if (data?.before && shift > 0) series.push({ key: "before", name: "Period before", color: "var(--v2-text-2)", values: d.bins.map((_, i) => past.get(i)?.[c.lines[0].key] ?? null), area: false });
       return { ...c, t, series, any: series.some((s) => s.values.some((v) => v !== null)) };
     });
   }, [d, data]);
@@ -152,11 +181,11 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
     setSaved(list);
   };
   const [naming, setNaming] = useState<string | null>(null);
-  const live = Math.abs(place.range[1] - Date.now()) < 300_000;
+  const offered = Math.abs(place.range[1] - periodAt(at, span)[1]) < 300_000;
 
   return (
     <div className="v2 hx">
-      <div className="v2-row">
+      <div className="v2-row v2-head">
         <h1 tabIndex={-1}>History</h1>
         <span className="v2-row v2-tight">
           <button className="v2-btn" onClick={() => step(-1)} disabled={trail.at === 0} aria-label="Previous view" title="Previous view">←</button>
@@ -165,8 +194,8 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
         <Segments
           label="Period"
           options={SPANS.map(([id, , label]) => ({ id: id as string, label }))}
-          value={live ? (SPANS.find(([, ms]) => Math.abs(ms - span) < 1000)?.[0] ?? null) : null}
-          onChange={(id) => visit({ range: [Date.now() - SPANS.find((s) => s[0] === id)![1], Date.now()], app })}
+          value={offered ? (SPANS.find(([, ms]) => Math.abs(ms - span) < 1000)?.[0] ?? null) : null}
+          onChange={(id) => visit({ range: periodAt(at, SPANS.find((s) => s[0] === id)![1]), app })}
         />
         <label className="hx-check">
           <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} /> Compare with the period before
@@ -193,9 +222,10 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
         {fmtRange(...view)} · {fmtDuration(view[1] - view[0])}
         {d && ` · each point covers ${fmtDuration(d.binMs)}`}
         {busy && " · reading…"}
+        {d && " · click a chart to replay that moment"}
       </p>
       {(app || saved.length > 0) && (
-        <div className="v2-row v2-tight">
+        <div className="v2-row">
           {app && <button className="v2-btn" onClick={() => visit({ range: place.range, app: null })} title="Show the whole computer again">Only {app.name} ×</button>}
           {saved.map((s, i) => (
             <span key={s.name + i} className="hx-saved">
@@ -219,7 +249,7 @@ export default function History({ from, onApp, onProject, onInsight }: HistoryPr
       {d && (
         <div className="hx-charts">
           {charts.filter((c) => c.any).map((c) => (
-            <TimeChart key={c.key} title={c.title} sub={c.sub} t={c.t} series={c.series} unit={c.unit} yMax={c.yMax} range={view} onRange={zoom} cursor={cursor} onCursor={setCursor} gapMs={d.binMs * 1.6} minSpanMs={MIN} bounds={bounds} height={130} />
+            <TimeChart key={c.key} title={c.title} sub={c.sub} t={c.t} series={c.series} unit={c.unit} yMax={c.yMax} range={view} onRange={zoom} cursor={cursor} onCursor={setCursor} gapMs={d.binMs * 1.6} minSpanMs={MIN} bounds={bounds} height={190} mark={at} onPick={replay} />
           ))}
         </div>
       )}

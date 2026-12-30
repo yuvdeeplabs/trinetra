@@ -55,7 +55,6 @@ export interface GaugeProps {
   sub?: string;
   /** what the full arc stands for, and anything else worth a tooltip */
   title?: string;
-  color?: string;
   selected?: boolean;
   shortcut?: string;
   onClick?: () => void;
@@ -63,23 +62,28 @@ export interface GaugeProps {
   tabIndex?: number;
   ref?: Ref<HTMLButtonElement>;
 }
-// 240 degrees around (40,38), radius 32
-const ARC = "M12.29 54A32 32 0 1 1 67.71 54";
-const LEN = (240 / 360) * 2 * Math.PI * 32;
+// a half circle around (79,80), radius 74: 0 on the left, full on the right
+const on = (f: number, r: number) => `${(79 - r * Math.cos(Math.PI * f)).toFixed(2)} ${(80 - r * Math.sin(Math.PI * f)).toFixed(2)}`;
+const TICKS = Array.from({ length: 21 }, (_, i) => ({ d: `M${on(i / 20, 74)}L${on(i / 20, i % 5 ? 67 : 61)}`, w: i % 5 ? 1.6 : 3 }));
 /** A small dial that is a button */
-export function Gauge({ name, value, unit, frac, sub, title, color = "var(--v2-c1)", selected, shortcut, ...btn }: GaugeProps) {
+export function Gauge({ name, value, unit, frac, sub, title, selected, shortcut, ...btn }: GaugeProps) {
   const f = frac == null ? null : Math.max(0, Math.min(1, frac));
   return (
-    <button type="button" className="v2-gauge" aria-pressed={selected} aria-keyshortcuts={shortcut} title={title} aria-label={`${name}: ${value == null ? NA_LONG : `${value} ${unit ?? ""}`}${sub ? `, ${sub}` : ""}`} {...btn}>
-      <span className="v2-gauge-dial">
-        <svg viewBox="0 0 80 60" aria-hidden="true">
-          <path d={ARC} className="v2-gauge-track" strokeDasharray={f == null ? "2 5" : undefined} />
-          {f != null && f > 0.004 && <path d={ARC} className="v2-gauge-fill" style={{ stroke: color }} strokeDasharray={`${f * LEN} 400`} />}
-        </svg>
-        <span className="v2-gauge-num">
-          {value ?? NA}
-          {value != null && unit && <small>{unit}</small>}
-        </span>
+    <button type="button" className="v2-gauge" data-na={f == null || undefined} aria-pressed={selected} aria-keyshortcuts={shortcut} title={title} aria-label={`${name}: ${value == null ? NA_LONG : `${value} ${unit ?? ""}`}${sub ? `, ${sub}` : ""}`} {...btn}>
+      <svg viewBox="0 0 158 88" aria-hidden="true">
+        <path d={`M${on(0, 74)}A74 74 0 0 1 ${on(1, 74)}`} strokeWidth="2.2" />
+        {TICKS.map((t) => (
+          <path key={t.d} d={t.d} strokeWidth={t.w} />
+        ))}
+        {f != null && (
+          <g className="v2-needle" style={{ transform: `rotate(${f * 180}deg)` }}>
+            <path d="M15 80L73 75.500L75 84.500Z" />
+          </g>
+        )}
+      </svg>
+      <span className="v2-gauge-num">
+        {value ?? NA}
+        {value != null && unit && <small>{unit}</small>}
       </span>
       <span className="v2-gauge-name">{name}</span>
       <span className="v2-gauge-sub">{sub || "\u00a0"}</span>
@@ -88,7 +92,7 @@ export function Gauge({ name, value, unit, frac, sub, title, color = "var(--v2-c
 }
 
 /** Name, bar, value. A null value draws no bar. */
-export function BarRow({ label, value, max, text, color = "var(--v2-c1)", sub, title, onClick }: { label: ReactNode; value: number | null; max: number; text: string; color?: string; sub?: ReactNode; title?: string; onClick?: () => void }) {
+export function BarRow({ label, value, max, text, color, sub, title, onClick }: { label: ReactNode; value: number | null; max: number; text: string; color?: string; sub?: ReactNode; title?: string; onClick?: () => void }) {
   return (
     <div className="v2-barrow" title={title}>
       {onClick ? (

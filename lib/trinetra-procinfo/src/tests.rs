@@ -200,3 +200,26 @@ fn live_sample_cost() {
     // generous: debug build on a loaded machine
     assert!(costs[15] < 100.0);
 }
+
+#[cfg(windows)]
+#[test]
+fn live_port_owner_and_protected_name() {
+    let me = std::process::id();
+    for bind in ["127.0.0.1:0", "[::1]:0"] {
+        let tcp = std::net::TcpListener::bind(bind).unwrap();
+        let udp = std::net::UdpSocket::bind(bind).unwrap();
+        assert_eq!(port_owner(tcp.local_addr().unwrap().port(), false), Ok(Some(me)));
+        assert_eq!(port_owner(udp.local_addr().unwrap().port(), true), Ok(Some(me)));
+    }
+    // this process may be opened, and a pid that can't exist has no name
+    assert_eq!((protected_name(me), protected_name(u32::MAX - 1)), (None, None));
+    // the RPC endpoint mapper: a protected service
+    let rpc = port_owner(135, false).unwrap().unwrap();
+    assert_eq!(protected_name(rpc).as_deref(), Some("svchost.exe"));
+    let t = Instant::now();
+    (0..20).for_each(|_| drop(protected_name(rpc)));
+    let start = t.elapsed().as_secs_f64() * 50.0;
+    let t = Instant::now();
+    (0..20).for_each(|_| drop(port_owner(135, false)));
+    println!("protected_name {start:.2} ms, port_owner {:.2} ms", t.elapsed().as_secs_f64() * 50.0);
+}

@@ -1,7 +1,6 @@
 // Tools, the fifth destination: engineering depth in three places. Usage at the top because it
 // answers most questions; Network and AI below it, each tool with what it is for in plain words.
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { formatRate } from "../api";
 import { useLivePoll } from "../glance/live";
 import { lab } from "../lab/api";
 import { useNav, type Section } from "../nav";
@@ -11,7 +10,7 @@ import { fromPreset, useUsage } from "../usage/Explorer";
 import { DIM, fmt, groupRows, measureOf, nameOf, seriesOf, type Preset, type View } from "../usage/model";
 import { tokQuery, type TokResult } from "../v2/api";
 import { fmtTokens } from "../v2/parts/fmt";
-import { liveSessions } from "./api";
+import { inDeck, liveSessions, rateText } from "./api";
 import "./tools.css";
 
 type Open = (section: Section, preset?: Preset) => void;
@@ -110,7 +109,7 @@ function AiGlance({ onOpen }: { onOpen: Open }) {
           {top.map((g) => (
             <li key={g.key}>
               <span>{g.label || "Model not stated"}</span>
-              <i style={{ width: `${(g.tok.total * 100) / max}%` }} />
+              {inDeck() ? <i><i style={{ width: `${(g.tok.total * 100) / max}%` }} /></i> : <i style={{ width: `${(g.tok.total * 100) / max}%` }} />}
               <b>{fmtTokens(g.tok.total)}</b>
             </li>
           ))}
@@ -144,7 +143,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
 
       <section aria-labelledby="tl-usage">
         <div className="tl-cat">
-          <h2 id="tl-usage" className="ey-caps">
+          <h2 id="tl-usage" className="ey-caps tl-h">
             Usage
           </h2>
           <button className="ey-link" onClick={() => onOpen("usage")}>
@@ -163,7 +162,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
       <div className="tl-cols">
         <section aria-labelledby="tl-net">
           <div className="tl-cat">
-            <h2 id="tl-net" className="ey-caps">
+            <h2 id="tl-net" className="ey-caps tl-h">
               Network
             </h2>
           </div>
@@ -171,7 +170,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
             glyph="sessions"
             name="Live Sessions"
             what="Every connection now: which app, to whom, how fast, for how long"
-            fact={active && `${active.length} active, ${formatRate(active.reduce((a, s) => a + s.rateIn + s.rateOut, 0))}`}
+            fact={active && `${active.length} active, ${rateText(active.reduce((a, s) => a + s.rateIn + s.rateOut, 0))}`}
             onClick={() => onOpen("sessions")}
           />
           <Tool
@@ -203,7 +202,7 @@ export default function Tools({ onOpen, appName }: { onOpen: Open; appName: (id:
         </section>
         <section aria-labelledby="tl-ai">
           <div className="tl-cat">
-            <h2 id="tl-ai" className="ey-caps">
+            <h2 id="tl-ai" className="ey-caps tl-h">
               AI
             </h2>
           </div>

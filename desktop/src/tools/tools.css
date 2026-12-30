@@ -1,74 +1,179 @@
-/* Tools and Live Sessions */
-.tl { max-width: 1180px; margin: 0 auto; padding: 30px 36px 60px; display: flex; flex-direction: column; gap: 34px; }
-.tl header p { margin-top: 4px; }
-.tl-cat { display: flex; align-items: baseline; gap: 22px; padding-bottom: 10px; border-bottom: 1px solid var(--ey-line); margin-bottom: 8px; }
-.tl-cat h2 { margin-right: auto; }
-.tl-glances { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 10px 48px; }
-.tl-glance { min-width: 0; padding-top: 8px; }
-.tl-glancehead { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 4px 0 10px; text-align: left; cursor: pointer; color: var(--ey-ink); font: inherit; }
-.tl-glancehead b { font-weight: 500; font-size: 14px; }
-.tl-glancehead:hover b { color: var(--ey-gold); }
-.tl-glancehead small { color: var(--ey-ink-2); font-size: 12.5px; margin-left: 7px; }
-.tl-num { font-family: var(--display); font-weight: 300; font-size: 26px; }
-.tl-none { margin: 0; min-height: 150px; display: grid; place-items: center; text-align: center; color: var(--ey-ink-2); font-size: 13px; padding: 0 30px; }
-.tl-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 34px 48px; }
-.tl-tool { display: grid; grid-template-columns: 20px 1fr; gap: 16px; align-items: start; width: calc(100% + 24px); margin: 0 -12px; padding: 12px; border: 0; border-radius: 12px; background: none; text-align: left; font: inherit; color: var(--ey-ink); cursor: pointer; }
-.tl-tool:hover { background: rgba(255, 255, 255, 0.03); }
-.tl-tool:focus-visible, .tl-glancehead:focus-visible { outline: 1.5px solid var(--ey-gold); outline-offset: -2px; }
-.tl-tool svg { margin-top: 1px; fill: none; stroke: var(--ey-ink-2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.tl-tool:hover svg { stroke: var(--ey-gold); }
-.tl-tool b { display: block; font-weight: 500; font-size: 14.5px; }
-.tl-tool small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--ey-ink-2); }
-.tl-tool em { display: block; margin-top: 4px; font-style: normal; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ey-gold); }
-.tl-look { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 10px 36px; }
-.tl-look input { flex: 1; min-width: 200px; max-width: 320px; }
-.tl-look button:disabled { opacity: 0.4; cursor: default; }
-.tl-look small { flex-basis: 100%; color: var(--ey-gold); font-size: 12px; }
+/* Tools and Live Sessions, twice: as the network-only build has always shown them, and in the AI
+   build's shell. :where() keeps the first set's weight what it was. */
+:where(:root:not([data-shell="deck"])) .tl { max-width: 1180px; margin: 0 auto; padding: 30px 36px 60px; display: flex; flex-direction: column; gap: 34px; }
+:where(:root:not([data-shell="deck"])) .tl header p { margin-top: 4px; }
+:where(:root:not([data-shell="deck"])) .tl-cat { display: flex; align-items: baseline; gap: 22px; padding-bottom: 10px; border-bottom: 1px solid var(--ey-line); margin-bottom: 8px; }
+:where(:root:not([data-shell="deck"])) .tl-cat h2 { margin-right: auto; }
+:where(:root:not([data-shell="deck"])) .tl-glances { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 10px 48px; }
+:where(:root:not([data-shell="deck"])) .tl-glance { min-width: 0; padding-top: 8px; }
+:where(:root:not([data-shell="deck"])) .tl-glancehead { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 4px 0 10px; text-align: left; cursor: pointer; color: var(--ey-ink); font: inherit; }
+:where(:root:not([data-shell="deck"])) .tl-glancehead b { font-weight: 500; font-size: 14px; }
+:where(:root:not([data-shell="deck"])) .tl-glancehead:hover b { color: var(--ey-gold); }
+:where(:root:not([data-shell="deck"])) .tl-glancehead small { color: var(--ey-ink-2); font-size: 12.5px; margin-left: 7px; }
+:where(:root:not([data-shell="deck"])) .tl-num { font-family: var(--display); font-weight: 300; font-size: 26px; }
+:where(:root:not([data-shell="deck"])) .tl-none { margin: 0; min-height: 150px; display: grid; place-items: center; text-align: center; color: var(--ey-ink-2); font-size: 13px; padding: 0 30px; }
+:where(:root:not([data-shell="deck"])) .tl-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 34px 48px; }
+:where(:root:not([data-shell="deck"])) .tl-tool { display: grid; grid-template-columns: 20px 1fr; gap: 16px; align-items: start; width: calc(100% + 24px); margin: 0 -12px; padding: 12px; border: 0; border-radius: 12px; background: none; text-align: left; font: inherit; color: var(--ey-ink); cursor: pointer; }
+:where(:root:not([data-shell="deck"])) .tl-tool:hover { background: rgba(255, 255, 255, 0.03); }
+:where(:root:not([data-shell="deck"])) .tl-tool:focus-visible, :where(:root:not([data-shell="deck"])) .tl-glancehead:focus-visible { outline: 1.5px solid var(--ey-gold); outline-offset: -2px; }
+:where(:root:not([data-shell="deck"])) .tl-tool svg { margin-top: 1px; fill: none; stroke: var(--ey-ink-2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:where(:root:not([data-shell="deck"])) .tl-tool:hover svg { stroke: var(--ey-gold); }
+:where(:root:not([data-shell="deck"])) .tl-tool b { display: block; font-weight: 500; font-size: 14.5px; }
+:where(:root:not([data-shell="deck"])) .tl-tool small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .tl-tool em { display: block; margin-top: 4px; font-style: normal; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ey-gold); }
+:where(:root:not([data-shell="deck"])) .tl-look { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 10px 36px; }
+:where(:root:not([data-shell="deck"])) .tl-look input { flex: 1; min-width: 200px; max-width: 320px; }
+:where(:root:not([data-shell="deck"])) .tl-look button:disabled { opacity: 0.4; cursor: default; }
+:where(:root:not([data-shell="deck"])) .tl-look small { flex-basis: 100%; color: var(--ey-gold); font-size: 12px; }
 
-.lx { max-width: 1320px; }
-.lx-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
-.lx-bar select { max-width: 190px; }
-.lx-search { flex: 1 1 230px; max-width: 340px; }
-.lx-main.split { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 30px; align-items: start; }
-.lx-main .ux-tablewrap { margin-top: 0; }
-.lx-table tbody tr { cursor: pointer; }
-.lx-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
-.lx-table tbody tr.on { background: rgba(238, 194, 126, 0.07); }
-.lx-table tr.quiet td { color: var(--ey-ink-2); }
-.lx-table td { padding-top: 8px; padding-bottom: 8px; }
-.lx-table th:last-child, .lx-table td:last-child { padding-right: 4px; }
-.lx-app { display: flex; align-items: center; gap: 10px; max-width: 220px; }
-.lx-app img, .lx-noicon { width: 16px; height: 16px; flex: none; }
-.lx-noicon { border-radius: 5px; background: rgba(233, 237, 244, 0.08); }
-.lx-app button { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lx-to { max-width: 270px; overflow: hidden; text-overflow: ellipsis; }
-.lx-table .mono { font-family: var(--mono, "Cascadia Mono", Consolas, monospace); font-size: 12px; color: var(--ey-ink-2); }
-.lx-down + .lx-up { margin-left: 6px; }
-.lx-up { color: var(--ey-ink-2); }
-.lx-detail { position: sticky; top: 16px; max-height: calc(100vh - 90px); overflow: auto; padding: 20px 20px 12px; border-radius: 18px; border: 1px solid var(--ey-line); background: linear-gradient(180deg, rgba(20, 27, 46, 0.55), rgba(10, 14, 24, 0.35)); }
-.lx-detail header { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
-.lx-detail h2 { font-family: var(--display); font-weight: 400; font-size: 18px; margin: 6px 0 2px; overflow-wrap: anywhere; }
-.lx-detail dl { margin: 14px 0; display: grid; gap: 8px; font-size: 13px; }
-.lx-detail dl > div { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; }
-.lx-detail dt { color: var(--ey-ink-2); }
-.lx-detail dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.lx-detail dd small { display: block; color: var(--ey-ink-2); font-size: 11.5px; }
-.lx-detail .unk { color: var(--ey-ink-2); }
-.lx-detail nav { border-top: 1px solid var(--ey-line); padding-top: 8px; display: flex; flex-direction: column; }
-.lx-detail nav button { border: 0; background: none; text-align: left; padding: 7px 0; font: inherit; font-size: 13px; color: var(--ey-gold); cursor: pointer; }
-.lx-detail nav button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.lx-detail nav small { display: block; color: var(--ey-ink-2); font-size: 11.5px; line-height: 1.4; }
+:where(:root:not([data-shell="deck"])) .lx { max-width: 1320px; }
+:where(:root:not([data-shell="deck"])) .lx-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+:where(:root:not([data-shell="deck"])) .lx-bar select { max-width: 190px; }
+:where(:root:not([data-shell="deck"])) .lx-search { flex: 1 1 230px; max-width: 340px; }
+:where(:root:not([data-shell="deck"])) .lx-main.split { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 30px; align-items: start; }
+:where(:root:not([data-shell="deck"])) .lx-main .ux-tablewrap { margin-top: 0; }
+:where(:root:not([data-shell="deck"])) .lx-table tbody tr { cursor: pointer; }
+:where(:root:not([data-shell="deck"])) .lx-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+:where(:root:not([data-shell="deck"])) .lx-table tbody tr.on { background: rgba(238, 194, 126, 0.07); }
+:where(:root:not([data-shell="deck"])) .lx-table tr.quiet td { color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .lx-table td { padding-top: 8px; padding-bottom: 8px; }
+:where(:root:not([data-shell="deck"])) .lx-table th:last-child, :where(:root:not([data-shell="deck"])) .lx-table td:last-child { padding-right: 4px; }
+:where(:root:not([data-shell="deck"])) .lx-app { display: flex; align-items: center; gap: 10px; max-width: 220px; }
+:where(:root:not([data-shell="deck"])) .lx-app img, :where(:root:not([data-shell="deck"])) .lx-noicon { width: 16px; height: 16px; flex: none; }
+:where(:root:not([data-shell="deck"])) .lx-noicon { border-radius: 5px; background: rgba(233, 237, 244, 0.08); }
+:where(:root:not([data-shell="deck"])) .lx-app button { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(:root:not([data-shell="deck"])) .lx-to { max-width: 270px; overflow: hidden; text-overflow: ellipsis; }
+:where(:root:not([data-shell="deck"])) .lx-table .mono { font-family: var(--mono, "Cascadia Mono", Consolas, monospace); font-size: 12px; color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .lx-down + .lx-up { margin-left: 6px; }
+:where(:root:not([data-shell="deck"])) .lx-up { color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .lx-detail { position: sticky; top: 16px; max-height: calc(100vh - 90px); overflow: auto; padding: 20px 20px 12px; border-radius: 18px; border: 1px solid var(--ey-line); background: linear-gradient(180deg, rgba(20, 27, 46, 0.55), rgba(10, 14, 24, 0.35)); }
+:where(:root:not([data-shell="deck"])) .lx-detail header { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+:where(:root:not([data-shell="deck"])) .lx-detail h2 { font-family: var(--display); font-weight: 400; font-size: 18px; margin: 6px 0 2px; overflow-wrap: anywhere; }
+:where(:root:not([data-shell="deck"])) .lx-detail dl { margin: 14px 0; display: grid; gap: 8px; font-size: 13px; }
+:where(:root:not([data-shell="deck"])) .lx-detail dl > div { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; }
+:where(:root:not([data-shell="deck"])) .lx-detail dt { color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .lx-detail dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+:where(:root:not([data-shell="deck"])) .lx-detail dd small { display: block; color: var(--ey-ink-2); font-size: 11.5px; }
+:where(:root:not([data-shell="deck"])) .lx-detail .unk { color: var(--ey-ink-2); }
+:where(:root:not([data-shell="deck"])) .lx-detail nav { border-top: 1px solid var(--ey-line); padding-top: 8px; display: flex; flex-direction: column; }
+:where(:root:not([data-shell="deck"])) .lx-detail nav button { border: 0; background: none; text-align: left; padding: 7px 0; font: inherit; font-size: 13px; color: var(--ey-gold); cursor: pointer; }
+:where(:root:not([data-shell="deck"])) .lx-detail nav button:hover { text-decoration: underline; text-underline-offset: 3px; }
+:where(:root:not([data-shell="deck"])) .lx-detail nav small { display: block; color: var(--ey-ink-2); font-size: 11.5px; line-height: 1.4; }
 @media (max-width: 1240px) {
-  .lx-main.split { grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; }
+  :where(:root:not([data-shell="deck"])) .lx-main.split { grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; }
   /* beside the open panel, which has them */
-  .lx-main.split th:nth-child(3), .lx-main.split td:nth-child(3), .lx-main.split th:last-child, .lx-main.split td:last-child { display: none; }
-  .lx-main.split .lx-app { max-width: 170px; }
-  .lx-main.split .lx-to { max-width: 190px; }
+  :where(:root:not([data-shell="deck"])) .lx-main.split th:nth-child(3), :where(:root:not([data-shell="deck"])) .lx-main.split td:nth-child(3), :where(:root:not([data-shell="deck"])) .lx-main.split th:last-child, :where(:root:not([data-shell="deck"])) .lx-main.split td:last-child { display: none; }
+  :where(:root:not([data-shell="deck"])) .lx-main.split .lx-app { max-width: 170px; }
+  :where(:root:not([data-shell="deck"])) .lx-main.split .lx-to { max-width: 190px; }
 }
-@media (max-width: 880px) { .lx-main.split { grid-template-columns: 1fr; } .lx-detail { position: static; order: -1; max-height: none; } }
-@media (max-width: 760px) { .tl { padding: 20px 16px 40px; } .tl-cols, .tl-glances { grid-template-columns: 1fr; } }
+@media (max-width: 880px) { :where(:root:not([data-shell="deck"])) .lx-main.split { grid-template-columns: 1fr; } :where(:root:not([data-shell="deck"])) .lx-detail { position: static; order: -1; max-height: none; } }
+@media (max-width: 760px) { :where(:root:not([data-shell="deck"])) .tl { padding: 20px 16px 40px; } :where(:root:not([data-shell="deck"])) .tl-cols, :where(:root:not([data-shell="deck"])) .tl-glances { grid-template-columns: 1fr; } }
 
-.tl-models { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
-.tl-models li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
-.tl-models span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-models i { grid-row: 2; grid-column: 1 / -1; height: 6px; min-width: 2px; border-radius: 3px; background: var(--v2-c3, #4fa88b); }
+:where(:root:not([data-shell="deck"])) .tl-models { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
+:where(:root:not([data-shell="deck"])) .tl-models li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+:where(:root:not([data-shell="deck"])) .tl-models span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(:root:not([data-shell="deck"])) .tl-models i { grid-row: 2; grid-column: 1 / -1; height: 6px; min-width: 2px; border-radius: 3px; background: var(--v2-c3, #4fa88b); }
+
+/* ---- the AI build: lengths in --u, text in em of 20 units ---- */
+:root[data-shell="deck"] .tl, :root[data-shell="deck"] .lx { display: flex; flex-direction: column; gap: calc(28 * var(--u)); font-size: max(13px, calc(20 * var(--u))); letter-spacing: 0.02em; }
+:root[data-shell="deck"] .dk-page > .tl, :root[data-shell="deck"] .dk-page > .lx { max-width: none; margin: 0; padding: 0; }
+:root[data-shell="deck"] .tl button, :root[data-shell="deck"] .lx button, :root[data-shell="deck"] .tl input, :root[data-shell="deck"] .lx input, :root[data-shell="deck"] .lx select { letter-spacing: inherit; }
+:root[data-shell="deck"] .tl > header, :root[data-shell="deck"] .lx > .ux-head { padding-bottom: calc(10 * var(--u)); border-bottom: 1px solid var(--rule); }
+:root[data-shell="deck"] .tl > header h1, :root[data-shell="deck"] .lx .ux-head h1 { font: 600 1.45em/1.2 var(--deck-title); letter-spacing: 0.035em; }
+:root[data-shell="deck"] .tl header p, :root[data-shell="deck"] .lx .ux-head p { margin-top: calc(4 * var(--u)); }
+:root[data-shell="deck"] :is(.tl, .lx) :is(.ey-muted, .ey-link, .ey-check) { font-size: 1em; }
+:root[data-shell="deck"] :is(.tl, .lx) .ey-link { color: var(--sun); opacity: 1; }
+:root[data-shell="deck"] .tl-cat { display: flex; align-items: baseline; gap: calc(26 * var(--u)); padding-bottom: calc(6 * var(--u)); border-bottom: 1px solid var(--rule); margin-bottom: calc(8 * var(--u)); }
+:root[data-shell="deck"] .tl .tl-h { margin: 0 auto 0 0; color: var(--ivory); font: 600 1.25em/1.25 var(--deck-title); letter-spacing: 0.03em; text-transform: none; opacity: 1; }
+:root[data-shell="deck"] .tl-glances, :root[data-shell="deck"] .tl-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(560 * var(--u))), 1fr)); gap: calc(26 * var(--u)) calc(44 * var(--u)); }
+:root[data-shell="deck"] .tl-glance { min-width: 0; padding-top: calc(6 * var(--u)); }
+:root[data-shell="deck"] .tl-glancehead { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: calc(4 * var(--u)) 0 calc(10 * var(--u)); text-align: left; cursor: pointer; color: var(--ivory); font: inherit; }
+:root[data-shell="deck"] .tl-glancehead b { font-weight: 600; }
+:root[data-shell="deck"] .tl-glancehead:hover b { color: var(--sun); }
+:root[data-shell="deck"] .tl-glancehead small { color: var(--ivory-2); font-size: 0.9em; margin-left: calc(10 * var(--u)); }
+:root[data-shell="deck"] .tl-num { color: #fbf5c9; font-weight: 600; font-size: 1.9em; line-height: 1.1; letter-spacing: 0.04em; }
+:root[data-shell="deck"] .tl .ux-chart text { fill: var(--ivory); }
+:root[data-shell="deck"] .tl .ux-grid { stroke: rgba(38, 190, 150, 0.62); stroke-dasharray: 2 4; }
+:root[data-shell="deck"] .tl .ux-base { stroke: #dff5ec; }
+:root[data-shell="deck"] .tl .ux-legend { font-size: 0.9em; color: var(--ivory); }
+:root[data-shell="deck"] .tl .ux-tip { border: max(1px, calc(1.6 * var(--u))) solid #bfe9dc; border-radius: calc(10 * var(--u)); background: #020b0c; }
+:root[data-shell="deck"] .tl-none { margin: 0; min-height: calc(180 * var(--u)); display: grid; place-items: center; text-align: center; color: var(--ivory-2); padding: 0 calc(36 * var(--u)); }
+:root[data-shell="deck"] .tl-tool { display: grid; grid-template-columns: calc(28 * var(--u)) 1fr; gap: calc(20 * var(--u)); align-items: start; width: 100%; padding: calc(12 * var(--u)) calc(10 * var(--u)); border: 0; border-bottom: 1px solid var(--divider); background: none; text-align: left; font: inherit; color: var(--ivory); cursor: pointer; }
+:root[data-shell="deck"] .tl-tool:hover { background: var(--navy-hover); }
+:root[data-shell="deck"] .tl-tool:focus-visible, :root[data-shell="deck"] .tl-glancehead:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+:root[data-shell="deck"] .tl-tool svg { width: calc(28 * var(--u)); height: auto; min-width: 18px; margin-top: 1px; fill: none; stroke: var(--mint); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-shell="deck"] .tl-tool:hover svg { stroke: var(--sun); }
+:root[data-shell="deck"] .tl-tool b { display: block; font-weight: 600; font-size: 1.05em; }
+:root[data-shell="deck"] .tl-tool small { display: block; margin-top: 2px; font-size: 0.92em; line-height: 1.4; color: var(--ivory-2); }
+:root[data-shell="deck"] .tl-tool em { display: block; margin-top: 4px; font-style: normal; font-size: 0.92em; font-variant-numeric: tabular-nums; color: var(--green); }
+:root[data-shell="deck"] .tl-look { display: flex; flex-wrap: wrap; gap: calc(10 * var(--u)); padding: calc(10 * var(--u)) 0 calc(14 * var(--u)) calc(58 * var(--u)); border-bottom: 1px solid var(--divider); }
+:root[data-shell="deck"] .tl .tl-look input, :root[data-shell="deck"] .lx select, :root[data-shell="deck"] .lx .lx-search { height: auto; padding: calc(4 * var(--u)) calc(12 * var(--u)); border: max(1px, calc(1.5 * var(--u))) solid var(--teal); border-radius: calc(6 * var(--u)); background-color: #041213; color: var(--ivory); font: inherit; letter-spacing: inherit; }
+:root[data-shell="deck"] .tl .tl-look input { flex: 1; min-width: 200px; max-width: 24em; }
+:root[data-shell="deck"] .tl .tl-look button { padding: calc(4 * var(--u)) calc(14 * var(--u)); border: max(1px, calc(1.5 * var(--u))) solid var(--teal); border-radius: calc(6 * var(--u)); background: #041213; color: inherit; font: inherit; }
+:root[data-shell="deck"] .tl .tl-look button:hover:not(:disabled) { border-color: var(--amber); }
+:root[data-shell="deck"] .tl-look button:disabled { opacity: 0.45; cursor: default; }
+:root[data-shell="deck"] .tl-look small { flex-basis: 100%; color: var(--amber); font-size: 0.92em; }
+:root[data-shell="deck"] :is(.tl, .lx) :is(input, select):focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+:root[data-shell="deck"] .lx-bar { display: flex; flex-wrap: wrap; gap: calc(10 * var(--u)) calc(16 * var(--u)); align-items: center; }
+:root[data-shell="deck"] .lx-bar select { max-width: 12em; }
+:root[data-shell="deck"] .lx select option { background: #041213; }
+:root[data-shell="deck"] .lx-search { flex: 1 1 15em; max-width: 22em; }
+:root[data-shell="deck"] .lx .ey-check { color: var(--ivory); }
+:root[data-shell="deck"] .lx .ey-check input { width: 1em; height: 1em; min-width: 15px; min-height: 15px; margin: 0; accent-color: var(--amber); }
+:root[data-shell="deck"] .lx .ey-seg { gap: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+:root[data-shell="deck"] .lx .ey-seg button { padding: calc(3 * var(--u)) calc(13 * var(--u)) calc(4 * var(--u)); border: max(1px, calc(1.5 * var(--u))) solid var(--edge); border-radius: calc(5 * var(--u)); color: var(--ivory); font-size: 1em; }
+:root[data-shell="deck"] .lx .ey-seg button + button { margin-left: -1px; }
+:root[data-shell="deck"] .lx .ey-seg button:hover { background: var(--navy-hover); }
+:root[data-shell="deck"] .lx .ey-seg button[aria-pressed="true"] { position: relative; z-index: 1; border-color: var(--amber); background: #171203; color: #ffe08a; box-shadow: 0 0 calc(5 * var(--u)) rgba(252, 174, 1, 0.5); }
+:root[data-shell="deck"] .lx-main.split { display: grid; grid-template-columns: minmax(0, 1fr) calc(440 * var(--u)); gap: calc(30 * var(--u)); align-items: start; }
+:root[data-shell="deck"] .lx-main .ux-tablewrap { margin-top: 0; }
+:root[data-shell="deck"] .lx .lx-table { font-size: 1.06em; }
+:root[data-shell="deck"] .lx .lx-table th { padding: 0 calc(16 * var(--u)) 0 0; border-bottom-color: var(--rule); color: var(--ivory); font-size: 1em; font-weight: 500; line-height: calc(35 * var(--u)); }
+:root[data-shell="deck"] .lx-table th i { display: inline-block; margin-left: 0.4em; font-size: 0.68em; font-style: normal; transform: scaleX(1.25); }
+:root[data-shell="deck"] .lx-table th[aria-sort] i { color: var(--amber); }
+:root[data-shell="deck"] .lx-table tbody tr { cursor: pointer; }
+:root[data-shell="deck"] .lx .lx-table tbody tr:hover { background: var(--navy-hover); }
+:root[data-shell="deck"] .lx .lx-table tbody tr.on { background: #171203; }
+:root[data-shell="deck"] .lx-table tr.quiet td { color: var(--ivory-2); }
+:root[data-shell="deck"] .lx .lx-table td { height: calc(35.2 * var(--u)); padding: calc(3 * var(--u)) calc(16 * var(--u)) calc(3 * var(--u)) 0; border-bottom-color: var(--v2-line); }
+:root[data-shell="deck"] .lx-table tr:not(.quiet) td.n { color: #8cf6ae; }
+:root[data-shell="deck"] .lx .lx-table .unk { color: var(--ivory-2); }
+:root[data-shell="deck"] .lx-table th:last-child, :root[data-shell="deck"] .lx-table td:last-child { padding-right: 4px; }
+:root[data-shell="deck"] .lx-app { display: flex; align-items: center; gap: calc(16 * var(--u)); max-width: calc(320 * var(--u)); }
+:root[data-shell="deck"] .lx-app img, :root[data-shell="deck"] .lx-noicon { width: calc(29 * var(--u)); height: calc(29 * var(--u)); flex: none; object-fit: contain; }
+:root[data-shell="deck"] .lx-noicon { border-radius: calc(7 * var(--u)); background: #12403f; }
+:root[data-shell="deck"] .lx-app button { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-shell="deck"] .lx-to { max-width: calc(360 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
+:root[data-shell="deck"] .lx-table .mono { font-family: var(--mono, "Cascadia Mono", Consolas, monospace); font-size: 0.86em; letter-spacing: 0; color: var(--ivory-2); }
+:root[data-shell="deck"] .lx-down + .lx-up { margin-left: 6px; }
+:root[data-shell="deck"] .lx-table .lx-up { color: #f7e27d; }
+:root[data-shell="deck"] .lx .ux-empty, :root[data-shell="deck"] .lx .ux-notes { font-size: 1em; }
+:root[data-shell="deck"] .lx-detail { position: sticky; top: 0; padding: calc(2 * var(--u)) 0 0 calc(24 * var(--u)); border-left: 1px solid var(--rule); }
+:root[data-shell="deck"] .lx-detail header { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+:root[data-shell="deck"] .lx .ey-caps { color: var(--amber); font-size: 0.92em; letter-spacing: 0.03em; text-transform: none; }
+:root[data-shell="deck"] .lx-detail h2 { font: 600 1.25em/1.25 var(--deck-title); letter-spacing: 0.03em; margin: calc(5 * var(--u)) 0 calc(3 * var(--u)); overflow-wrap: anywhere; }
+:root[data-shell="deck"] .lx-detail dl { margin: calc(16 * var(--u)) 0; display: grid; gap: calc(9 * var(--u)); }
+:root[data-shell="deck"] .lx-detail dl > div { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); gap: calc(12 * var(--u)); }
+:root[data-shell="deck"] .lx-detail dt { color: var(--ivory-2); }
+:root[data-shell="deck"] .lx-detail dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+:root[data-shell="deck"] .lx-detail dd small { display: block; color: var(--ivory-2); font-size: 0.88em; }
+:root[data-shell="deck"] .lx-detail .unk { color: var(--ivory-2); }
+:root[data-shell="deck"] .lx-detail nav { border-top: 1px solid var(--rule); padding-top: calc(8 * var(--u)); display: flex; flex-direction: column; }
+:root[data-shell="deck"] .lx-detail nav button { border: 0; background: none; text-align: left; padding: calc(8 * var(--u)) 0; font: inherit; color: var(--sun); cursor: pointer; }
+:root[data-shell="deck"] .lx-detail nav button:hover { text-decoration: underline; text-underline-offset: 3px; }
+:root[data-shell="deck"] .lx-detail nav small { display: block; color: var(--ivory-2); font-size: 0.88em; line-height: 1.4; }
+/* beside the open panel, which has them */
+:root[data-shell="deck"] .lx-main.split th:nth-child(3), :root[data-shell="deck"] .lx-main.split td:nth-child(3), :root[data-shell="deck"] .lx-main.split th:last-child, :root[data-shell="deck"] .lx-main.split td:last-child { display: none; }
+:root[data-shell="deck"] .lx-main.split .lx-app { max-width: calc(250 * var(--u)); }
+:root[data-shell="deck"] .lx-main.split .lx-to { max-width: calc(270 * var(--u)); }
+@media (max-width: 880px) { :root[data-shell="deck"] .lx-main.split { grid-template-columns: 1fr; } :root[data-shell="deck"] .lx-detail { position: static; order: -1; padding: 0 0 12px; border-left: 0; border-bottom: 1px solid var(--rule); } }
+@media (max-width: 760px) { :root[data-shell="deck"] .tl-cols, :root[data-shell="deck"] .tl-glances { grid-template-columns: 1fr; } }
+
+:root[data-shell="deck"] .tl-models { list-style: none; margin: calc(12 * var(--u)) 0 0; padding: 0; display: grid; }
+:root[data-shell="deck"] .tl-models li { display: grid; grid-template-columns: 11em minmax(0, 1fr) 4em; align-items: center; gap: calc(12 * var(--u)); min-height: calc(38 * var(--u)); }
+:root[data-shell="deck"] .tl-models span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-shell="deck"] .tl-models b { text-align: right; font-weight: 500; }
+:root[data-shell="deck"] .tl-models li > i { height: calc(19 * var(--u)); border: max(1px, calc(1.4 * var(--u))) solid #44807c; border-radius: calc(4 * var(--u)); background: var(--v2-track, #1b3738); overflow: hidden; }
+:root[data-shell="deck"] .tl-models li > i > i { display: block; height: 100%; background: linear-gradient(#97ffbd, #7df3a4); }
+@media (forced-colors: active) { :root[data-shell="deck"] .tl-models li > i > i { forced-color-adjust: none; } }

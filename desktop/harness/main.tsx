@@ -148,23 +148,7 @@ if (q.get("ovl") || q.get("font") || q.get("panel")) {
   localStorage.setItem("trinetra.live.v1", JSON.stringify(cur));
 } else localStorage.removeItem("trinetra.live.v1");
 const root = createRoot(document.getElementById("root")!);
-if (view === "simple") {
-  // the simplified product prototype; Explore opens the real pages that have fixtures
-  const { default: Simple } = await import("../src/simple/Simple");
-  const { default: Mosaic } = await import("../src/mosaic/Mosaic");
-  const { default: Traces } = await import("../src/pulse/Traces");
-  const { default: Pulse } = await import("../src/pulse/Pulse");
-  const nav2 = nav;
-  const render = (id: string) =>
-    id === "mosaic" ? <Mosaic appName={(x) => x} /> : id === "traces" ? <Traces appName={(x) => x} /> : id === "pulse" ? <Pulse appName={(x) => x} /> : <p className="sm-placeholder">The existing {id} page opens here unchanged (not in the fixtures harness).</p>;
-  root.render(
-    <NavContext.Provider value={nav2}>
-      <FocusContext.Provider value={{ focus: EMPTY_FOCUS, set: () => {}, clear: () => {} }}>
-        <Simple appName={(x) => x} render={render} />
-      </FocusContext.Provider>
-    </NavContext.Provider>,
-  );
-} else if (view === "halo") {
+if (view === "halo") {
   const { default: Halo } = await import("../src/halo/Halo");
   document.body.style.background = "#05070d";
   root.render(<div style={{ padding: 28 }}><Halo onDetail={() => {}} /></div>);

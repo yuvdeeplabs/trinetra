@@ -11,7 +11,7 @@ type Answer = Result<Value, String>;
 mod imp {
     use super::{Answer, Monitor, Value};
     use serde::de::DeserializeOwned;
-    use trinetra_core::backend::ai::{files, gateway, insights, system, tokens};
+    use trinetra_core::backend::ai::{files, gateway, insights, replay, system, tokens};
 
     fn out(v: impl serde::Serialize) -> Answer {
         serde_json::to_value(v).map_err(|e| e.to_string())
@@ -37,8 +37,14 @@ mod imp {
             "tokens_session" => out(tokens::query::session(&need("id")?)?),
             "tokens_budget" => out(tokens::budget(arg(a["set"].clone())?)?),
             "system_now" => out(m.system_now(a["sinceMs"].as_i64().unwrap_or(0))),
+            "app_icon" => out(system::icon(&need("id")?).map(|i| {
+                use base64::Engine as _;
+                format!("data:{};base64,{}", i.mime, base64::engine::general_purpose::STANDARD.encode(&i.bytes))
+            })),
             "app_explore" => out(m.app_explore(&need("id")?, span()?.from_ms, span()?.to_ms)?),
             "history_explore" => out(m.history_explore(&arg::<system::HistoryQuery>(a["query"].clone())?)?),
+            "traffic_series" => out(m.traffic_series(&arg::<replay::SeriesQuery>(a["query"].clone())?)?),
+            "moment" => out(m.moment(a["tMs"].as_i64().ok_or("missing tMs")?, a["stepMs"].as_i64().unwrap_or(1000))),
             "insights_list" => out(m.insights(span()?.from_ms, span()?.to_ms)?),
             "insights_prefs" => out(insights::prefs(arg(a["set"].clone())?)?),
             "insights_dismiss" => out(insights::dismiss(&need("id")?, a["always"].as_bool().unwrap_or(false))?),

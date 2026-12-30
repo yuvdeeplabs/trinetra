@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useLivePoll } from "../../glance/live";
 import { tokSession, type AgentRow, type SessionDetail, type TokCall } from "../api";
+import { useReplay } from "../deck/replay";
 import { BarRow, Empty, Evidence, Segments, Table, fmtRange, type Column as Col } from "../parts";
 import { count, day, duration, pct, time, tokens, usd, when } from "./format";
 import { CATS, cachedShare, groupName, known, projectName, sessionName, share, sourceName, value } from "./model";
@@ -27,14 +28,16 @@ const agentName = (a: { id: string; type?: string | null } | undefined, id: stri
 function Detail({ d, onApp }: { d: SessionDetail; onApp: (id: string) => void }) {
   const { row, agents } = d;
   const t = row.tok;
+  const { at } = useReplay();
   return (
     <>
       <header className="tk-sess">
-        <h1>{sessionName(row)}</h1>
+        <h1 tabIndex={-1}>{sessionName(row)}</h1>
         <p className="v2-dim">
           <button className="v2-link" onClick={() => onApp(row.app)}>{row.app}</button>
           {" · "}{row.project ? <span title={row.project}>{projectName(row.project)}</span> : "Project not stated"} · {row.model ?? "Model not stated"} · {fmtRange(row.firstMs, row.lastMs)} ({duration(row.lastMs - row.firstMs)})
         </p>
+        {at != null && row.lastMs > at && <p className="v2-dim">The whole session is shown, with what came after the replayed moment.</p>}
       </header>
       <section className="tk-totals" aria-label="Totals">
         <div className="tk-figures">
@@ -121,7 +124,7 @@ function Growth({ d }: { d: SessionDetail }) {
       </div>
       {known.length ? (
         <>
-          <StackChart label="Tokens of each call: context by category, and output on top" series={SERIES.map((s, k) => ({ ...s, name: hidden.has(CATS[k].id) ? `${s.name} (hidden)` : s.name }))} columns={columns} xTicks={xTicks} format={tokens} height={210} />
+          <StackChart label="Tokens of each call: context by category, and output on top" series={SERIES.map((s, k) => ({ ...s, name: hidden.has(CATS[k].id) ? `${s.name} (hidden)` : s.name }))} columns={columns} xTicks={xTicks} format={tokens} height={290} />
           <p className="v2-dim">
             Each step is one call, in order; the labels mark the first call of a day. First context {tokens(known[0].context)}, last {tokens(known.at(-1)!.context)}, largest {tokens(known.reduce((m, c) => Math.max(m, c.context!), 0))}.
             {thin && ` ${count(d.calls.length)} of ${count(d.callsTotal)} calls are drawn, evenly spaced.`}
@@ -174,7 +177,7 @@ function Agents({ agents, total }: { agents: AgentRow[]; total: number | null })
   const cols: Col<AgentRow>[] = [
     { key: "name", label: "Agent", value: (a) => groupName(a.type ?? "", a.id), render: (a) => <span className="tk-name" title={a.id}>{a.type ?? (a.parent == null ? "Main conversation" : "Type not stated")} {a.type !== a.id && a.parent != null && <span className="v2-dim">{a.id.slice(0, 8)}</span>}</span> },
     { key: "tokens", label: "Tokens", align: "right", value: (a) => value(a.tok, "total"), render: (a) => tokens(a.tok.total) },
-    { key: "bar", label: "Share", value: (a) => share(value(a.tok, "total"), total), width: "24%", align: "left", render: (a) => <span className="tk-share"><span className="v2-bar"><i style={{ width: `${(a.tok.total / max) * 100}%`, background: "var(--v2-c1)" }} /></span>{pct(share(a.tok.total, total))}</span> },
+    { key: "bar", label: "Share", value: (a) => share(value(a.tok, "total"), total), width: "24%", align: "left", render: (a) => <span className="tk-share"><span className="v2-bar"><i style={{ width: `${(a.tok.total / max) * 100}%` }} /></span>{pct(share(a.tok.total, total))}</span> },
     { key: "calls", label: "Calls", value: (a) => a.tok.calls, render: (a) => count(a.tok.calls) },
     { key: "output", label: "Output", align: "right", value: (a) => value(a.tok, "output"), render: (a) => tokens(a.tok.output) },
     { key: "value", label: "API-equiv.", align: "right", value: (a) => a.tok.apiEquivUsd, render: (a) => usd(a.tok.apiEquivUsd) },
@@ -269,7 +272,7 @@ function Calls({ d }: { d: SessionDetail }) {
         <button className="v2-btn" disabled={p === 0} onClick={() => setPage(p - 1)} aria-label="Previous page">←</button>
         <button className="v2-btn" disabled={p >= pages - 1} onClick={() => setPage(p + 1)} aria-label="Next page">→</button>
       </div>
-      <Table label="Calls" rows={rows} rowKey={(r) => r.c.id} columns={cols.filter((x) => !!x)} defaultSort={NONE} maxHeight={420} empty={<Empty compact title="No calls recorded" />} />
+      <Table label="Calls" rows={rows} rowKey={(r) => r.c.id} columns={cols.filter((x) => !!x)} defaultSort={NONE} maxHeight="calc(620 * var(--u))" empty={<Empty compact title="No calls recorded" />} />
     </section>
   );
 }

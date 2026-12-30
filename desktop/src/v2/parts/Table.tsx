@@ -130,7 +130,7 @@ export function Table<R>({ label, rows, rowKey, columns, defaultSort, onRow, sel
                     ) : (
                       <button title={c.title} onClick={() => setSort({ key: c.key, dir: on ? (sort.dir === "asc" ? "desc" : "asc") : numeric(c) ? "desc" : "asc" })}>
                         {c.label}
-                        <i aria-hidden="true">{on ? (sort.dir === "asc" ? "▲" : "▼") : ""}</i>
+                        {(on || numeric(c)) && <i aria-hidden="true">{on && sort.dir === "asc" ? "▲" : "▼"}</i>}
                       </button>
                     )}
                   </th>
@@ -154,7 +154,7 @@ export function Table<R>({ label, rows, rowKey, columns, defaultSort, onRow, sel
                   {columns.map((c, j) => {
                     const v = c.value(row);
                     return (
-                      <td key={c.key} data-num={numeric(c) || undefined} data-sorted={c.key === sort.key || undefined} style={j === 0 && depth ? { paddingLeft: 10 + Math.min(depth, 8) * 16 } : undefined}>
+                      <td key={c.key} data-num={numeric(c) || undefined} data-sorted={c.key === sort.key || undefined} style={j === 0 && depth ? { paddingLeft: `${0.4 + Math.min(depth, 8) * 0.9}em` } : undefined}>
                         {v === null && !c.always ? (
                           <span className="v2-na" title={NA_LONG}>
                             {NA}

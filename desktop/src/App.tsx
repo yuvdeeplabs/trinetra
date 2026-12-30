@@ -23,10 +23,11 @@ import Pulse from "./pulse/Pulse";
 import { useLive } from "./live/useLive";
 import { useConditions } from "./live/Instruments";
 import Monitor, { type NetMode, type ResId } from "./simple/Monitor";
-import { DESTS, destOf, HaloPage, InstrumentsPage, LensBar, PAGE_NAMES, Settings, Timeline, TopBar } from "./simple/Simple";
+import { DESTS, destOf, HaloPage, InstrumentsPage, LensBar, PAGE_NAMES, Settings, Timeline } from "./simple/Simple";
 import Traces from "./pulse/Traces";
 import Mosaic from "./mosaic/Mosaic";
 import V2Page, { V2_SECTIONS } from "./v2/Views";
+import { DeckFoot, DeckTop } from "./v2/deck/Shell";
 import Tools from "./tools/Tools";
 import Sessions from "./tools/Sessions";
 import Explorer from "./usage/Explorer";
@@ -175,6 +176,7 @@ export default function App() {
       .then((s) => {
         setAiBuilt(s.built);
         aiRef.current = s.built;
+        if (s.built) document.documentElement.dataset.shell = "deck";
         // AI builds open on Now (unless the user already moved)
         if (s.built) setStack((st) => (st.length === 1 && st[0].section === "metro" ? [{ section: "now" }] : st));
       })
@@ -257,8 +259,8 @@ export default function App() {
       // AI builds: the widget's "now" is Now's overview; a tool opens over Tools, so Back leads there
       if (!aiRef.current) setStack([{ section: to }]);
       else if (to === "now" || to === "monitor") setStack([{ section: "now" }]);
-      else if (V2_SECTIONS.has(to) || to === "tools") setStack([{ section: to }]);
-      else setStack([{ section: destOf(to) ? "labs" : "tools" }, { section: to }]);
+      else if (V2_SECTIONS.has(to)) setStack([{ section: to }]);
+      else setStack([{ section: destOf(to) ?? "network" }, { section: to }]);
     });
     return () => {
       off.then((f) => f());
@@ -322,6 +324,16 @@ export default function App() {
             ? serviceLabel(f.service)
             : ((aiBuilt ? (HOME_NAMES[f.section] ?? PAGE_NAMES[f.section]) : undefined) ?? NAV.find((s) => s.id === f.section)?.label ?? f.section);
 
+  // the tools to look closer: part of Network, and a page of their own to come back to
+  const tools = (
+    <Tools
+      appName={appName}
+      onOpen={(section, usage) => {
+        focusApi.clear();
+        nav.push({ section, usage });
+      }}
+    />
+  );
   let page;
   const lensBar = (inPage?: boolean) => lensTop && <LensBar tab={dest!} section={top.section} floating={immersive} inPage={inPage} onLens={(k) => setStack([{ section: k as Section }])} />;
   const immersive = onboarded && !!snapshot && top.section === "bindu";
@@ -351,7 +363,7 @@ export default function App() {
       </>
     );
   } else if (aiBuilt && V2_SECTIONS.has(top.section)) {
-    page = <V2Page frame={top} notice={top.section === "now" && <GapNotice s={snapshot} />} />;
+    page = <V2Page frame={top} net={{ interface: snapshot.interface, paused: snapshot.paused, resume }} notice={top.section === "now" && <GapNotice s={snapshot} />} tools={top.section === "network" && tools} />;
   } else if (top.section === "atlas") {
     page = <Atlas target={top.target} tab={top.atlasTab} />;
   } else if (top.section === "bindu") {
@@ -413,15 +425,7 @@ export default function App() {
       />
     );
   } else if (top.section === "tools" && aiBuilt) {
-    page = (
-      <Tools
-        appName={appName}
-        onOpen={(section, usage) => {
-          focusApi.clear();
-          nav.push({ section, usage });
-        }}
-      />
-    );
+    page = tools;
   } else if (top.section === "sessions" && aiBuilt) {
     page = <Sessions appName={appName} icon={(id) => icons[snapshot.apps.find((a) => a.id === id)?.iconKey ?? ""]} />;
   } else if (top.section === "usage" && aiBuilt) {
@@ -443,51 +447,34 @@ export default function App() {
   if (!shellKnown) return <div className="shell" />;
   if (aiBuilt) {
     const home = onboarded && !!snapshot && HOMES.has(top.section) && !top.app && top.service === undefined && !top.intel;
+    const deck = home && (top.section === "now" || top.section === "network");
     return (
       <NavContext.Provider value={nav}>
         <FocusContext.Provider value={focusApi}>
-          <div className="sm-app">
-            {onboarded && (
-              <TopBar
+          <div className="sm-app dk">
+            {onboarded ? (
+              <DeckTop
+                items={DESTS}
                 tab={dest}
                 onTab={(t) => {
-                  // a destination starts fresh at its first lens: no selection carried from elsewhere
+                  // a destination starts fresh: no selection carried from elsewhere (a replayed moment is)
                   focusApi.clear();
                   setStack([{ section: DESTS.find((d) => d.id === t)!.lenses[0][0] as Section }]);
                 }}
-                paused={!!snapshot?.paused}
-                onResume={resume}
-                onSettings={() => setSettings(true)}
+                settingsOpen={settings}
+                onSettings={() => setSettings(!settings)}
               />
+            ) : (
+              <DeckTop items={[]} tab={null} onTab={() => {}} settingsOpen={false} />
             )}
-            <main className={home ? "sm-main" : immersive ? "content immersive sm-main" : "content sm-main"} ref={content}>
-              {home ? (
-                <>
-                  {lensBar()}
-                  {stack.length > 1 && (
-                    <button type="button" className="back sm-homeback" onClick={back}>
-                      <span aria-hidden="true">‹ </span>
-                      {label(stack[stack.length - 2])}
-                    </button>
-                  )}
-                  {page}
-                </>
-              ) : immersive ? (
-                <>
-                  {lensBar()}
-                  {stack.length > 1 && (
-                    <button type="button" className="back sm-floatback" onClick={back}>
-                      <span aria-hidden="true">‹ </span>
-                      {label(stack[stack.length - 2])}
-                    </button>
-                  )}
-                  {page}
-                </>
+            <main className={deck ? "dk-main" : immersive ? "dk-main content immersive" : "dk-main content"} ref={content}>
+              {deck ? (
+                page
               ) : (
-                <div className="page">
-                  {lensBar(true)}
+                <div className={immersive ? "dk-full" : "dk-panel dk-page"}>
+                  {lensBar(!immersive)}
                   {stack.length > 1 && (
-                    <button type="button" className="back" onClick={back}>
+                    <button type="button" className={immersive ? "back sm-floatback" : "back"} onClick={back}>
                       <span aria-hidden="true">‹ </span>
                       {label(stack[stack.length - 2])}
                     </button>
@@ -496,6 +483,7 @@ export default function App() {
                 </div>
               )}
             </main>
+            {onboarded && snapshot ? <DeckFoot onUsage={() => nav.push({ section: "history" })} /> : <span />}
             {settings && (
               <Settings
                 onClose={() => setSettings(false)}
@@ -503,7 +491,7 @@ export default function App() {
                 setPaused={(v) => setPaused(v).then(() => fetchNow().then(setSnapshot))}
                 open={(sec) => {
                   setSettings(false);
-                  setStack(sec === "about" || sec === "history" || sec === "aisettings" ? [{ section: stack[0].section }, { section: sec }] : [{ section: sec }]);
+                  setStack(sec === "about" || sec === "labs" || sec === "history" || sec === "aisettings" ? [{ section: stack[0].section }, { section: sec }] : [{ section: sec }]);
                 }}
               />
             )}

@@ -5,3 +5,4 @@ export type { Series, Range } from "./chart";
 export { Table, type Column, type Sort, type TableProps } from "./Table";
 export { BarRow, Empty, Evidence, Facts, Gauge, Segments, Val, type GaugeProps } from "./bits";
 export * from "./fmt";
+export { fmtBits } from "../deck/units";

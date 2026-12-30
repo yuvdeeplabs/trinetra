@@ -351,6 +351,39 @@ export interface HistoryResult {
 }
 export const historyQuery = (query: HistoryQuery) => invoke<HistoryResult>("history_explore", { query });
 
+// -------------------------------------------------------------------------------- time replay
+export interface TrafficSeries {
+  startMs: number;
+  stepMs: number;
+  /** seconds of the finest recording the steps are made of */
+  resolutionS: number;
+  /** [bytes/s in, bytes/s out] of each step; null = nothing recorded */
+  bins: ([number, number] | null)[];
+  oldestMs: number | null;
+}
+/** The computer at one moment, from readings (resolutionS 0) or the stored minute or hour */
+export interface Moment {
+  tMs: number;
+  fromMs: number | null;
+  resolutionS: number;
+  cpuPct: number | null;
+  memMb: number | null;
+  memTotalMb: number | null;
+  gpus: GpuDetail[];
+  netInBps: number | null;
+  netOutBps: number | null;
+  /** only name, processor, committed memory, GPU and network are kept per program */
+  apps: AppRow[];
+  /** seconds the programs' figures are averaged over; null = not recorded */
+  appsS: number | null;
+  appsNetS: number | null;
+}
+/** `interface`: an interface of the bandwidth accounting; null = all captured traffic */
+export const trafficSeries = (query: { fromMs: number; toMs: number; bins: number; interface: string | null }) => invoke<TrafficSeries>("traffic_series", { query });
+export const moment = (tMs: number, stepMs: number) => invoke<Moment>("moment", { tMs: Math.round(tMs), stepMs: Math.round(stepMs) });
+/** Data URL of the icon in a program's own file */
+export const appIcon = (id: string) => invoke<string | null>("app_icon", { id });
+
 // ------------------------------------------------------------------------------------ insights
 export interface Insight {
   id: string;

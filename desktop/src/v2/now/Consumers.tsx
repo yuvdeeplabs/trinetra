@@ -1,42 +1,55 @@
 // Programs and what they use: the table under Now's graph and in the list of apps.
 import { useMemo } from "react";
 import type { AppRow } from "../api";
-import { Empty, Table, fmtMb, fmtPct, fmtRate, type Column } from "../parts";
+import { useIcons } from "../deck/data";
+import { AppIcon } from "../deck/TopApps";
+import { Empty, Table, fmtBits, fmtMb, fmtPct, fmtRate, type Column } from "../parts";
 import { appDisk, appNet } from "./resources";
 
+/** Asked for when the row is shown, once in each session */
+function Icon({ app }: { app: AppRow }) {
+  return <AppIcon url={useIcons([app.id])(app.id)} app={app} />;
+}
 const NAME: Column<AppRow> = {
   key: "name",
-  label: "Program",
+  label: "Application",
   value: (a) => a.name,
   render: (a) => (
-    <span title={[a.what, a.exe].filter(Boolean).join("\n") || undefined}>
-      {a.name}
-      {a.processes > 1 && <span className="v2-dim"> ({a.processes})</span>}
+    <span className="v2-app" title={[a.name, a.what, a.exe].filter(Boolean).join("\n")}>
+      <Icon app={a} />
+      <span>
+        {a.name}
+        {a.processes > 1 && <span className="v2-dim"> ({a.processes})</span>}
+      </span>
     </span>
   ),
   title: "In brackets: how many processes",
 };
-/** `part`: half of the combined column before it, shown where it matters or there is room */
-const USE: (Column<AppRow> & { part?: string })[] = [
+/** `part`: half of the combined column before it, shown where it matters. `now`: not kept for past moments */
+const USE: (Column<AppRow> & { part?: string; now?: true })[] = [
   { key: "cpu", label: "CPU", value: (a) => a.cpuPct, render: (a) => fmtPct(a.cpuPct), title: "% of all cores" },
-  { key: "ram", label: "RAM", value: (a) => a.ramMb, render: (a) => fmtMb(a.ramMb), title: "Physical memory only this program uses. Shared and compressed memory is not in it" },
+  { now: true, key: "ram", label: "RAM", value: (a) => a.ramMb, render: (a) => fmtMb(a.ramMb), title: "Physical memory only this program uses. Shared and compressed memory is not in it" },
   { key: "mem", label: "Committed", value: (a) => a.privateMb, render: (a) => fmtMb(a.privateMb), title: "Private memory the program asked for. Part of it may be compressed or in the page file, so it is not its RAM use" },
   { key: "gpu", label: "GPU", value: (a) => a.gpuPct, render: (a) => fmtPct(a.gpuPct), title: "% busy, its busiest GPU engine" },
-  { key: "vram", label: "GPU mem.", value: (a) => a.vramMb, render: (a) => fmtMb(a.vramMb), title: "Dedicated GPU memory. Surfaces that programs share are counted in each of them" },
-  { key: "disk", label: "I/O", value: appDisk, render: (a) => fmtRate(appDisk(a)), title: "Everything the program reads and writes: files, pipes, devices and network together" },
+  { key: "vram", label: "VRAM", value: (a) => a.vramMb, render: (a) => fmtMb(a.vramMb), title: "Dedicated GPU memory. Surfaces that programs share are counted in each of them" },
+  { now: true, key: "disk", label: "I/O", value: appDisk, render: (a) => fmtRate(appDisk(a)), title: "Everything the program reads and writes: files, pipes, devices and network together" },
   { part: "disk", key: "read", label: "Read", value: (a) => a.readBps, render: (a) => fmtRate(a.readBps) },
   { part: "disk", key: "write", label: "Write", value: (a) => a.writeBps, render: (a) => fmtRate(a.writeBps) },
-  { key: "net", label: "Network", value: appNet, render: (a) => fmtRate(appNet(a)), title: "In and out together" },
-  { part: "net", key: "in", label: "Net in", value: (a) => a.netInBps, render: (a) => fmtRate(a.netInBps) },
-  { part: "net", key: "out", label: "Net out", value: (a) => a.netOutBps, render: (a) => fmtRate(a.netOutBps) },
+  { key: "net", label: "Network", value: appNet, render: (a) => fmtBits(appNet(a)), title: "In and out together" },
+  { part: "net", key: "in", label: "Download", value: (a) => a.netInBps, render: (a) => fmtBits(a.netInBps) },
+  { part: "net", key: "out", label: "Upload", value: (a) => a.netOutBps, render: (a) => fmtBits(a.netOutBps) },
 ];
 const WHO: Column<AppRow>[] = [
-  { key: "publisher", label: "Publisher", value: (a) => a.publisher, title: "As the program declares it; not verified" },
-  { key: "what", label: "What it is", value: (a) => a.what },
+  { key: "publisher", label: "Publisher", value: (a) => a.publisher, render: (a) => <span className="v2-cut" title={a.publisher!}>{a.publisher}</span>, title: "As the program declares it; not verified" },
+  { key: "what", label: "What it is", value: (a) => a.what, render: (a) => <span className="v2-cut" title={a.what!}>{a.what}</span> },
 ];
 
-export function Consumers({ apps, sort, onApp, limit, maxHeight, who, empty }: { apps: AppRow[]; sort: string; onApp: (id: string) => void; limit?: number; maxHeight?: number | string; who?: boolean; empty?: string }) {
-  const columns = useMemo(() => [NAME, ...USE.filter((c) => !c.part || c.part === sort), ...(who ? WHO : [])], [who, sort]);
+export function Consumers({ apps, sort, onApp, limit, maxHeight, who, past, empty }: { apps: AppRow[]; sort: string; onApp: (id: string) => void; limit?: number; maxHeight?: number | string; who?: boolean; /** a replayed moment */ past?: boolean; empty?: string }) {
+  const columns = useMemo(() => {
+    // the list of programs shows traffic both ways, as the deck does
+    const both = (k: string) => k === sort || (!!who && k === "net");
+    return [NAME, ...USE.filter((c) => (c.part ? both(c.part) : !(who && c.key === "net")) && !(past && (c.now || c.part === "disk"))), ...(who && !past ? WHO : [])];
+  }, [who, sort, past]);
   return (
     <Table
       label="Programs by resource use"

@@ -2,10 +2,13 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { useNav, type Frame, type Section } from "../nav";
 import { parseTarget } from "../ui/target";
-import Now from "./now/Now";
+import Now from "./deck/Now";
+import "./deck/pages.css";
 
 const AppExplore = lazy(() => import("./apps/Explore"));
 const AppsList = lazy(() => import("./apps/AppsList"));
+const Resource = lazy(() => import("./now/Now"));
+const Network = lazy(() => import("./network/Network"));
 const Tokens = lazy(() => import("./tokens/Tokens"));
 const Session = lazy(() => import("./tokens/Session"));
 const Insights = lazy(() => import("./insights/Insights"));
@@ -13,7 +16,7 @@ const AiIntegration = lazy(() => import("./settings/AiIntegration"));
 const History = lazy(() => import("./history/History"));
 const Labs = lazy(() => import("./labs/Labs"));
 
-export const V2_SECTIONS = new Set<Section>(["now", "programs", "tokens", "explore", "insights", "labs", "aisettings"]);
+export const V2_SECTIONS = new Set<Section>(["now", "resource", "network", "programs", "tokens", "explore", "insights", "labs", "aisettings"]);
 
 function Program({ id, period }: { id: string; period?: [number, number] }) {
   const nav = useNav();
@@ -42,7 +45,14 @@ function Program({ id, period }: { id: string; period?: [number, number] }) {
   );
 }
 
-export default function V2Page({ frame, notice }: { frame: Frame; notice?: ReactNode }) {
+/** What the pages need from the network monitor */
+export interface Monitored {
+  interface: string | null;
+  paused: boolean;
+  resume: () => void;
+}
+
+export default function V2Page({ frame, notice, net, tools }: { frame: Frame; notice?: ReactNode; net: Monitored; tools?: ReactNode }) {
   const nav = useNav();
   const app = (v2: string) => nav.push({ section: "programs", v2 });
   const session = (v2: string) => nav.push({ section: "tokens", v2 });
@@ -50,6 +60,12 @@ export default function V2Page({ frame, notice }: { frame: Frame; notice?: React
   switch (frame.section) {
     case "programs":
       page = frame.v2 ? <Program key={frame.v2} id={frame.v2} period={frame.period} /> : <AppsList onApp={app} />;
+      break;
+    case "resource":
+      page = <Resource key={frame.v2} initial={frame.v2} onApp={app} onSession={session} onConnections={() => nav.push({ section: "sessions" })} onHistory={(a, b) => nav.push({ section: "explore", period: [a, b] })} />;
+      break;
+    case "network":
+      page = <Network net={net} onApp={app} tools={tools} />;
       break;
     case "tokens":
       page = frame.v2 ? <Session id={frame.v2} onApp={app} /> : <Tokens onSession={session} onApp={app} />;
@@ -79,8 +95,15 @@ export default function V2Page({ frame, notice }: { frame: Frame; notice?: React
       page = <Labs onOpen={(section) => nav.push({ section })} />;
       break;
     default:
-      page = <Now onApp={app} onSession={session} onConnections={() => nav.push({ section: "sessions" })} onHistory={(a, b) => nav.push({ section: "explore", period: [a, b] })} />;
+      page = <Now monitored={net.interface} paused={net.paused} onResume={net.resume} onApp={app} onTokens={() => nav.push({ section: "tokens" })} onResource={(v2) => nav.push({ section: "resource", v2 })} />;
   }
+  if (frame.section === "now" || frame.section === "network")
+    return (
+      <>
+        {notice}
+        <Suspense fallback={null}>{page}</Suspense>
+      </>
+    );
   return (
     <div className="v2-page">
       {notice}

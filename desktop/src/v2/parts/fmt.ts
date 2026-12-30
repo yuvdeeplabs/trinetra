@@ -1,4 +1,6 @@
 // Numbers, sizes, times: one way to write each in every V2 view. Null is never 0: it becomes NA.
+import { fmtBits } from "../deck/units";
+
 export const NA = "–";
 export const NA_LONG = "Not available";
 type N = number | null | undefined;
@@ -28,10 +30,10 @@ export const fmtPct = (v: N, s?: Style) => (bad(v) ? na(s) : `${v !== 0 && Math.
 export const fmtMb = (v: N, s?: Style) => (bad(v) ? na(s) : Math.abs(v) < 10 && v !== 0 ? `${sig(v)} MB` : scale(v, 1024, ["MB", "GB", "TB"]));
 /** Bytes, 1,024-based */
 export const fmtBytes = (v: N, s?: Style) => (bad(v) ? na(s) : scale(v, 1024, ["B", "KB", "MB", "GB", "TB"]));
-/** Bytes per second, 1,000-based */
+/** Bytes per second, 1,000-based: disks. Network rates are written in bits: `fmtBits` */
 export const fmtRate = (v: N, s?: Style) => (bad(v) ? na(s) : scale(v, 1000, ["B/s", "kB/s", "MB/s", "GB/s"]));
-/** 940, 12.4 K, 1.24 M, 3.1 B */
-export const fmtTokens = (v: N, s?: Style) => (bad(v) ? na(s) : scale(v, 1000, ["", "K", "M", "B"]).trim());
+/** 940, 12.4K, 1.24M, 3.1B */
+export const fmtTokens = (v: N, s?: Style) => (bad(v) ? na(s) : scale(v, 1000, ["", "K", "M", "B"]).replace(" ", ""));
 export const fmtUsd = (v: N, s?: Style) => (bad(v) ? na(s) : v !== 0 && Math.abs(v) < 0.01 ? "<$0.01" : v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 }));
 
 /** 850 ms, 4.2 s, 3 min 20 s, 2 h 5 min, 3 d 4 h */
@@ -70,5 +72,5 @@ export function fmtAgo(ms: N, now = Date.now()): string {
 }
 
 /** What a number is: picks its text and its axis steps */
-export type Unit = "pct" | "mb" | "bytes" | "rate" | "tokens" | "count" | "usd";
-export const fmtUnit: Record<Unit, (v: N, s?: Style) => string> = { pct: fmtPct, mb: fmtMb, bytes: fmtBytes, rate: fmtRate, tokens: fmtTokens, count: fmtNum, usd: fmtUsd };
+export type Unit = "pct" | "mb" | "bytes" | "rate" | "bits" | "tokens" | "count" | "usd";
+export const fmtUnit: Record<Unit, (v: N, s?: Style) => string> = { pct: fmtPct, mb: fmtMb, bytes: fmtBytes, rate: fmtRate, bits: (v, s) => (bad(v) ? na(s) : fmtBits(v)), tokens: fmtTokens, count: fmtNum, usd: fmtUsd };

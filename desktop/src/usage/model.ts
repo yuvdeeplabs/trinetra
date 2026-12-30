@@ -278,7 +278,7 @@ export function groupRows(rows: Row[], group: DimId, m: Measure, bins: number): 
 }
 
 /** Validated categorical palette for the dark surface, in its fixed order */
-const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"];
+const SERIES = ["#00a888", "#d28e05", "#338ced", "#e76624", "#e24d8b", "#0aac23", "#9887ef"];
 export const REST = "#5d677a";
 
 /** The drawn series: the largest seven and the rest together. A colour belongs to a name by its rank

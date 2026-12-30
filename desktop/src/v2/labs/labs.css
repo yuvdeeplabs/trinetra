@@ -1,5 +1,7 @@
 .v2.labs { width: 100%; }
-.labs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
-.labs li button { width: 100%; display: grid; gap: 2px; text-align: left; padding: 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
-.labs li button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-.labs li button:focus-visible { outline: 2px solid var(--v2-c1); }
+.labs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0 calc(44 * var(--u)); grid-template-columns: repeat(auto-fill, minmax(calc(560 * var(--u)), 1fr)); }
+.labs li button { width: 100%; display: grid; gap: calc(3 * var(--u)); text-align: left; padding: calc(13 * var(--u)) calc(8 * var(--u)); border: 0; border-bottom: 1px solid var(--v2-line); background: none; color: inherit; font: inherit; cursor: pointer; }
+.labs li button b { font-size: 1.12em; font-weight: 600; }
+.labs li button:hover { background: var(--v2-hover); }
+.labs li button:hover b { color: var(--v2-accent); }
+.labs li button:focus-visible { outline-offset: -2px; }

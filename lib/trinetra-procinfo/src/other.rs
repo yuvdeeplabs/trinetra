@@ -126,3 +126,11 @@ pub fn tcp_rows() -> Vec<TcpRow> {
 pub fn tcp_rows() -> Vec<TcpRow> {
     Vec::new()
 }
+
+pub fn port_owner(_: u16, _: bool) -> Result<Option<u32>, &'static str> {
+    Err("not supported on this platform")
+}
+
+pub fn protected_name(_: u32) -> Option<String> {
+    None
+}

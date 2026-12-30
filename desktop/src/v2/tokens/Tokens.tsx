@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLivePoll } from "../../glance/live";
 import { tokBudget, tokExport, tokQuery, tokStatus, type Budget, type Dim, type SessionRow, type Tok, type TokGroup, type TokResult, type TokStatus } from "../api";
-import { Empty, Segments, Table, type Column as Col } from "../parts";
+import { replayNow, useReplay } from "../deck/replay";
+import { Empty, Segments, Table, fmtDateTime, sameDay, type Column as Col } from "../parts";
 import { SourcePicker } from "./Consent";
 import { ago, bytes, count, day, duration, pct, time, tokens, usd, when } from "./format";
 import { CATS, DIMS, RANGES, cachedShare, dayText, dimLabel, dimPlural, groupName, known, load, nextDim, projectName, query, save, sessionName, share, span, value, type RangeId, type Span, type ViewState } from "./model";
@@ -21,7 +22,7 @@ export default function Tokens({ onSession, onApp }: { onSession: (id: string) =
   useEffect(() => setScanning(!!st?.scanning), [st?.scanning]);
   return (
     <div className="v2 tk">
-      <h1>Tokens</h1>
+      {!st?.consent && <div className="v2-row v2-head"><h1 tabIndex={-1}>AI tokens</h1></div>}
       {status.error && <Failed what="The state of the usage records can't be read." error={status.error} retry={status.refresh} />}
       {!st && !status.error && <p className="v2-dim">Loading…</p>}
       {st && !st.consent && (
@@ -40,9 +41,13 @@ export function Failed({ what, error, retry }: { what: string; error: string; re
   return <div className="v2-warnline" role="alert"><span>{what} {error}</span><button className="v2-link" onClick={retry}>Try again</button></div>;
 }
 
-interface Answer { key: string; span: Span; res: TokResult; billing: TokGroup[] }
+/** `res` is null for a period after the replayed moment */
+interface Reply { key: string; span: Span; res: TokResult | null; billing: TokGroup[] }
+type Answer = Reply & { res: TokResult };
 
 function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string) => void; onApp: (id: string) => void }) {
+  const { at } = useReplay();
+  const spanNow = (v: ViewState) => span(v.range, replayNow(), at != null);
   const [view, setView] = useState(load);
   const [canBack, setCanBack] = useState(past.length > 0);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
@@ -73,12 +78,21 @@ function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string
     return () => (window.removeEventListener("keydown", onKey, true), window.removeEventListener("mouseup", onMouse, true));
   }, [back]);
 
-  const key = JSON.stringify([view.range, view.groupBy, view.filter]);
-  const live = useLivePoll<Answer>(async () => {
-    const sp = span(view.range, Date.now()), q = query(view, sp);
-    const [res, billing] = await Promise.all([tokQuery(q), view.groupBy === "billing" ? null : tokQuery({ ...q, groupBy: "billing", bins: 1 })]);
-    return { key, span: sp, res, billing: (billing ?? res).groups };
-  }, [key], st.scanning ? 5000 : 20_000);
+  const key = JSON.stringify([view.range, view.groupBy, view.filter, at]);
+  const live = useLivePoll<Reply>(async () => {
+    const sp = spanNow(view), q = query(view, sp);
+    if (sp.after) return { key, span: sp, res: null, billing: [] };
+    const cut = sp.tail?.fromMs;
+    const [main, billing, full, tail] = await Promise.all([
+      tokQuery(cut == null ? q : { ...q, bins: 1 }),
+      view.groupBy === "billing" ? null : tokQuery({ ...q, groupBy: "billing", bins: 1 }),
+      // whole hours or days up to the last one, then what of it lies before the replayed moment
+      cut != null && sp.bins > 1 ? tokQuery({ ...q, toMs: cut, bins: sp.bins - 1 }) : null,
+      cut != null ? tokQuery({ ...q, fromMs: cut, bins: 1 }) : null,
+    ]);
+    const res = tail ? { ...main, series: [...(full?.series ?? []), ...tail.series] } : main;
+    return { key, span: sp, res, billing: (billing ?? main).groups };
+  }, [key], at != null && !st.scanning ? 3_600_000 : st.scanning ? 5000 : 20_000);
   const a = live.value;
   const filters = Object.keys(view.filter) as Dim[];
 
@@ -95,7 +109,7 @@ function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string
   };
   const doExport = async (format: "csv" | "json") => {
     try {
-      const path = await tokExport(query(view, span(view.range, Date.now())), format);
+      const path = await tokExport(query(view, spanNow(view)), format);
       setNote(path ? { text: `Saved to ${path}`, bad: false } : null);
     } catch (e) {
       setNote({ text: `Not exported. ${e}`, bad: true });
@@ -103,25 +117,27 @@ function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string
   };
   const setRange = (id: RangeId) => {
     if (id !== "custom") return go({ range: { id } });
-    const s = span(view.range, Date.now());
-    go({ range: { id, from: dayText(s.fromMs), to: dayText(Math.min(Date.now(), s.toMs - 1)) } });
+    const s = spanNow(view);
+    go({ range: { id, from: dayText(s.fromMs), to: dayText(Math.min(replayNow(), s.toMs - 1)) } });
   };
 
   return (
     <>
-      <div className="tk-bar">
+      <div className="v2-row v2-head">
+        <h1 tabIndex={-1}>AI tokens</h1>
         <button className="v2-btn" disabled={!canBack} onClick={back} title="Back to the previous selection (Alt+Left)" aria-label="Back to the previous selection">←</button>
-        <Segments label="Period" value={view.range.id} options={RANGES.map(([id, label]) => ({ id, label }))} onChange={setRange} />
+        <Segments label="Period" value={view.range.id} options={RANGES.map(([id, label]) => ({ id, label: at == null || sameDay(at, Date.now()) ? label : id === "today" ? day(at) : id === "yesterday" ? "Day before" : label }))} onChange={setRange} />
         {view.range.id === "custom" && (
           <span className="tk-dates">
-            <input className="v2-input" type="date" aria-label="First day" value={view.range.from ?? ""} max={dayText(Date.now())} onChange={(e) => e.target.value && go({ range: { ...view.range, from: e.target.value } })} />
+            <input className="v2-input" type="date" aria-label="First day" value={view.range.from ?? ""} max={dayText(replayNow())} onChange={(e) => e.target.value && go({ range: { ...view.range, from: e.target.value } })} />
             to
-            <input className="v2-input" type="date" aria-label="Last day" value={view.range.to ?? ""} max={dayText(Date.now())} onChange={(e) => e.target.value && go({ range: { ...view.range, to: e.target.value } })} />
+            <input className="v2-input" type="date" aria-label="Last day" value={view.range.to ?? ""} max={dayText(replayNow())} onChange={(e) => e.target.value && go({ range: { ...view.range, to: e.target.value } })} />
           </span>
         )}
+        {at != null && spanNow(view).tail && <span className="v2-dim">Up to {fmtDateTime(at)}</span>}
         <span className="v2-grow" />
-        <button className="v2-btn" disabled={!a?.res.total.calls} onClick={() => doExport("csv")}>Export CSV</button>
-        <button className="v2-btn" disabled={!a?.res.total.calls} onClick={() => doExport("json")}>Export JSON</button>
+        <button className="v2-btn" disabled={!a?.res?.total.calls} onClick={() => doExport("csv")}>Export CSV</button>
+        <button className="v2-btn" disabled={!a?.res?.total.calls} onClick={() => doExport("json")}>Export JSON</button>
       </div>
       {filters.length > 0 && (
         <div className="tk-chips" aria-label="Filters">
@@ -146,7 +162,9 @@ function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string
       {!a && !live.error && <p className="v2-dim">Loading…</p>}
       {a && (
         <div className="tk-body" data-stale={a.key !== key || undefined} aria-busy={a.key !== key}>
-          {a.res.total.calls > 0 ? (
+          {!answered(a) ? (
+            <Empty title="This period begins after the replayed moment">Choose an earlier one, or return to live.</Empty>
+          ) : a.res.total.calls > 0 ? (
             <>
               <Totals a={a} view={view} />
               <Course a={a} view={view} setMetric={(metric) => { const v = { ...viewRef.current, metric }; setView(v); save(v); }} />
@@ -168,6 +186,7 @@ function Usage({ st, onSession, onApp }: { st: TokStatus; onSession: (id: string
   );
 }
 
+const answered = (a: Reply): a is Answer => a.res != null;
 const change = (now: number | null, before: number | null) => {
   if (now == null || before == null || !before) return null;
   const r = now / before - 1;
@@ -223,13 +242,13 @@ export const reasoningRow = (n: number | null) => (n ? <span><i /><b>{tokens(n)}
 
 function Course({ a, view, setMetric }: { a: Answer; view: ViewState; setMetric: (m: ViewState["metric"]) => void }) {
   const [hidden, toggle] = useHidden();
-  const bin = (a.span.toMs - a.span.fromMs) / a.span.bins;
+  const bin = a.span.tail && a.span.bins > 1 ? (a.span.tail.fromMs - a.span.fromMs) / (a.span.bins - 1) : (a.span.toMs - a.span.fromMs) / a.span.bins;
   const hourly = bin < 5_000_000, quarter = !hourly && bin < 40_000_000;
   const byValue = view.metric === "value";
   const { columns, xTicks } = useMemo(() => {
     const s = a.res.series;
     const columns: Column[] = s.map(({ t, tok }) => ({
-      title: `${day(t)}${hourly || quarter ? `, ${time(t)} to ${time(t + bin)}` : bin > 100_000_000 ? ` to ${day(t + bin - 1)}` : ""}`,
+      title: `${day(t)}${hourly || quarter ? `, ${time(t)} to ${time(Math.min(t + bin, a.span.toMs))}` : bin > 100_000_000 ? ` to ${day(t + bin - 1)}` : ""}`,
       values: byValue ? (tok.calls && tok.apiEquivUsd == null ? null : [tok.apiEquivUsd ?? 0]) : known(tok) ? CATS.map((c) => (hidden.has(c.id) ? 0 : tok[c.id])) : null,
       extra: <>{!byValue && reasoningRow(tok.reasoning)}<span className="tk-tipnote">{count(tok.calls)} calls{tok.unknownCalls ? `, ${count(tok.unknownCalls)} without counts` : ""}</span></>,
     }));
@@ -266,7 +285,7 @@ function Breakdown({ a, view, open, setDim }: { a: Answer; view: ViewState; open
     const max = Math.max(...groups.map((g) => g.tok.total), 1), sum = value(total, "total");
     const c: (Col<TokGroup> | false)[] = [
       { key: "name", label: dimLabel(dim), value: (g) => groupName(g.label, g.key), render: (g) => <span className="tk-name" title={groupName(g.label, g.key)}>{groupName(g.label, g.key)}</span> },
-      { key: "bar", label: "Mix", title: "Length: size against the largest row. Colours: the categories above", value: () => "", sortable: false, width: w > 900 ? "18%" : "14%", render: (g) => <RowBar tok={g.tok} max={max} /> },
+      { key: "bar", label: "Mix", title: "Length: size against the largest row. Colours: the categories above", value: () => "", sortable: false, width: "16%", render: (g) => <RowBar tok={g.tok} max={max} /> },
       { key: "total", label: "Tokens", value: (g) => value(g.tok, "total"), render: (g) => tokens(g.tok.total) },
       { key: "share", label: "Share", value: (g) => share(value(g.tok, "total"), sum), render: (g) => pct(share(g.tok.total, sum)) },
       w > 860 && { key: "uncached", label: "New input", value: (g) => value(g.tok, "uncached"), render: (g) => tokens(g.tok.uncached) },
@@ -299,7 +318,7 @@ function Biggest({ a, onSession }: { a: Answer; onSession: (id: string) => void 
   const max = Math.max(...rows.map((s) => s.tok.total), 1);
   const columns: (Col<SessionRow> | false)[] = [
     { key: "name", label: "Session", value: sessionName, render: (s) => <span className="tk-name" title={sessionName(s)}>{sessionName(s)}</span> },
-    w > 640 && { key: "bar", label: "Mix", value: () => "", sortable: false, width: w > 900 ? "18%" : "14%", render: (s) => <RowBar tok={s.tok} max={max} /> },
+    w > 640 && { key: "bar", label: "Mix", value: () => "", sortable: false, width: "16%", render: (s) => <RowBar tok={s.tok} max={max} /> },
     w > 640 && { key: "project", label: "Project", value: (s) => s.project, render: (s) => <span className="tk-name tk-short" title={`${s.app}: ${s.project}`}>{projectName(s.project!)}</span> },
     { key: "total", label: "Tokens", value: (s) => value(s.tok, "total"), render: (s) => tokens(s.tok.total) },
     { key: "share", label: "Share", value: (s) => share(value(s.tok, "total"), sum), render: (s) => pct(share(s.tok.total, sum)) },
@@ -317,11 +336,13 @@ function Biggest({ a, onSession }: { a: Answer; onSession: (id: string) => void 
 }
 
 function BudgetBox() {
+  const { at } = useReplay();
+  const that = at == null || sameDay(at, Date.now()) ? "today" : `on ${day(at)}`;
   const live = useLivePoll<{ b: Budget; today: Tok }>(async () => {
-    const s = span({ id: "today" }, Date.now());
+    const s = span({ id: "today" }, replayNow(), at != null);
     const [b, r] = await Promise.all([tokBudget(), tokQuery({ fromMs: s.fromMs, toMs: s.toMs, bins: 1, groupBy: "app", filter: {} })]);
     return { b, today: r.total };
-  }, [], 60_000);
+  }, [at], 60_000);
   const [edit, setEdit] = useState<{ tokens: string; usd: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const b = live.value?.b, today = live.value?.today;
@@ -353,8 +374,8 @@ function BudgetBox() {
       <div className="tk-head"><h2>Daily budget</h2><span className="v2-grow" />{b && !edit && <button className="v2-link" onClick={() => setEdit({ tokens: b.dailyTokens?.toString() ?? "", usd: b.dailyUsd?.toString() ?? "" })}>{b.dailyTokens == null && b.dailyUsd == null ? "Set a budget" : "Change"}</button>}</div>
       {live.error && <Failed what="The budget can't be read." error={live.error} retry={live.refresh} />}
       {b && !edit && b.dailyTokens == null && b.dailyUsd == null && <p className="v2-dim">No budget set. A budget only shows how far today's use has come; it stops nothing.</p>}
-      {b && !edit && b.dailyTokens != null && line("Tokens today", today ? value(today, "total") : null, b.dailyTokens, tokens)}
-      {b && !edit && b.dailyUsd != null && line("API-equivalent value today", today ? (today.calls ? today.apiEquivUsd : 0) : null, b.dailyUsd, usd)}
+      {b && !edit && b.dailyTokens != null && line(`Tokens ${that}`, today ? value(today, "total") : null, b.dailyTokens, tokens)}
+      {b && !edit && b.dailyUsd != null && line(`API-equivalent value ${that}`, today ? (today.calls ? today.apiEquivUsd : 0) : null, b.dailyUsd, usd)}
       {edit && (
         <form className="tk-form" onSubmit={(e) => (e.preventDefault(), save())}>
           <label>Tokens a day<input className="v2-input" inputMode="numeric" value={edit.tokens} placeholder="No limit" onChange={(e) => setEdit({ ...edit, tokens: e.target.value })} /></label>

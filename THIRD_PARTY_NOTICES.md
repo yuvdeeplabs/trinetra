@@ -34,6 +34,12 @@ connection-lifecycle technique follows BCC/libbpf-tools `tcplife` (no code copie
 SIL Open Font License 1.1. Used only by the classic (Iced) interface, which is not part of the
 Windows installer.
 
+## Interface fonts (`desktop/src/assets/fonts/`)
+[Barlow and Barlow Semi Condensed](https://github.com/jpt/barlow), copyright 2017 The Barlow Project
+Authors, and [Figtree](https://github.com/erikdkennedy/figtree), copyright 2022 The Figtree Project
+Authors, both under the SIL Open Font License 1.1 (`OFL-Barlow.txt`, `OFL-Figtree.txt`). Unmodified
+subsets as packaged by Fontsource.
+
 ## Photograph (`resources/backgrounds/kulshan-hero.jpg`)
 Mount Baker (Kulshan) photograph supplied by the Trinetra project founder for use in Trinetra.
 

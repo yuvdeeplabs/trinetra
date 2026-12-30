@@ -5,10 +5,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use trinetra_gpustats::{Adapter, parse_instance};
-use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID,
+    TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Security::{GetTokenInformation, LookupAccountSidW, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
@@ -836,11 +837,21 @@ pub fn services() -> HashMap<u32, Vec<Service>> {
 
 // ---------------------------------------------------------------- TCP
 
-/// The owner-PID TCP table of one address family as raw bytes (row count first).
-fn tcp_table(family: u32) -> Vec<u32> {
+/// The owner-PID TCP or UDP table of one address family as raw bytes (row count first); `None` when
+/// it can't be read, also because it kept growing.
+fn socket_table(family: u32, udp: bool) -> Option<Vec<u32>> {
+    let read = |buf: Option<*mut core::ffi::c_void>, size: &mut u32| {
+        // SAFETY: no buffer (the documented size query), or one of at least `size` bytes.
+        unsafe {
+            if udp {
+                GetExtendedUdpTable(buf, size, false, family, UDP_TABLE_OWNER_PID, 0)
+            } else {
+                GetExtendedTcpTable(buf, size, false, family, TCP_TABLE_OWNER_PID_ALL, 0)
+            }
+        }
+    };
     let mut size = 0u32;
-    // SAFETY: documented size query: no buffer.
-    unsafe { GetExtendedTcpTable(None, &raw mut size, false, family, TCP_TABLE_OWNER_PID_ALL, 0) };
+    read(None, &mut size);
     for _ in 0..4 {
         if size == 0 || size as usize > MAX_BUFFER {
             break;
@@ -848,15 +859,60 @@ fn tcp_table(family: u32) -> Vec<u32> {
         // room for connections made since the size query
         size += 4096;
         let mut buf = vec![0u32; (size as usize).div_ceil(4)];
-        // SAFETY: `buf` holds at least `size` bytes.
-        let r = unsafe { GetExtendedTcpTable(Some(buf.as_mut_ptr().cast()), &raw mut size, false, family, TCP_TABLE_OWNER_PID_ALL, 0) };
-        match r {
-            0 => return buf,
+        match read(Some(buf.as_mut_ptr().cast()), &mut size) {
+            0 => return Some(buf),
             122 => {} // ERROR_INSUFFICIENT_BUFFER: `size` now says how much
             _ => break,
         }
     }
-    Vec::new()
+    None
+}
+
+pub fn port_owner(port: u16, udp: bool) -> Result<Option<u32>, &'static str> {
+    const FAILED: &str = "the socket table couldn't be read";
+    // in network byte order in the low 16 bits
+    let wanted = u32::from(port.to_be());
+    let (v4, v6) = (socket_table(2, udp).ok_or(FAILED)?, || socket_table(23, udp).ok_or(FAILED));
+    Ok(if udp {
+        match rows::<MIB_UDPROW_OWNER_PID>(&v4).find(|r| r.dwLocalPort == wanted) {
+            Some(r) => Some(r.dwOwningPid),
+            None => rows::<MIB_UDP6ROW_OWNER_PID>(&v6()?).find(|r| r.dwLocalPort == wanted).map(|r| r.dwOwningPid),
+        }
+    } else {
+        match rows::<MIB_TCPROW_OWNER_PID>(&v4).find(|r| r.dwLocalPort == wanted) {
+            Some(r) => Some(r.dwOwningPid),
+            None => rows::<MIB_TCP6ROW_OWNER_PID>(&v6()?).find(|r| r.dwLocalPort == wanted).map(|r| r.dwOwningPid),
+        }
+    })
+}
+
+/// `SYSTEM_PROCESS_ID_INFORMATION`: the kernel fills in the image path of the given pid. Like the
+/// process list above not a documented structure; anything unexpected is `None`.
+#[repr(C)]
+struct ProcessIdInfo {
+    pid: usize,
+    name_bytes: u16,
+    name_capacity: u16,
+    name_ptr: *mut u16,
+}
+
+pub fn protected_name(pid: u32) -> Option<String> {
+    // SAFETY: plain values in, handle out (closed at once).
+    if unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map(Handle).is_ok() {
+        return None;
+    }
+    let mut path = [0u16; 1024];
+    let mut info = ProcessIdInfo { pid: pid as usize, name_bytes: 0, name_capacity: 2048, name_ptr: path.as_mut_ptr() };
+    // SAFETY: `info` has the size stated and points to `name_capacity` writable bytes; both live
+    // through the call. 88 is SystemProcessIdInformation.
+    let status = unsafe {
+        NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS(88), (&raw mut info).cast(), u32::try_from(std::mem::size_of::<ProcessIdInfo>()).ok()?, std::ptr::null_mut())
+    };
+    if status.is_err() {
+        return None;
+    }
+    let path = String::from_utf16(path.get(..usize::from(info.name_bytes) / 2)?).ok()?;
+    path.rsplit('\\').next().filter(|n| !n.is_empty() && path.starts_with('\\')).map(str::to_owned)
 }
 
 /// The rows after the leading count, bounded by the buffer.
@@ -881,7 +937,7 @@ pub fn tcp_rows() -> Vec<TcpRow> {
     #[allow(clippy::cast_possible_truncation)]
     let port = |p: u32| u16::from_be(p as u16);
     let v4 = |a: u32| IpAddr::from(a.to_ne_bytes());
-    let mut out: Vec<TcpRow> = rows::<MIB_TCPROW_OWNER_PID>(&tcp_table(AF_INET))
+    let mut out: Vec<TcpRow> = rows::<MIB_TCPROW_OWNER_PID>(&socket_table(AF_INET, false).unwrap_or_default())
         .map(|r| TcpRow {
             local: SocketAddr::new(v4(r.dwLocalAddr), port(r.dwLocalPort)),
             remote: SocketAddr::new(v4(r.dwRemoteAddr), port(r.dwRemotePort)),
@@ -889,7 +945,7 @@ pub fn tcp_rows() -> Vec<TcpRow> {
             pid: r.dwOwningPid,
         })
         .collect();
-    out.extend(rows::<MIB_TCP6ROW_OWNER_PID>(&tcp_table(AF_INET6)).map(|r| TcpRow {
+    out.extend(rows::<MIB_TCP6ROW_OWNER_PID>(&socket_table(AF_INET6, false).unwrap_or_default()).map(|r| TcpRow {
         local: SocketAddr::new(IpAddr::from(r.ucLocalAddr), port(r.dwLocalPort)),
         remote: SocketAddr::new(IpAddr::from(r.ucRemoteAddr), port(r.dwRemotePort)),
         state: state(r.dwState),

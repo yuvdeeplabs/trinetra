@@ -362,10 +362,42 @@ pub fn lookup_program(
     port_rx: &Receiver<(u16, Protocol)>,
     program_tx: &Sender<(u16, Protocol, Option<Process>)>,
 ) {
+    #[cfg(feature = "ai")]
+    let mut idle = None;
     while let Ok((port, protocol)) = port_rx.recv() {
+        #[cfg(feature = "ai")]
+        let program = owner_of(port, protocol, &mut idle);
+        #[cfg(not(feature = "ai"))]
         let program = listeners::get_process_by_port(port, protocol).ok();
         let _ = program_tx.send((port, protocol, program));
     }
+}
+
+/// [`listeners::get_process_by_port`] without its slow part: for a process that can't be opened
+/// (Windows services mostly) it goes through a snapshot of all processes, 10 ms or more each time.
+/// Owner and name are read anew for every port. Only the idle process is remembered (`idle`): it
+/// owns closing connections, is always pid 0 and that pid is never given to another process.
+#[cfg(feature = "ai")]
+fn owner_of(port: u16, protocol: Protocol, idle: &mut Option<Process>) -> Option<Process> {
+    use trinetra_procinfo::{port_owner, protected_name};
+    match port_owner(port, matches!(protocol, Protocol::UDP)) {
+        Ok(Some(0)) if idle.is_some() => return idle.clone(),
+        Ok(Some(pid)) if pid != 0 => {
+            // `listeners` reads names in the system's code page: only plain ones are sure to match
+            if let Some(name) = protected_name(pid).filter(|n| n.is_ascii()) {
+                return Some(Process { pid, name, path: String::new() });
+            }
+        }
+        // read, and nothing has the port: `listeners` would read the same tables again
+        Ok(None) => return None,
+        // not readable or not supported here: `listeners` decides
+        _ => {}
+    }
+    let found = listeners::get_process_by_port(port, protocol).ok()?;
+    if found.pid == 0 {
+        *idle = Some(found.clone());
+    }
+    Some(found)
 }
 
 pub fn get_picon(
@@ -433,5 +465,44 @@ mod stabilization_tests {
         let total = |p: &Program| pl.programs()[p].tot_data(DataRepr::bytes(false));
         assert_eq!(total(&Program::Unknown), 1_000);
         assert_eq!(total(&app), 5_100);
+    }
+}
+
+#[cfg(all(test, feature = "ai"))]
+#[allow(clippy::unwrap_used, clippy::print_stdout)]
+mod owner_tests {
+    use super::*;
+
+    /// Every port in use on this computer: the same answer as `listeners`, and nothing remembered
+    /// but the idle process.
+    #[test]
+    fn live_same_owner_as_listeners() {
+        let mut idle = None;
+        let ports: HashSet<(u16, bool)> =
+            listeners::get_all().unwrap().iter().map(|l| (l.socket.port(), matches!(l.protocol, Protocol::UDP))).chain([(1, false), (1, true)]).collect();
+        let (mut same, mut moved, mut protected, mut closing, mut times) = (0, 0, 0, 0, (0.0, 0.0));
+        for _ in 0..3 {
+            for (port, udp) in &ports {
+                let p = || if *udp { Protocol::UDP } else { Protocol::TCP };
+                let direct = || listeners::get_process_by_port(*port, p()).ok();
+                let t = Instant::now();
+                let before = direct();
+                times.0 += t.elapsed().as_secs_f64() * 1e3;
+                let t = Instant::now();
+                let ours = owner_of(*port, p(), &mut idle);
+                times.1 += t.elapsed().as_secs_f64() * 1e3;
+                assert!(idle.as_ref().is_none_or(|i| i.pid == 0));
+                if ours == before {
+                    same += 1;
+                    protected += usize::from(ours.as_ref().is_some_and(|x| x.path.is_empty() && x.pid != 0));
+                    closing += usize::from(ours.is_some_and(|x| x.pid == 0));
+                } else {
+                    // the port changed hands in between, which the direct answer then shows too
+                    assert_eq!(ours, direct(), "port {port} udp {udp}");
+                    moved += 1;
+                }
+            }
+        }
+        println!("{same} same ({protected} protected, {closing} closing), {moved} changed meanwhile; listeners {:.0} ms, ours {:.0} ms", times.0, times.1);
     }
 }

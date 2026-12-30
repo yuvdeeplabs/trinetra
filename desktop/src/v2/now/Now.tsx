@@ -1,10 +1,14 @@
-// Now: one resource large, the others as dials to switch to, what stands behind it, who uses it.
+// One resource large, the others as dials to switch to, what stands behind it, who uses it.
+// Opened from the instruments of Now.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { CollectorHealth, SystemNow } from "../api";
+import type { CollectorHealth } from "../api";
+import { useMoment } from "../deck/data";
+import { momentNote } from "../deck/note";
+import { useReplay } from "../deck/replay";
 import { Empty, Gauge, Segments, TimeChart, fmtRange, fmtUnit, type Range } from "../parts";
 import { Consumers } from "./Consumers";
 import { GpuPanel, MemoryPanel, NetworkPanel, SHARED_VRAM } from "./details";
-import { charts, pressed, resources, split, type Resource } from "./resources";
+import { charts, pressed, resources, shownAt, split, type Resource, type Shown } from "./resources";
 import { KEEP_MS, useSystem } from "./useSystem";
 import "./now.css";
 
@@ -30,21 +34,27 @@ const SPANS = [
   { id: "900000", label: "15 min" },
 ];
 
-export default function Now({ onApp, onHistory, onConnections }: { onApp: (id: string) => void; onSession: (id: string) => void; onConnections: () => void; onHistory: (fromMs: number, toMs: number) => void }) {
-  const { value: s, error } = useSystem();
-  const [picked, setPicked] = useState<string | null>(null);
+export default function Resource({ initial, onApp, onHistory, onConnections }: { initial?: string; onApp: (id: string) => void; onSession: (id: string) => void; onConnections: () => void; onHistory: (fromMs: number, toMs: number) => void }) {
+  const { value: live, error: liveError } = useSystem();
+  const replay = useReplay();
+  const moment = useMoment(replay);
+  const { at } = replay;
+  const s = useMemo<Shown | undefined>(() => (live && at != null ? shownAt(at, moment.value, live) : live), [live, at, moment.value]);
+  const waiting = at != null && !moment.value;
+  const error = at == null ? liveError : moment.error;
+  const [picked, setPicked] = useState<string | null>(initial ?? null);
   const [lock, setLock] = useState(readLock);
   const list = useMemo(() => (s ? resources(s) : []), [s]);
   const ids = list.map((r) => r.id).join();
   // follows the highest sustained load (steadied by the engine) until the user picks one
   const busiest = s ? pressed(s, list) : null;
-  const chosen = useRef(false);
+  const chosen = useRef(!!initial);
   useEffect(() => {
-    if (!s) return;
+    if (!s || waiting) return;
     if (picked && (chosen.current || lock) && list.some((r) => r.id === picked)) return;
     setPicked(lock && list.some((r) => r.id === lock) ? lock : busiest);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids, picked, busiest, lock]);
+  }, [ids, picked, busiest, lock, waiting]);
   const pick = useCallback(
     (id: string) => {
       chosen.current = true;
@@ -76,16 +86,16 @@ export default function Now({ onApp, onHistory, onConnections }: { onApp: (id: s
   if (!s || !r)
     return (
       <div className="v2">
-        {error ? <Empty title="The system counters can't be read">{error}. Trying again every 2 seconds; if this stays, restart Trinetra.</Empty> : <p className="v2-dim">Reading the system counters...</p>}
+        {liveError && !live ? <Empty title="The system counters can't be read">{liveError}. Trying again every 2 seconds; if this stays, restart Trinetra.</Empty> : <p className="v2-dim">{at == null || (!moment.value && !moment.error) ? "Reading the system counters..." : "This resource isn't recorded at the replayed moment."}</p>}
       </div>
     );
   const press = pressed(s, list);
   const top = s.pressure ? list.find((x) => x.id === press) : null;
   return (
     <div className="v2 v2-now">
-      {error && <div className="v2-warnline" role="alert">The last update failed: {error}. The figures below are from before. Trying again every 2 seconds.</div>}
-      <Health list={s.collectors} />
-      <Graph s={s} r={r} onHistory={onHistory}>
+      {error && <div className="v2-warnline" role="alert">{at == null ? `The last update failed: ${error}. The figures below are from before. Trying again every 2 seconds.` : `The replayed moment can't be read: ${error}`}</div>}
+      {at == null && <Health list={s.collectors} />}
+      <Graph s={s} r={r} at={at} onHistory={onHistory}>
         <button
           className="v2-btn"
           aria-pressed={!!lock}
@@ -106,45 +116,39 @@ export default function Now({ onApp, onHistory, onConnections }: { onApp: (id: s
           <b>Highest sustained load: {top.id === r.id ? top.title : <button className="v2-link" onClick={() => pick(top.id)}>{top.title}</button>}.</b> <span className="v2-dim">{s.pressure!.why}</span>
         </p>
       )}
-      {r.gpu >= 0 && s.gpus[r.gpu] && <GpuPanel gpu={s.gpus[r.gpu]} models={s.models} gpus={s.gpus.length} onApp={app} />}
-      {r.kind === "memory" && <MemoryPanel m={s.memory} />}
+      {r.gpu >= 0 && s.gpus[r.gpu] && <GpuPanel gpu={s.gpus[r.gpu]} models={s.models} gpus={s.gpus.length} past={at != null} onApp={app} />}
+      {r.kind === "memory" && at == null && live && <MemoryPanel m={live.memory} />}
       <section className="v2-section">
         <h2>Programs using the most</h2>
-        <Consumers apps={s.apps} sort={r.sort} onApp={app} limit={15} />
-        {r.kind === "memory" && <p className="v2-note">RAM is what a program holds by itself; memory it shares with others isn't in it. Committed is what it asked for.</p>}
+        {at != null && moment.value && <p className="v2-dim">Programs {momentNote({ at, past: moment.value })}</p>}
+        <Consumers apps={s.apps} sort={at != null && (r.sort === "ram" || r.sort === "disk") ? "mem" : r.sort} onApp={app} limit={15} past={at != null} empty={at == null ? undefined : moment.value ? "No program was recorded at this moment" : "Reading…"} />
+        {r.kind === "memory" && at == null && <p className="v2-note">RAM is what a program holds by itself; memory it shares with others isn't in it. Committed is what it asked for.</p>}
+        {at != null && <p className="v2-note">Of past moments, the processor, committed memory, GPU and traffic of each program are kept{r.kind === "memory" ? "; how the memory was made up is not" : ""}.</p>}
         {(r.kind === "vram" || r.kind === "gpu") && <p className="v2-note">{SHARED_VRAM}</p>}
       </section>
-      {r.kind === "network" && <NetworkPanel s={s} onApp={app} onConnections={onConnections} />}
+      {r.kind === "network" && at == null && live && <NetworkPanel s={live} onApp={app} onConnections={onConnections} />}
     </div>
   );
 }
 
-/** Graph height that leaves room for the dials under it in a small window */
-const tallNow = () => Math.round(Math.max(165, Math.min(380, window.innerHeight * 0.32)));
-function useTall() {
-  const [h, setH] = useState(tallNow);
-  useEffect(() => {
-    const on = () => setH(tallNow());
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return h;
-}
-
-function Graph({ s, r, onHistory, children }: { s: SystemNow; r: Resource; onHistory: (a: number, b: number) => void; children: React.ReactNode }) {
+const TALL = 320;
+function Graph({ s, r, at, onHistory, children }: { s: Shown; r: Resource; at: number | null; onHistory: (a: number, b: number) => void; children: React.ReactNode }) {
   const [span, setSpan] = useState(300_000);
   const [fixed, setFixed] = useState<Range | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
-  const tall = useTall();
+  // another moment: the part of the graph chosen before may not hold it
+  useEffect(() => setFixed(null), [at]);
   const from = fixed?.[0] ?? s.nowMs - span, to = fixed?.[1] ?? s.nowMs;
   const range = useMemo<Range>(() => [from, to], [from, to]);
   const bounds = useMemo<Range>(() => [s.nowMs - KEEP_MS, s.nowMs], [s.nowMs]);
   const list = useMemo(() => charts(r, s), [r, s]);
   const main = list[0];
+  // points are kept for 15 minutes; a moment before them has none
+  const gone = at != null && !list.some((c) => c.t.some((t, i) => t >= from && t <= to && c.series.some((x) => x.values[i] != null)));
   const [num, unit] = r.value == null ? ["–", ""] : split(r.value);
   return (
     <section className="v2-section" aria-label={r.title}>
-      <div className="v2-row v2-now-head">
+      <div className="v2-row v2-head">
         <h1>{r.title}</h1>
         <span className="v2-now-value" title={r.value == null ? "Not available" : undefined}>
           {num}
@@ -154,7 +158,7 @@ function Graph({ s, r, onHistory, children }: { s: SystemNow; r: Resource; onHis
         <span className="v2-now-tools">
         {fixed && (
           <button className="v2-btn" onClick={() => setFixed(null)}>
-            Back to live
+            {at == null ? "Back to live" : "Back to the moment"}
           </button>
         )}
         <Segments label="Period" options={SPANS} value={fixed ? null : String(span)} onChange={(v) => (setSpan(+v), setFixed(null))} />
@@ -164,7 +168,12 @@ function Graph({ s, r, onHistory, children }: { s: SystemNow; r: Resource; onHis
         {children}
         </span>
       </div>
-      {list.map((c) => (
+      {gone && r.value != null && (
+        <Empty compact title="The finer readings of this moment are gone" action={{ label: "Show it in History", onClick: () => onHistory(Math.round(at! - 1_800_000), Math.round(Math.min(at! + 1_800_000, Date.now()))) }}>
+          Readings every 2 seconds are kept for 15 minutes. History has every minute, and later every hour.
+        </Empty>
+      )}
+      {!(gone && r.value != null) && list.map((c) => (
         <TimeChart
           key={c.title}
           title={c.title}
@@ -181,11 +190,11 @@ function Graph({ s, r, onHistory, children }: { s: SystemNow; r: Resource; onHis
           cursor={cursor}
           onCursor={setCursor}
           onDoubleClick={(t) => onHistory(Math.round(t - 150_000), Math.round(Math.min(t + 150_000, s.nowMs)))}
-          height={c.small ? Math.round(tall * 0.42) : list.length > 1 ? Math.round(tall * 0.66) : tall}
-          empty={r.value == null ? "Not available on this computer right now" : "No samples in this period yet"}
+          height={c.small ? 145 : list.length > 1 ? 215 : TALL}
+          empty={r.value == null ? (at == null ? "Not available on this computer right now" : "Not recorded at this moment") : "No samples in this period yet"}
         />
       ))}
-      <Stats chart={main} range={range} />
+      {!gone && <Stats chart={main} range={range} />}
     </section>
   );
 }
@@ -240,7 +249,6 @@ const Dials = memo(function Dials({ list, selected, onPick }: { list: Resource[]
             frac={r.frac}
             sub={r.sub}
             title={`${r.arc}.${i < 9 ? ` Key ${i + 1}` : ""}`}
-            color={r.color}
             shortcut={i < 9 ? String(i + 1) : undefined}
             selected={r.id === selected}
             tabIndex={r.id === selected ? 0 : -1}

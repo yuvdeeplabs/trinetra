@@ -379,6 +379,10 @@ fn sample_once(shared: &Shared, states: &mut HashMap<String, CounterState>, samp
                     Origin::Measured => {
                         store.add(&r.id, RX, from, to, d.rx);
                         store.add(&r.id, TX, from, to, d.tx);
+                        #[cfg(feature = "ai")]
+                        if r.rx_bytes > 0 || r.tx_bytes > 0 {
+                            crate::backend::ai::replay::note_counter(&r.id, from, to, d.rx, d.tx);
+                        }
                         // coverage only for interfaces that carry traffic: idle adapters (WAN
                         // miniports, Teredo...) would otherwise add rows every 5 minutes for nothing
                         if r.rx_bytes > 0 || r.tx_bytes > 0 {

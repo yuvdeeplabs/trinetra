@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLivePoll } from "../../glance/live";
 import { insightDismiss, insightList, insightPrefs, type Insight, type InsightPrefs } from "../api";
-import { Empty, Evidence, Segments } from "../parts";
+import { replayNow, useReplay } from "../deck/replay";
+import { Empty, Evidence, Segments, fmtDateTime } from "../parts";
 import { bytes, count, day, time, tokens } from "../tokens/format";
 import { dayText } from "../tokens/model";
 import { Failed } from "../tokens/Tokens";
@@ -14,14 +15,15 @@ const LINK: Record<Link["view"], string> = { app: "Open application", session: "
 const PERIODS = [{ id: "2", label: "2 days" }, { id: "7", label: "7 days" }, { id: "30", label: "30 days" }] as const;
 
 export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
+  const { at } = useReplay();
   const [days, setDays] = useState<"2" | "7" | "30">("7");
   const [showHidden, setShowHidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const live = useLivePoll(() => {
-    const d = new Date();
-    return insightList(new Date(d.getFullYear(), d.getMonth(), d.getDate() - Number(days) + 1).getTime(), Date.now());
-  }, [days], 30_000);
+    const to = replayNow(), d = new Date(to);
+    return insightList(new Date(d.getFullYear(), d.getMonth(), d.getDate() - Number(days) + 1).getTime(), to);
+  }, [days, at], at == null ? 30_000 : 3_600_000);
   const v = live.value;
   const hidden = v?.items.filter((i) => i.dismissed).length ?? 0;
   const groups = useMemo(() => {
@@ -47,11 +49,18 @@ export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
   };
   return (
     <div className="v2 tk">
-      <h1>Insights</h1>
+      <div className="v2-row v2-head">
+        <h1 tabIndex={-1}>Insights</h1>
+        <Segments label="Period" value={days} options={[...PERIODS]} onChange={setDays} />
+        {at != null && <span className="v2-dim">Up to {fmtDateTime(at)}</span>}
+        <span className="v2-grow" />
+        {hidden > 0 && <button className="v2-link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide dismissed" : `Show ${hidden} dismissed`}</button>}
+      </div>
       {live.error && <Failed what={v ? "The findings could not be refreshed; the last ones are shown." : "The findings can't be read."} error={live.error} retry={live.refresh} />}
       {!v && !live.error && <p className="v2-dim">Loading…</p>}
       {v?.learning && <p className="in-learning">{v.learning}</p>}
-      {v && v.summary.length > 0 && (
+      {/* the sums of today and yesterday end now, so they are left out while a moment is replayed */}
+      {v && at == null && v.summary.length > 0 && (
         <div className="in-days">
           {v.summary.map((s) => (
             <section key={s.label} aria-label={s.label}>
@@ -68,12 +77,7 @@ export default function Insights({ onLink }: { onLink: (l: Link) => void }) {
       )}
       {v && (
         <section>
-          <div className="tk-head">
-            <h2>Findings</h2>
-            <Segments label="Period" value={days} options={[...PERIODS]} onChange={setDays} />
-            <span className="v2-grow" />
-            {hidden > 0 && <button className="v2-link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? "Hide dismissed" : `Show ${hidden} dismissed`}</button>}
-          </div>
+          <h2>Findings</h2>
           {error && <p role="alert" className="tk-error">{error}</p>}
           {!groups.length && <Empty title={hidden ? "Every finding of this period is dismissed" : "No findings in this period"}>{v.learning ? "Comparisons with your usual use start once enough days are recorded." : "Nothing recorded differed enough from the usual. This is not proof that nothing happened."}</Empty>}
           {groups.map((g) => (

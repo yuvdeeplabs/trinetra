@@ -31,9 +31,13 @@ export interface Span {
   bins: number;
   /** the last bin has not ended yet */
   open: boolean;
+  /** a replayed moment ends it: nothing later is in it, so its last bin is shorter (`tail`) */
+  tail?: { fromMs: number };
+  /** the period begins after the replayed moment */
+  after?: boolean;
 }
 /** Bounds and bins of a range. Bins are hours, quarter days, days or weeks; the end is rounded up to one. */
-export function span(range: Range, now: number): Span {
+export function span(range: Range, now: number, replayed = false): Span {
   const today = midnight(now);
   let from: number, to: number;
   if (range.id === "yesterday") [from, to] = [midnight(now, -1), today];
@@ -48,6 +52,8 @@ export function span(range: Range, now: number): Span {
   const days = (to - from) / (24 * HOUR);
   const step = days <= 2.1 ? HOUR : days <= 10 ? 6 * HOUR : days <= 120 ? 24 * HOUR : 7 * 24 * HOUR;
   const bins = Math.max(1, Math.ceil((to - from) / step - 0.05));
+  if (replayed && from >= now) return { fromMs: from, toMs: to, bins: 1, open: false, after: true };
+  if (replayed && to === now) return { fromMs: from, toMs: now, bins, open: false, tail: { fromMs: from + (bins - 1) * step } };
   const open = to === now;
   return { fromMs: from, toMs: open ? from + bins * step : to, bins, open };
 }

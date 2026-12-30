@@ -1,6 +1,12 @@
 // Tools: bindings for cmd_tools.rs (Live Sessions and Usage Explorer). Field names follow the Rust
 // structs. Everything read here is already tracked or stored on this computer.
 import { invoke } from "@tauri-apps/api/core";
+import { formatRate } from "../api";
+import { fmtBits } from "../v2/deck/units";
+
+/** The AI build's shell: rates in bits there, as before in the network-only build */
+export const inDeck = () => document.documentElement.dataset.shell === "deck";
+export const rateText = (bytesPerS: number) => (inDeck() ? fmtBits(bytesPerS) : formatRate(bytesPerS));
 
 export interface Session {
   id: string;

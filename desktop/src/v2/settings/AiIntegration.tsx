@@ -12,7 +12,7 @@ import "./settings.css";
 export default function AiIntegration() {
   return (
     <div className="v2 tk st">
-      <h1>AI integration</h1>
+      <div className="v2-row v2-head"><h1 tabIndex={-1}>AI integration</h1></div>
       <Records />
       <Gateway />
       <FileActivity />

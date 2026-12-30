@@ -34,6 +34,9 @@ pub const MAX_EVENTS: i64 = 2_000_000;
 const MAX_LINE: u64 = 64 << 20;
 const MAX_FILES: usize = 20_000;
 const SCAN_EVERY: Duration = Duration::from_secs(10);
+/// While nobody is looking: a scan opens every record file. Records are appended to files and read on
+/// from where reading had got to, so a later scan finds the same calls.
+const SCAN_BACKGROUND: Duration = Duration::from_secs(60);
 /// Bytes read between two commits
 const CHUNK: u64 = 16 << 20;
 
@@ -711,7 +714,8 @@ fn worker() {
         // short waits, so an exit isn't held up
         let mut waited = Duration::ZERO;
         let mut g = Some(g);
-        while waited < SCAN_EVERY && !super::resources_stopping() {
+        // someone who starts looking gets fresh numbers at once, unless they are
+        while waited < if super::hw::is_watched() { SCAN_EVERY } else { SCAN_BACKGROUND } && !super::resources_stopping() {
             let Some(held) = g.take() else { break };
             let (held, r) = s.wake.wait_timeout(held, Duration::from_millis(500)).unwrap_or_else(PoisonError::into_inner);
             if !r.timed_out() {

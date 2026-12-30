@@ -183,6 +183,23 @@ pub fn local_links() -> Vec<LocalLink> {
     match_links(&imp::tcp_rows())
 }
 
+/// Process that owns a local port now: the first row of the system's IPv4 table for it, else of the
+/// IPv6 one. `Ok(None)`: no row.
+///
+/// # Errors
+/// When the table can't be read, or on Linux and macOS, where this isn't supported.
+pub fn port_owner(port: u16, udp: bool) -> Result<Option<u32>, &'static str> {
+    imp::port_owner(port, udp)
+}
+
+/// Program file name of a running process that may not be opened (Windows services of other users);
+/// `None` for one that may, or when the system doesn't say. Read anew each time, without going
+/// through all processes.
+#[must_use]
+pub fn protected_name(pid: u32) -> Option<String> {
+    imp::protected_name(pid)
+}
+
 fn unix_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }

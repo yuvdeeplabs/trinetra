@@ -2,13 +2,14 @@
 // how much, for how long); "Addresses" adds endpoints and ports, and a row opens into everything
 // known about it, with the ways to look further.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { formatBytes, formatRate } from "../api";
+import { formatBytes } from "../api";
 import { useLivePoll } from "../glance/live";
 import { useNav, type TrafficFilter } from "../nav";
 import { ContextTarget } from "../ui/ContextMenu";
 import { CopyValue } from "../ui/CopyValue";
 import { isPrivateOrSpecial, type Target } from "../ui/target";
-import { duration, liveSessions, type Session } from "./api";
+import { useReplay } from "../v2/deck/replay";
+import { duration, inDeck, liveSessions, rateText, type Session } from "./api";
 import "../usage/usage.css";
 import "./tools.css";
 
@@ -34,6 +35,7 @@ const total = (s: Session) => s.bytesIn + s.bytesOut;
 const rateOf = (s: Session) => s.rateIn + s.rateOut;
 
 export default function Sessions({ appName, icon }: { appName: (id: string) => string; icon: (id: string) => string | undefined }) {
+  const replayed = useReplay().at != null;
   const nav = useNav();
   const { value, error } = useLivePoll(liveSessions, [], 1000);
   const [v, setV] = useState(last);
@@ -96,7 +98,9 @@ export default function Sessions({ appName, icon }: { appName: (id: string) => s
     <th className={n ? "n" : ""} title={title} aria-sort={v.sort === id ? (v.desc ? "descending" : "ascending") : undefined}>
       <button onClick={() => up({ sort: id, desc: v.sort === id ? !v.desc : !["app", "to", "protocol"].includes(id) })}>
         {children}
-        {v.sort === id && <span aria-hidden="true">{v.desc ? " ↓" : " ↑"}</span>}
+        {inDeck()
+          ? (n || v.sort === id) && <i aria-hidden="true">{v.sort === id && !v.desc ? "▲" : "▼"}</i>
+          : v.sort === id && <span aria-hidden="true">{v.desc ? " ↓" : " ↑"}</span>}
       </button>
     </th>
   );
@@ -107,9 +111,10 @@ export default function Sessions({ appName, icon }: { appName: (id: string) => s
           <h1 tabIndex={-1}>Live Sessions</h1>
           <p className="ey-muted" role="status">
             {value
-              ? `${rows.length.toLocaleString()} ${v.idle ? "" : "active "}${rows.length === 1 ? "connection" : "connections"} from ${new Set(rows.map((s) => s.app)).size} apps · ↓ ${formatRate(sum((s) => s.rateIn))} · ↑ ${formatRate(sum((s) => s.rateOut))}`
+              ? `${rows.length.toLocaleString()} ${v.idle ? "" : "active "}${rows.length === 1 ? "connection" : "connections"} from ${new Set(rows.map((s) => s.app)).size} apps · ↓ ${rateText(sum((s) => s.rateIn))} · ↑ ${rateText(sum((s) => s.rateOut))}`
               : (error ?? "Reading connections…")}
           </p>
+          {replayed && <p className="ey-muted">Connections are shown as they are now, not at the replayed moment.</p>}
         </div>
         <label className="ey-check" title="Show local and remote addresses and ports">
           <input
@@ -247,7 +252,7 @@ export default function Sessions({ appName, icon }: { appName: (id: string) => s
 
 const Rate = ({ s }: { s: Session }) => (
   <>
-    {s.rateIn > 0 && <span className="lx-down">↓ {formatRate(s.rateIn)}</span>} {s.rateOut > 0 && <span className="lx-up">↑ {formatRate(s.rateOut)}</span>}
+    {s.rateIn > 0 && <span className="lx-down">↓ {rateText(s.rateIn)}</span>} {s.rateOut > 0 && <span className="lx-up">↑ {rateText(s.rateOut)}</span>}
   </>
 );
 

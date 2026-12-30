@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLivePoll } from "../../glance/live";
 import { appExplore, type AppExplore as Data, type Destination, type FileEvent, type Insight, type ProcRow, type Tok } from "../api";
+import { useIcons, useMoment } from "../deck/data";
+import { momentNote } from "../deck/note";
+import { useReplay } from "../deck/replay";
+import { AppIcon } from "../deck/TopApps";
 import { Links, Models, SHARED_VRAM } from "../now/details";
 import { appDisk } from "../now/resources";
-import { BarRow, Empty, Evidence, Facts, Segments, Table, TimeChart, fmtBytes, fmtDateTime, fmtDuration, fmtMb, fmtNum, fmtPct, fmtRange, fmtRate, fmtTokens, fmtUsd, type Column, type Range, type Series, type Unit } from "../parts";
+import { BarRow, Empty, Evidence, Facts, Segments, Table, TimeChart, fmtBits, fmtBytes, fmtDateTime, fmtDuration, fmtMb, fmtNum, fmtPct, fmtRange, fmtRate, fmtTokens, fmtUsd, NA, type Column, type Range, type Series, type Unit } from "../parts";
 import "./apps.css";
 
 export interface AppExploreProps {
@@ -28,6 +32,7 @@ const SPANS = [
 
 export default function AppExplore(p: AppExploreProps) {
   const [tab, setTab] = useState<Tab>("overview");
+  const icon = useIcons([p.id]);
   const poll = useLivePoll(() => appExplore(p.id, p.fromMs, p.toMs).then((d) => ({ id: p.id, d })), [p.id, p.fromMs, p.toMs], 5000);
   const d = poll.value?.id === p.id ? poll.value.d : null;
 
@@ -53,6 +58,17 @@ export default function AppExplore(p: AppExploreProps) {
       props.current.onRange(a, b);
     }, 300);
   }, []);
+  // while a moment is replayed, a period that would end now ends there
+  const { at } = useReplay();
+  const was = useRef(at);
+  const end = at ?? Date.now();
+  useEffect(() => {
+    const [a, b] = [props.current.fromMs, props.current.toMs];
+    const anchor = at == null ? was.current : Date.now();
+    was.current = at;
+    const to = at ?? Date.now();
+    if (anchor != null && Math.abs(b - anchor) < 120_000 && Math.abs(b - to) > 500) props.current.onRange(to - (b - a), to);
+  }, [at, p.toMs]);
   const openApp = useCallback((id: string) => props.current.onApp(id), []);
 
   if (!d)
@@ -77,12 +93,13 @@ export default function AppExplore(p: AppExploreProps) {
   return (
     <div className="v2">
       <div className="v2-section">
-        <div className="v2-row">
-          <h1>{d.app.name}</h1>
+        <div className="v2-row v2-head">
+          <AppIcon url={icon(p.id)} app={d.app} />
+          <h1 tabIndex={-1}>{d.app.name}</h1>
           <span className="v2-dim">{d.app.what}</span>
           <span className="v2-grow" />
           <span className="v2-row v2-tight">
-          <Segments label="Period" options={SPANS} value={Math.abs(p.toMs - Date.now()) < 120_000 && SPANS.some((s) => +s.id === span) ? String(span) : null} onChange={(v) => p.onRange(Date.now() - +v, Date.now())} />
+          <Segments label="Period" options={SPANS} value={Math.abs(p.toMs - end) < 120_000 && SPANS.some((s) => +s.id === span) ? String(span) : null} onChange={(v) => p.onRange((at ?? Date.now()) - +v, at ?? Date.now())} />
           <button className="v2-btn" onClick={() => p.onHistory(p.fromMs, p.toMs)} title="The whole computer in this period">
             History
           </button>
@@ -92,7 +109,7 @@ export default function AppExplore(p: AppExploreProps) {
         {poll.error && <div className="v2-warnline" role="alert">The last update failed: {poll.error}. Trying again every 5 seconds.</div>}
       </div>
       <Segments tabs label="Sections" options={tabs} value={tab} onChange={setTab} />
-      <div role="tabpanel" aria-label={tab} className="v2-section" style={{ gap: 16 }}>
+      <div role="tabpanel" aria-label={tab} className="v2-section ap-panel">
         {tab === "overview" && <Overview d={d} />}
         {tab === "processes" && <Processes procs={d.procs} />}
         {tab === "links" && <Dependencies d={d} onApp={openApp} />}
@@ -107,14 +124,20 @@ export default function AppExplore(p: AppExploreProps) {
   );
 }
 
+const USED = { cpuPct: null, ramMb: null, privateMb: null, gpuPct: null, vramMb: null, readBps: null, writeBps: null, netInBps: null, netOutBps: null };
 function Overview({ d }: { d: Data }) {
-  const a = d.app;
+  const replay = useReplay();
+  const moment = useMoment(replay);
+  const { at } = replay;
+  // of a past moment only its own figures are shown, never those of now
+  const a = at == null ? d.app : { ...d.app, ...USED, processes: null, ...moment.value?.apps.find((x) => x.id === d.app.id), publisher: d.app.publisher, version: d.app.version, exe: d.app.exe, what: d.app.what };
   // without a running process a missing value says nothing about the program
   const why = (text: string) => <span className="v2-dim">{d.procs.length ? text : "Not known: the program isn't running now."}</span>;
   const services = [...new Set(d.procs.flatMap((p) => p.services))];
   return (
     <>
-      <Facts items={[["CPU", fmtPct(a.cpuPct)], ["RAM of its own", fmtMb(a.ramMb)], ["Memory, committed", fmtMb(a.privateMb)], ["GPU", fmtPct(a.gpuPct)], ["GPU memory", fmtMb(a.vramMb)], ["Input and output", fmtRate(appDisk(a))], ["Network in", fmtRate(a.netInBps)], ["Network out", fmtRate(a.netOutBps)], ["Processes", fmtNum(a.processes)]]} />
+      <Facts items={[["CPU", fmtPct(a.cpuPct)], ["RAM of its own", fmtMb(a.ramMb)], ["Memory, committed", fmtMb(a.privateMb)], ["GPU", fmtPct(a.gpuPct)], ["GPU memory", fmtMb(a.vramMb)], ["Input and output", fmtRate(appDisk(a))], ["Download", fmtBits(a.netInBps)], ["Upload", fmtBits(a.netOutBps)], ["Processes", at == null ? fmtNum(a.processes) : NA]]} />
+      {at != null && <p className="v2-note">Figures {momentNote({ at, past: moment.value }) ?? ""}. A dash: not recorded then.</p>}
       <section className="v2-section">
         <h2>Identity</h2>
         <dl className="v2-props">
@@ -157,8 +180,10 @@ function Processes({ procs }: { procs: ProcRow[] }) {
   const inside = new Set(procs.map(procKey));
   const outside = procs.filter((p) => p.parentId && !inside.has(p.parentId)).length;
   const lost = procs.filter((p) => !p.parentId).length;
+  const { at } = useReplay();
   return (
     <>
+      {at != null && <p className="v2-note">These are the processes of now: those of past moments aren't kept.</p>}
       <Table label="Processes" rows={procs} rowKey={procKey} parent={procParent} columns={PROC} defaultSort={{ key: "cpu", dir: "desc" }} empty={<Empty compact title="No process of this program runs now">What it used earlier is under CPU and memory.</Empty>} />
       {procs.length > 0 && (
         <p className="v2-note">
@@ -223,7 +248,7 @@ function Minutes({ d, range, onRange, onHistory, which }: { d: Data; range: Rang
     const make = (title: string, sub: string, unit: Unit, col: number, color: string, minTop: number) => ({ title, sub, unit, minTop, series: [{ key: "v", name: title, color, values: d.minutes.map((m) => m[col]) }] as Series[] });
     return {
       t: d.minutes.map((m) => m[0]!),
-      list: which === "cpu" ? [make("CPU", "% of all cores", "pct", 1, "var(--v2-c1)", 5), make("Committed memory", "what it asked for; not all of it is in RAM", "mb", 2, "var(--v2-c7)", 64), make("Input and output", "files, pipes, devices and network together", "rate", 5, "var(--v2-c1)", 1e5)] : [make("GPU use", "% busy", "pct", 3, "var(--v2-c3)", 5), make("GPU memory", "dedicated", "mb", 4, "var(--v2-c3)", 64)],
+      list: which === "cpu" ? [make("CPU", "% of all cores", "pct", 1, "var(--v2-c1)", 5), make("Committed memory", "what it asked for; not all of it is in RAM", "mb", 2, "var(--v2-c1)", 64), make("Input and output", "files, pipes, devices and network together", "rate", 5, "var(--v2-c1)", 1e5)] : [make("GPU use", "% busy", "pct", 3, "var(--v2-c1)", 5), make("GPU memory", "dedicated", "mb", 4, "var(--v2-c1)", 64)],
     };
   }, [d.minutes, which]);
   if (!d.minutes.length)
@@ -238,7 +263,7 @@ function Minutes({ d, range, onRange, onHistory, which }: { d: Data; range: Rang
   return (
     <>
       {list.map((c) => (
-        <TimeChart key={c.title} title={c.title} sub={c.sub} t={t} series={c.series} unit={c.unit} minTop={c.minTop} range={range} onRange={onRange} minSpanMs={5 * 60_000} cursor={cursor} onCursor={setCursor} onDoubleClick={(x) => onHistory(Math.round(x - 1_800_000), Math.round(Math.min(x + 1_800_000, Date.now())))} height={which === "cpu" ? 140 : 180} empty="Not available for this program in this period" />
+        <TimeChart key={c.title} title={c.title} sub={c.sub} t={t} series={c.series} unit={c.unit} minTop={c.minTop} range={range} onRange={onRange} minSpanMs={5 * 60_000} cursor={cursor} onCursor={setCursor} onDoubleClick={(x) => onHistory(Math.round(x - 1_800_000), Math.round(Math.min(x + 1_800_000, Date.now())))} height={which === "cpu" ? 200 : 260} empty="Not available for this program in this period" />
       ))}
       <p className="v2-note">
         {Number.isFinite(step) && step > 90_000 ? `Averages of ${fmtDuration(step)}` : "One value a minute"}; a gap means nothing was recorded. {which === "gpu" && `${SHARED_VRAM} `}{which === "gpu" && d.models.length > 0 && "Work that this program asks a local AI engine to do is counted for the engine's worker process, not here. "}Drag to zoom, double-click for the whole computer at that time.
@@ -290,16 +315,16 @@ function AiUse({ tok }: { tok: Tok | null }) {
         Tokens are known only when the program keeps usage records Trinetra can read, or sends its requests through the local gateway. Both are set in Settings. Network traffic alone doesn't show token counts.
       </Empty>
     );
-  const row = (label: string, v: number, color: string, title: string) => <BarRow label={label} value={v} max={tok.total} text={`${fmtTokens(v)}  (${fmtPct(tok.total ? (v / tok.total) * 100 : null)})`} color={color} title={title} />;
+  const row = (label: string, v: number, color: string | undefined, title: string) => <BarRow label={label} value={v} max={tok.total} text={`${fmtTokens(v)}  (${fmtPct(tok.total ? (v / tok.total) * 100 : null)})`} color={color} title={title} />;
   return (
     <>
       <Facts items={[["Tokens", fmtTokens(tok.total)], ["Calls", fmtNum(tok.calls)], ["At public API prices", fmtUsd(tok.apiEquivUsd)], ["Reported cost", fmtUsd(tok.reportedUsd)], ["Failed calls", fmtNum(tok.failed)], ["Average time per call", fmtDuration(tok.latencyMsAvg)]]} />
       <section className="v2-section">
         <h2>Where the tokens went</h2>
-        <div style={{ maxWidth: 720, "--v2-bar-val": "104px" } as CSSProperties}>
-          {row("Input read from cache", tok.cacheRead, "var(--v2-c1)", "Context the provider had already stored")}
-          {row("Input written to cache", tok.cacheWrite, "var(--v2-c1)", "Context stored for later calls")}
-          {row("Other input", tok.uncached, "var(--v2-c1)", "Neither read from nor written to a cache")}
+        <div style={{ maxWidth: "50em", "--v2-bar-val": "8em" } as CSSProperties}>
+          {row("Input read from cache", tok.cacheRead, undefined, "Context the provider had already stored")}
+          {row("Input written to cache", tok.cacheWrite, undefined, "Context stored for later calls")}
+          {row("Other input", tok.uncached, undefined, "Neither read from nor written to a cache")}
           {row("Output", tok.output, "var(--v2-c2)", "Includes reasoning")}
         </div>
         <p className="v2-note">

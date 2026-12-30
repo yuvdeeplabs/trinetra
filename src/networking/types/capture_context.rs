@@ -161,7 +161,15 @@ pub enum CaptureType {
 }
 
 impl CaptureType {
-    // TODO: consider calling PCAP's dispatch() instead of next_packet() (needs benchmarking first)
+    /// Hands up to `max` packets to `f`: what a live capture has ready (nothing when its wait timed
+    /// out), one packet of a file (or of the Linux helper's stream, which mustn't wait for more).
+    pub fn read(&mut self, max: usize, f: impl FnMut(Packet<'_>)) -> Result<(), Error> {
+        match self {
+            Self::Live(on) => on.dispatch(Some(max), f).map(|_| ()),
+            Self::Offline(off) => off.next_packet().map(f),
+        }
+    }
+
     pub fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
         match self {
             Self::Live(on) => on.next_packet(),
@@ -190,6 +198,11 @@ impl CaptureType {
             .timeout(150) // ensure UI is updated even if no packets are captured
             .open();
         match cap {
+            // the driver wakes us for 64 KB or after the timeout, whichever comes first (Npcap's
+            // default is 16 KB)
+            #[cfg(windows)]
+            Ok(cap) => Ok(Self::Live(cap.min_to_copy(1 << 16))),
+            #[cfg(not(windows))]
             Ok(cap) => Ok(Self::Live(cap)),
             // without capture rights, the restricted helper streams the interface to us
             #[cfg(target_os = "linux")]

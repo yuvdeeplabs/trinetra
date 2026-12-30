@@ -246,6 +246,20 @@ fn start_heartbeat(app: tauri::AppHandle) {
     });
 }
 
+/// The configuration, with the window as the interface of AI builds draws it: on Windows without the
+/// system's frame (the page's title bar moves, resizes and closes it); elsewhere the frame stays.
+fn context() -> tauri::Context {
+    #[allow(unused_mut)]
+    let mut c = tauri::generate_context!();
+    #[cfg(feature = "ai")]
+    for w in &mut c.config_mut().app.windows {
+        w.decorations = !cfg!(windows);
+        w.background_color = Some(tauri::window::Color(3, 12, 13, 255));
+        (w.width, w.height) = (1440.0, 900.0);
+    }
+    c
+}
+
 /// Shrink the default window when it would not fit the screen (small displays at 125–150% scaling).
 fn fit_to_work_area(w: &tauri::WebviewWindow) {
     let (Ok(Some(monitor)), Ok(size)) = (w.current_monitor(), w.outer_size()) else {
@@ -436,7 +450,7 @@ fn main() {
             cmd_v2::tokens_export,
             // --- end Observability V2 ---
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .map(|app| {
             app.run(|handle, event| {
                 glance::on_run_event(handle, &event);

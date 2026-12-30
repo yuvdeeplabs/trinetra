@@ -1,9 +1,10 @@
 // A line or area chart over time. Null values and pauses are gaps, never zero. Wheel zooms around
 // the pointer, drag selects a period, Shift+drag or Shift+wheel pans. The canvas is redrawn only
-// when data, range, size or theme change; the crosshair is a separate layer.
+// when data, range, size or theme change; the crosshair is a separate layer. Lengths are in units
+// of the design: a twentieth of the text size.
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
-import { PAD, drawChart, makeScale, nearest, typicalGap, type Range, type Series } from "./chart";
-import { fmtDateTime, fmtRange, fmtUnit, type Unit } from "./fmt";
+import { drawChart, makeScale, nearest, typicalGap, type Range, type Series } from "./chart";
+import { fmtDateTime, fmtRange, fmtTime, fmtUnit, type Unit } from "./fmt";
 
 export interface TimeChartProps {
   /** what the chart shows; also its accessible name */
@@ -22,6 +23,10 @@ export interface TimeChartProps {
   /** dragging selects this period; without it a drag zooms through onRange */
   onSelect?: (from: number, to: number) => void;
   onDoubleClick?: (t: number) => void;
+  /** a click, or Enter at the crosshair */
+  onPick?: (t: number) => void;
+  /** a moment that stays marked: the one being replayed */
+  mark?: number | null;
   /** crosshair time shared by several charts; leave both out for a private one */
   cursor?: number | null;
   onCursor?: (t: number | null) => void;
@@ -62,14 +67,15 @@ function onTheme(f: () => void) {
 const cssColor = (st: CSSStyleDeclaration, c: string) => (c.startsWith("var(") ? st.getPropertyValue(c.slice(4, -1)).trim() || "#888" : c);
 
 function TimeChartImpl(p: TimeChartProps) {
-  const { t, series, unit, range, onRange, yMax, minTop, height = 200, minSpanMs = 10_000 } = p;
+  const { t, series, unit, range, onRange, yMax, minTop, minSpanMs = 10_000 } = p;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const help = useId();
-  const [w, setW] = useState(0);
+  const [{ w, h: height, em }, setSize] = useState({ w: 0, h: 0, em: 20 });
   const [own, setOwn] = useState<number | null>(null);
   const [drag, setDrag] = useState<{ x0: number; x: number; pan: Range | null } | null>(null);
   const [keys, setKeys] = useState(false);
+  const [fonts, setFonts] = useState(false);
   const themeTick = useSyncExternalStore(onTheme, () => theme);
   const cursor = p.cursor !== undefined ? p.cursor : own;
   const setCursor = p.onCursor ?? setOwn;
@@ -77,15 +83,25 @@ function TimeChartImpl(p: TimeChartProps) {
 
   useLayoutEffect(() => {
     const el = box.current!;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    // the height is in em, so a change of the text size is a change of the box
+    const look = () => setSize({ w: el.clientWidth, h: el.clientHeight, em: parseFloat(getComputedStyle(el).fontSize) || 20 });
+    look();
+    const ro = new ResizeObserver(look);
     ro.observe(el);
-    return () => ro.disconnect();
+    let on = true;
+    document.fonts?.ready.then(() => on && setFonts(true));
+    return () => {
+      on = false;
+      ro.disconnect();
+    };
   }, []);
 
   const gap = useMemo(() => p.gapMs ?? typicalGap(t), [p.gapMs, t]);
   const [from, to] = range;
-  const scale = useMemo(() => makeScale(w, height, t, series, [from, to], unit, yMax, minTop), [w, height, t, series, from, to, unit, yMax, minTop]);
+  const scale = useMemo(() => makeScale(w, height, em, t, series, [from, to], unit, yMax, minTop), [w, height, em, t, series, from, to, unit, yMax, minTop]);
+  const PAD = scale.pad;
+  // the stamp is centred on the moment, and kept inside the chart
+  const stamp = p.mark != null && p.mark >= from && p.mark <= to ? Math.min(scale.x(p.mark), w - em * (to - from < 1_800_000 ? 2.6 : 1.9)) : undefined;
 
   useLayoutEffect(() => {
     const cv = canvas.current!;
@@ -97,15 +113,17 @@ function TimeChartImpl(p: TimeChartProps) {
     if (cv.height !== H) cv.height = H;
     const st = getComputedStyle(cv);
     drawChart(cv.getContext("2d")!, dpr, scale, t, series, gap, {
-      text: cssColor(st, "var(--v2-text-2)"),
-      grid: cssColor(st, "var(--v2-grid)"),
-      font: `11px ${st.fontFamily}`,
+      stamp,
+      text: cssColor(st, "var(--v2-text)"),
+      axis: cssColor(st, "var(--v2-axis)"),
+      grid: cssColor(st, "var(--v2-dots)"),
+      font: `500 ${Math.max(11, em * 0.88).toFixed(1)}px ${st.fontFamily}`,
       colors: series.map((s) => cssColor(st, s.color)),
     });
     chartStats.draws++;
     chartStats.lastMs = performance.now() - t0;
     chartStats.maxMs = Math.max(chartStats.maxMs, chartStats.lastMs);
-  }, [scale, w, height, t, series, gap, themeTick]);
+  }, [scale, w, height, t, series, gap, stamp, themeTick, fonts]);
 
   const clampRange = ([a, b]: Range): Range => {
     const bd = p.bounds;
@@ -168,7 +186,7 @@ function TimeChartImpl(p: TimeChartProps) {
       if (p.onSelect) p.onSelect(a, b);
       else if (b - a >= minSpanMs) onRange?.([a, b]);
       else onRange?.(clampRange([(a + b - minSpanMs) / 2, (a + b + minSpanMs) / 2]));
-    }
+    } else if (drag && !drag.pan) p.onPick?.(snap(scale.time(drag.x)));
     setDrag(null);
   };
   const onKey = (e: KeyboardEvent) => {
@@ -188,6 +206,7 @@ function TimeChartImpl(p: TimeChartProps) {
     else if (e.key === "Home") setCursor(snap(from));
     else if (e.key === "End") setCursor(snap(to));
     else if (e.key === "Enter" && p.onDoubleClick) p.onDoubleClick(at ?? (from + to) / 2);
+    else if (e.key === "Enter" && p.onPick && at != null) p.onPick(at);
     else if (e.key === "Escape" && (drag || at != null)) {
       setDrag(null);
       setCursor(null);
@@ -225,7 +244,7 @@ function TimeChartImpl(p: TimeChartProps) {
       <div
         ref={box}
         className="v2-plot"
-        style={{ height, cursor: drag?.pan ? "grabbing" : "crosshair", touchAction: "pan-y" }}
+        style={{ height: `${(p.height ?? 200) / 20}em`, cursor: drag?.pan ? "grabbing" : "crosshair", touchAction: "pan-y" }}
         role="group"
         aria-roledescription="chart"
         aria-label={`${p.title}, ${fmtRange(from, to)}`}
@@ -246,11 +265,16 @@ function TimeChartImpl(p: TimeChartProps) {
         onPointerCancel={() => setDrag(null)}
         onDoubleClick={(e) => p.onDoubleClick?.(scale.time(e.clientX - box.current!.getBoundingClientRect().left))}
       >
-        <canvas ref={canvas} style={{ width: "100%", height }} aria-hidden="true" />
+        <canvas ref={canvas} style={{ width: "100%", height: "100%" }} aria-hidden="true" />
         {!has && w > 0 && <div className="v2-plot-empty">{p.empty ?? "Nothing recorded in this period"}</div>}
         {selecting && (
           <div className="v2-select" style={{ left: Math.min(drag.x0, drag.x), width: Math.abs(drag.x - drag.x0), top: PAD.t, bottom: PAD.b }}>
             <span>{fmtRange(scale.time(Math.min(drag.x0, drag.x)), scale.time(Math.max(drag.x0, drag.x)))}</span>
+          </div>
+        )}
+        {p.mark != null && w > 0 && p.mark >= from && p.mark <= to && (
+          <div className="v2-mark" style={{ left: scale.x(p.mark), top: PAD.t, bottom: PAD.b }}>
+            <span style={{ left: stamp! - scale.x(p.mark) }}>{fmtTime(p.mark, to - from < 1_800_000)}</span>
           </div>
         )}
         {inView && !drag?.pan && (
@@ -258,7 +282,7 @@ function TimeChartImpl(p: TimeChartProps) {
             <div className="v2-cross" style={{ left: cx, top: PAD.t, bottom: PAD.b }} />
             {idx >= 0 && series.map((s) => s.values[idx] != null && <i key={s.key} className="v2-dot" style={{ left: scale.x(t[idx]), top: scale.y(s.values[idx]!), background: s.color }} />)}
             {!selecting && (
-              <div className="v2-tip" style={cx > w / 2 ? { right: w - cx + 10 } : { left: cx + 10 }}>
+              <div className="v2-tip" style={cx > w / 2 ? { right: w - cx + em * 0.6 } : { left: cx + em * 0.6 }}>
                 <span className="v2-dim">{fmtDateTime(cursor, to - from < 2 * 3_600_000)}</span>
                 {series.map((s) => (
                   <span key={s.key} className="v2-tip-row">
@@ -272,7 +296,7 @@ function TimeChartImpl(p: TimeChartProps) {
           </>
         )}
         <span id={help} className="v2-sr">
-          Arrow keys move the crosshair, Shift and arrows pan, plus and minus zoom, 0 resets.
+          Arrow keys move the crosshair, Shift and arrows pan, plus and minus zoom, 0 resets.{p.onPick && " Enter replays the moment at the crosshair."}
         </span>
         {keys && inView && (
           <span className="v2-sr" aria-live="polite">

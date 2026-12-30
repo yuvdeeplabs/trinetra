@@ -6,6 +6,8 @@ import type { Preset } from "./usage/model";
 
 export type Section =
   | "programs" // every program, and one program in depth (AI builds)
+  | "network" // traffic, connections and the tools for them (AI builds)
+  | "resource" // one resource in depth: its graph, what stands behind it (AI builds)
   | "tokens" // AI and tokens, and one session (AI builds)
   | "explore" // the history explorer (AI builds)
   | "insights" // what was out of the ordinary (AI builds)

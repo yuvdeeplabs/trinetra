@@ -1,9 +1,13 @@
 .hx, .v2.hx { width: 100%; }
-.hx-charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
-.hx-check { display: inline-flex; gap: 6px; align-items: center; min-height: 28px; }
-.hx-found, .hx-tokens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.hx-charts { display: grid; gap: calc(20 * var(--u)) calc(26 * var(--u)); grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(620 * var(--u))), 1fr)); }
+.hx-check { display: inline-flex; gap: 0.45em; align-items: center; }
+.hx-check input { width: 1em; height: 1em; min-width: 15px; min-height: 15px; margin: 0; accent-color: var(--v2-accent); }
+.hx-found, .hx-tokens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: calc(7 * var(--u)) calc(24 * var(--u)); }
 .hx-found .v2-link { text-align: left; }
-.hx-tokens { flex-direction: column; max-width: 520px; }
-.hx-tokens li { display: flex; justify-content: space-between; gap: 16px; }
+.hx-app { display: flex; align-items: center; gap: calc(18 * var(--u)); }
+.hx-app .dk-icon { flex: none; }
+.hx-tokens { flex-direction: column; gap: 0; max-width: 42em; }
+.hx-tokens li { display: flex; justify-content: space-between; gap: 16px; padding: calc(5 * var(--u)) 0; border-bottom: 1px solid var(--v2-line); }
+.hx-tokens b { font-weight: 500; color: var(--v2-num); }
 .hx-tokens span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hx-saved { display: inline-flex; gap: 4px; padding-right: 10px; }
+.hx-saved { display: inline-flex; gap: 6px; padding-right: 10px; }

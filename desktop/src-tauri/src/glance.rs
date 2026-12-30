@@ -42,6 +42,10 @@ const HUD_SIZE: (f64, f64) = (208.0, 44.0);
 const OVERLAY_SIZE: (f64, f64) = (180.0, 80.0);
 #[cfg(feature = "ai")]
 const LIVE_WIDGET_SIZE: (f64, f64) = (232.0, 200.0);
+/// The closed main window stays loaded but hidden this long (its page stops polling and drawing), so
+/// that opening it again doesn't start the web view anew; then it is given up for its memory.
+/// AI builds on Windows only, where starting takes long and this was tested; elsewhere closing ends it at once.
+const KEEP_CLOSED: Duration = Duration::from_mins(5);
 /// Bounds for content-fitted live windows (logical pixels)
 /// Content size bounds (logical px): a single-line overlay with every reading can be wide
 const LIVE_FIT: ((f64, f64), (f64, f64)) = ((24.0, 16.0), (1600.0, 900.0));
@@ -115,6 +119,8 @@ struct Glance {
     quitting: AtomicBool,
     /// Serializes opening the main window: concurrent redirected launches must not each build one
     opening_main: Mutex<()>,
+    /// Since when the main window is closed but still loaded
+    main_closed: Mutex<Option<Instant>>,
     /// Closing the flyout on blur and the tray click that caused the blur must not reopen it
     flyout_closed: Mutex<Option<Instant>>,
 }
@@ -164,6 +170,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         tray_note: Mutex::new(tray_note),
         quitting: AtomicBool::new(false),
         opening_main: Mutex::new(()),
+        main_closed: Mutex::new(None),
         flyout_closed: Mutex::new(None),
     });
 
@@ -445,6 +452,7 @@ fn tray_loop(app: &AppHandle) {
             return;
         }
         g.flush();
+        end_closed_main(app, &g);
         let Some(tray) = lock(&g.tray).clone() else { continue };
         let snap = app.state::<Monitor>().now();
 
@@ -791,8 +799,29 @@ fn overlay_follow_main(app: &AppHandle, main_in_front: bool) {
     let _ = if main_in_front { o.hide() } else { o.show() };
 }
 
-/// Closing the main window destroys its webview; monitoring continues in the backend while a
-/// tray icon exists. Without a tray, closing quits as before.
+/// Ends the web view of a main window closed [`KEEP_CLOSED`] ago (called every second).
+fn end_closed_main(app: &AppHandle, g: &Glance) {
+    if lock(&g.main_closed).is_none_or(|t| t.elapsed() < KEEP_CLOSED) {
+        return;
+    }
+    // someone opening it right now wins
+    let Ok(_opening) = g.opening_main.try_lock() else { return };
+    if lock(&g.main_closed).take().is_some()
+        && let Some(w) = app.get_webview_window("main")
+    {
+        let _ = w.destroy();
+        // it goes on the event-loop thread: until then nobody may find and show it
+        for _ in 0..50 {
+            if !is_open(app, "main") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Closing the main window hides it and, after [`KEEP_CLOSED`], ends its webview; monitoring
+/// continues in the backend while a tray icon exists. Without a tray, closing quits as before.
 fn watch_main(w: &WebviewWindow) {
     let app = w.app_handle().clone();
     let win = w.clone();
@@ -819,11 +848,21 @@ fn watch_main(w: &WebviewWindow) {
                 let _ = win.emit_to(win.label(), "window-minimized", now);
             }
         }
-        if let WindowEvent::CloseRequested { .. } = e {
+        if let WindowEvent::CloseRequested { api, .. } = e {
             let g = app.state::<Glance>();
             if !g.tray_available.load(Ordering::Relaxed) {
                 quit(&app, "main window closed, and there is no tray icon to stay in");
                 return;
+            }
+            if cfg!(all(windows, feature = "ai")) && !g.quitting.load(Ordering::Relaxed) {
+                api.prevent_close();
+                // being opened right now: that wins (never wait for the lock here, on the event-loop
+                // thread, which its holder waits for)
+                let Ok(_opening) = g.opening_main.try_lock() else { return };
+                let _ = win.hide();
+                let _ = win.emit_to(win.label(), "window-minimized", true);
+                let _ = win.as_ref().hide();
+                *lock(&g.main_closed) = Some(Instant::now());
             }
             if !lock(&g.settings).close_notice_shown {
                 g.update(|s| s.close_notice_shown = true);
@@ -889,6 +928,10 @@ fn open_main(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
     let _opening = lock(&g.opening_main);
     let section = section.map(str::to_string);
     if let Some(w) = app.get_webview_window("main") {
+        if lock(&g.main_closed).take().is_some() {
+            let _ = w.as_ref().show();
+            let _ = app.emit_to("main", "window-minimized", false);
+        }
         let _ = w.unminimize();
         w.show().map_err(|e| e.to_string())?;
         let _ = w.set_focus();

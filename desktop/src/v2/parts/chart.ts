@@ -12,11 +12,14 @@ export interface Series {
   area?: boolean;
 }
 export type Range = [number, number];
-export const PAD = { l: 58, r: 12, t: 10, b: 22 };
+/** Room around the plot, from the size of the chart's text */
+export const padOf = (em: number) => ({ l: Math.round(em * 5), r: Math.round(em * 0.7), t: Math.round(em * 0.6), b: Math.round(em * 1.7) });
 
 export interface Scale {
   w: number;
   h: number;
+  em: number;
+  pad: ReturnType<typeof padOf>;
   range: Range;
   top: number;
   yTicks: { v: number; label: string }[];
@@ -27,9 +30,9 @@ export interface Scale {
 }
 
 export function niceTicks(max: number, unit: Unit, fixed: boolean): { top: number; ticks: number[] } {
-  let k = 1;
+  let k = unit === "bits" ? 1 / 8 : 1;
   if (unit === "mb" || unit === "bytes") while (max / k >= 1024) k *= 1024;
-  const m = Math.max(max / k, unit === "count" || unit === "tokens" || unit === "bytes" || unit === "rate" ? 4 : 1e-6);
+  const m = Math.max(max / k, unit === "count" || unit === "tokens" || unit === "bytes" || unit === "rate" ? 4 : unit === "bits" ? 1e4 : 1e-6);
   const raw = m / 4;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((s) => s * mag).find((s) => s >= raw * 0.999)!;
@@ -90,7 +93,7 @@ export function typicalGap(t: number[]): number {
   return Math.max(d[n >> 1] * 3, 1000);
 }
 
-export function makeScale(w: number, h: number, t: number[], series: Series[], range: Range, unit: Unit, yMax?: number | null, minTop = 0): Scale {
+export function makeScale(w: number, h: number, em: number, t: number[], series: Series[], range: Range, unit: Unit, yMax?: number | null, minTop = 0): Scale {
   let max = yMax ?? 0;
   if (yMax == null) {
     const a = lower(t, range[0]), b = lower(t, range[1] + 1);
@@ -98,47 +101,42 @@ export function makeScale(w: number, h: number, t: number[], series: Series[], r
     max = Math.max(max, minTop);
   }
   const { top, ticks } = niceTicks(max, unit, yMax != null);
+  const PAD = padOf(em);
   const pw = Math.max(1, w - PAD.l - PAD.r), ph = Math.max(1, h - PAD.t - PAD.b), span = Math.max(1, range[1] - range[0]);
   return {
-    w, h, range, top,
-    yTicks: ticks.map((v) => ({ v, label: fmtUnit[unit](v) })),
-    xTicks: timeTicks(range, Math.max(2, Math.floor(pw / 88))),
+    w, h, em, pad: PAD, range, top,
+    yTicks: ticks.map((v) => ({ v, label: fmtUnit[unit](v).replace(/\.0(?= )/, "") })),
+    xTicks: timeTicks(range, Math.max(2, Math.floor(pw / (em * 5.4)))),
     x: (v) => PAD.l + ((v - range[0]) / span) * pw,
     y: (v) => PAD.t + ph - (Math.min(v, top) / top) * ph,
     time: (x) => range[0] + ((x - PAD.l) / pw) * span,
   };
 }
 
-export interface Ink { text: string; grid: string; font: string; colors: string[] }
+/** `stamp`: x of the replayed moment's time stamp; axis words beneath it are left out */
+export interface Ink { stamp?: number; text: string; axis: string; grid: string; font: string; colors: string[] }
 
 export function drawChart(c: CanvasRenderingContext2D, dpr: number, s: Scale, t: number[], series: Series[], gap: number, ink: Ink) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, s.w, s.h);
-  const base = s.h - PAD.b, right = s.w - PAD.r;
-  c.lineWidth = 1;
+  const PAD = s.pad, u = s.em / 20, base = s.h - PAD.b, right = s.w - PAD.r;
+  // the dotted grid
+  const xs = s.xTicks.map((k) => ({ label: k.label, x: Math.round(s.x(k.t)) + 0.5 }));
+  c.lineWidth = Math.max(1, u);
   c.strokeStyle = ink.grid;
-  c.fillStyle = ink.text;
-  c.font = ink.font;
-  c.textBaseline = "middle";
-  c.textAlign = "right";
+  c.setLineDash([Math.max(1, 2 * u), Math.max(2, 4 * u)]);
   c.beginPath();
   for (const k of s.yTicks) {
     const y = Math.round(s.y(k.v)) + 0.5;
     c.moveTo(PAD.l, y);
     c.lineTo(right, y);
-    c.fillText(k.label, PAD.l - 8, y);
   }
-  c.textBaseline = "alphabetic";
-  c.textAlign = "center";
-  for (const k of s.xTicks) {
-    const x = Math.round(s.x(k.t)) + 0.5;
-    c.moveTo(x, base);
-    c.lineTo(x, base + 4);
-    const half = c.measureText(k.label).width / 2;
-    if (x - half > PAD.l - 24 && x + half <= s.w) c.fillText(k.label, x, s.h - 5);
+  for (const k of xs) {
+    c.moveTo(k.x, PAD.t);
+    c.lineTo(k.x, base);
   }
   c.stroke();
-
+  c.setLineDash([]);
   c.save();
   c.beginPath();
   c.rect(PAD.l, 0, right - PAD.l, s.h);
@@ -202,19 +200,51 @@ export function drawChart(c: CanvasRenderingContext2D, dpr: number, s: Scale, t:
     }
     lift();
     if (fill) {
-      c.globalAlpha = 0.12;
+      const g = c.createLinearGradient(0, PAD.t, 0, base);
+      g.addColorStop(0, ink.colors[n]);
+      g.addColorStop(1, "transparent");
       c.fillStyle = ink.colors[n];
+      c.globalAlpha = 0.14;
+      c.fill(fill);
+      c.globalAlpha = 0.35;
+      c.fillStyle = g;
       c.fill(fill);
       c.globalAlpha = 1;
     }
     c.strokeStyle = c.fillStyle = ink.colors[n];
-    c.lineWidth = dense ? 1.25 : 1.75;
+    c.lineWidth = (dense ? 1.5 : 2.2) * Math.max(0.8, u);
     c.stroke(line);
     for (const [x, y] of dots) {
       c.beginPath();
-      c.arc(x, y, 2, 0, 7);
+      c.arc(x, y, Math.max(1.6, 2.4 * u), 0, 7);
       c.fill();
     }
   });
   c.restore();
+
+  // the axes, over the series
+  c.strokeStyle = ink.axis;
+  c.fillStyle = ink.text;
+  c.font = ink.font;
+  c.lineWidth = Math.max(1, 1.5 * u);
+  c.beginPath();
+  c.moveTo(PAD.l, PAD.t);
+  c.lineTo(PAD.l, base);
+  c.lineTo(right, base);
+  c.textBaseline = "middle";
+  c.textAlign = "right";
+  for (const k of s.yTicks) {
+    const y = Math.round(s.y(k.v)) + 0.5;
+    c.moveTo(PAD.l - 6 * u, y);
+    c.lineTo(PAD.l, y);
+    c.fillText(k.label, PAD.l - 13 * u, y);
+  }
+  c.textAlign = "center";
+  for (const k of xs) {
+    c.moveTo(k.x, base);
+    c.lineTo(k.x, base + 5 * u);
+    const half = c.measureText(k.label).width / 2;
+    if (k.x - half > PAD.l - 30 * u && !(ink.stamp != null && Math.abs(k.x - ink.stamp) < half + 38 * u)) c.fillText(k.label, Math.min(k.x, s.w - half), base + 20 * u);
+  }
+  c.stroke();
 }
