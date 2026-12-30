@@ -6,7 +6,26 @@ Measured on December 29, 2026 on one Windows 11 laptop (16 GB of RAM, NVIDIA and
 shipped figures should be equal or slightly better. "Before" is the installed 0.5 release candidate on the
 same computer.
 
-## Against the targets
+## Instrument deck with Bindu and River (December 30, 2026, commit 6e863de)
+
+Three runs, window 1152 x 720 at 200 % scaling, percent of one core, private memory of all its processes.
+The first run was the build before (9324d7b).
+
+| What | Target | Measured | Met |
+|---|---|---|---|
+| Tray, same seconds as the installed 0.5 rc | under 1 % | 1.12 to 1.34 % (installed: 1.69 to 1.91 %) | **No** |
+| Tray memory, page ended (5 minutes after closing) | under 100 MB | 70 to 72 MB | Yes |
+| Tray memory, page still kept | none | 355 to 360 MB | |
+| Opening from the tray, page kept | under 300 ms | 51 to 54 ms | Yes |
+| Opening from the tray, page ended | under 300 ms | 663 to 699 ms (earlier build of this design) | **No** |
+| Memory, Now open | under 350 MB | 453 to 459 MB | **No** |
+| Memory, Bindu / River open | under 350 MB | 510 to 516 / 612 to 653 MB | **No** |
+| CPU, Now / Bindu / River (60 s) open | none | 4.3 to 4.7 / 11.7 to 14.1 / 16.4 to 21.1 % | |
+
+An earlier reading of 0.91 to 0.97 % in the tray was taken with less traffic: packet capture is the largest part
+and grows with it. Memory with the window open is mostly the web view: an empty page took 439 to 461 MB here.
+
+## Against the targets, first V2 build
 
 | What | Target | Before | V2 | Met |
 |---|---|---|---|---|

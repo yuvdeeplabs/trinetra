@@ -41,6 +41,14 @@ programs have readable names; a program whose file can't be read takes the name 
 exactly one. Some helper programs still show their file name because nothing better is published. After a
 restart the live graphs, also those of each GPU, continue from the stored minutes.
 
+## Bindu and River
+
+Real, December 30: both open from the navigation in 27 to 44 ms; a program selected in Bindu stayed selected on all
+eight pages; a block clicked in River showed the same moment, program and period in Bindu and Now. Over 6 hours River,
+its details and Bindu gave the same number of bytes (the traffic traced to no program, 0.26 %, is said beside it).
+Mosaic, Halo, Timeline and Metro each opened on real data in Labs.
+Synthetic only: AI relationships of a past period (the test copy had recorded none), and the past of a paused monitor.
+
 ## Tests
 
 - Engine: all 222 backend tests passed; one more was added since, and the system tests were repeated with it (24 more need a live system and are run by hand).
